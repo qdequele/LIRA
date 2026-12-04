@@ -7,7 +7,6 @@ use std::marker::PhantomData;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use zerodb_typed::RwTxn;
 use min_max_heap::MinMaxHeap;
 use papaya::HashMap;
 use rand::Rng;
@@ -17,6 +16,7 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use roaring::RoaringBitmap;
 use tinyvec::{ArrayVec, array_vec};
 use tracing::{debug, instrument};
+use zerodb_typed::RwTxn;
 
 use crate::key::Key;
 use crate::node::{Item, Links, Node};

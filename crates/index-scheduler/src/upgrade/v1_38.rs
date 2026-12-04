@@ -13,7 +13,7 @@ use crate::queue::{BatchQueue, TaskQueue};
 pub struct RemoveOrphanBatches;
 
 impl UpgradeIndexScheduler for RemoveOrphanBatches {
-    fn upgrade<'e>(
+    fn upgrade(
         &self,
         dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
@@ -69,7 +69,7 @@ impl UpgradeIndexScheduler for RemoveOrphanBatches {
 pub struct FixupIndexTasks;
 
 impl super::UpgradeIndexScheduler for FixupIndexTasks {
-    fn upgrade<'e>(
+    fn upgrade(
         &self,
         dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,

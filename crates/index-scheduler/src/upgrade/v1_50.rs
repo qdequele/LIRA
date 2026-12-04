@@ -10,7 +10,7 @@ use crate::Result;
 pub struct MigrateDynamicSearchRules;
 
 impl UpgradeIndexScheduler for MigrateDynamicSearchRules {
-    fn upgrade<'e>(
+    fn upgrade(
         &self,
         dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,

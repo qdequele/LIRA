@@ -5,12 +5,12 @@ use std::ops::Deref;
 
 use bytemuck::{bytes_of, cast_slice, pod_read_unaligned};
 use byteorder::{ByteOrder, NativeEndian};
-use zerodb_typed::{BoxedError, BytesDecode, BytesEncode};
 use roaring::RoaringBitmap;
+use zerodb_typed::{BoxedError, BytesDecode, BytesEncode};
 
+use crate::ItemId;
 use crate::distance::Distance;
 use crate::unaligned_vector::UnalignedVector;
-use crate::ItemId;
 
 #[derive(Clone, Debug)]
 pub enum Node<'a, D: Distance> {
@@ -23,19 +23,11 @@ const LINKS_TAG: u8 = 1;
 
 impl<'a, D: Distance> Node<'a, D> {
     pub fn item(self) -> Option<Item<'a, D>> {
-        if let Node::Item(item) = self {
-            Some(item)
-        } else {
-            None
-        }
+        if let Node::Item(item) = self { Some(item) } else { None }
     }
 
     pub fn links(self) -> Option<Links<'a>> {
-        if let Node::Links(links) = self {
-            Some(links)
-        } else {
-            None
-        }
+        if let Node::Links(links) = self { Some(links) } else { None }
     }
 }
 
@@ -191,13 +183,13 @@ impl fmt::Display for InvalidNodeDecoding {
 mod tests {
     use std::borrow::Cow;
 
-    use zerodb_typed::{BytesDecode, BytesEncode};
     use roaring::RoaringBitmap;
+    use zerodb_typed::{BytesDecode, BytesEncode};
 
     use super::{Item, Links, Node, NodeCodec};
+    use crate::Distance;
     use crate::distance::Cosine;
     use crate::internals::UnalignedVector;
-    use crate::Distance;
 
     #[test]
     fn check_bytes_encode_decode() {

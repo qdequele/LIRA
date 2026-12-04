@@ -241,7 +241,7 @@ fn clear_task_queue(db_path: PathBuf) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn try_opening_database<'e, KC: 'static, DC: 'static>(
+fn try_opening_database<KC: 'static, DC: 'static>(
     dbo: &Env,
     rtxn: &impl TxnRead,
     db_name: &str,
@@ -251,7 +251,7 @@ fn try_opening_database<'e, KC: 'static, DC: 'static>(
         .with_context(|| format!("Missing the {db_name:?} database"))
 }
 
-fn try_opening_poly_database<'e>(
+fn try_opening_poly_database(
     dbo: &Env,
     rtxn: &impl TxnRead,
     db_name: &str,

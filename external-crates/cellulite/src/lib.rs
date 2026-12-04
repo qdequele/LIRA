@@ -1,4 +1,7 @@
 #![doc = include_str!("../README.md")]
+// Vendored upstream code: like the other crates in external-crates/, it is not
+// held to LIRA's lints (CI builds with `-D warnings` and `-D clippy::todo`).
+#![allow(warnings, clippy::todo)]
 
 use core::f64;
 use std::collections::BTreeMap;

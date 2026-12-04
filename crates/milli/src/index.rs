@@ -1983,7 +1983,7 @@ impl Index {
         self.main.remap_key_type::<Str>().delete(txn, main_key::EXACT_ATTRIBUTES)
     }
 
-    pub fn max_values_per_facet(&self, txn: &RoTxn<'_>) -> zerodb_typed::Result<Option<u64>> {
+    pub fn max_values_per_facet(&self, txn: &impl TxnRead) -> zerodb_typed::Result<Option<u64>> {
         self.main.remap_types::<Str, BEU64>().get(txn, main_key::MAX_VALUES_PER_FACET)
     }
 
@@ -2026,7 +2026,10 @@ impl Index {
         self.main.remap_key_type::<Str>().delete(txn, main_key::SORT_FACET_VALUES_BY)
     }
 
-    pub fn pagination_max_total_hits(&self, txn: &RoTxn<'_>) -> zerodb_typed::Result<Option<u64>> {
+    pub fn pagination_max_total_hits(
+        &self,
+        txn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Option<u64>> {
         self.main.remap_types::<Str, BEU64>().get(txn, main_key::PAGINATION_MAX_TOTAL_HITS)
     }
 

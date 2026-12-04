@@ -660,12 +660,12 @@ impl IndexScheduler {
 
     /// Return the maximum possible database size
     pub fn max_size(&self) -> Result<u64> {
-        Ok(self.env.info().map_size as u64)
+        Ok(self.env.info().map_size)
     }
 
     /// Return the max size of task allowed until the task queue stop receiving.
     pub fn remaining_size_until_task_queue_stop(&self) -> Result<u64> {
-        Ok((self.env.info().map_size as u64 * TASK_SCHEDULER_SIZE_THRESHOLD_PERCENT_INT / 100)
+        Ok((self.env.info().map_size * TASK_SCHEDULER_SIZE_THRESHOLD_PERCENT_INT / 100)
             .saturating_sub(self.used_size()?))
     }
 
@@ -942,7 +942,7 @@ impl IndexScheduler {
 
         // if the task doesn't delete or cancel anything and 40% of the task queue is full, we must refuse to enqueue the incoming task
         if !matches!(&kind, KindWithContent::TaskDeletion { tasks, .. } | KindWithContent::TaskCancelation { tasks, .. } if !tasks.is_empty())
-            && (self.used_size_with_txn(&wtxn)? * 100) / self.env.info().map_size as u64
+            && (self.used_size_with_txn(&wtxn)? * 100) / self.env.info().map_size
                 > TASK_SCHEDULER_SIZE_THRESHOLD_PERCENT_INT
         {
             return Err(Error::NoSpaceLeftInTaskQueue);

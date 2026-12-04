@@ -42,11 +42,7 @@ impl<'a> zerodb_typed::BytesEncode<'a> for VersionCodec {
     type EItem = Version;
 
     fn bytes_encode(item: &'a Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {
-        let Version {
-            major,
-            minor,
-            patch,
-        } = item;
+        let Version { major, minor, patch } = item;
 
         let mut output = Vec::with_capacity(size_of::<u32>() * 3);
         output.extend_from_slice(&major.to_be_bytes());
@@ -67,11 +63,7 @@ impl zerodb_typed::BytesDecode<'_> for VersionCodec {
         let bytes = &bytes[size_of_val(&minor)..];
         let patch = BigEndian::read_u32(bytes);
 
-        Ok(Version {
-            major,
-            minor,
-            patch,
-        })
+        Ok(Version { major, minor, patch })
     }
 }
 
@@ -83,11 +75,7 @@ mod test {
 
     #[test]
     fn version_codec() {
-        let version = Version {
-            major: 0,
-            minor: 10,
-            patch: 100,
-        };
+        let version = Version { major: 0, minor: 10, patch: 100 };
 
         let encoded = VersionCodec::bytes_encode(&version).unwrap();
         let decoded = VersionCodec::bytes_decode(&encoded).unwrap();

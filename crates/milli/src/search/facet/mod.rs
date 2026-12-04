@@ -108,8 +108,8 @@ where
 }
 
 /// Get the height of the highest level in the facet database
-pub(crate) fn get_highest_level<'t, DC>(
-    txn: &'t impl TxnRead,
+pub(crate) fn get_highest_level<DC>(
+    txn: &impl TxnRead,
     db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, DC>,
     field_id: u16,
 ) -> zerodb_typed::Result<u8> {

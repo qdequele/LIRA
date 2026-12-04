@@ -7,7 +7,7 @@ use meilisearch_types::index_uid::AnyIndex;
 use meilisearch_types::milli;
 use meilisearch_types::milli::progress::Progress;
 use meilisearch_types::tasks::{Status, Task};
-use meilisearch_types::zerodb_typed::Env;
+use meilisearch_types::zerodb_typed::{CopyToFile, Env};
 
 use crate::{Error, IndexScheduler, Result};
 
@@ -359,10 +359,10 @@ where
     Ok(())
 }
 
-fn append_env_copy_to_tarball<W, P, T: 'static>(
+fn append_env_copy_to_tarball<W, P>(
     tarball: &mut tar::Builder<W>,
     path: P,
-    env: &Env<T>,
+    env: &Env,
 ) -> Result<(), Error>
 where
     W: std::io::Write,
@@ -372,7 +372,10 @@ where
 
     let mut temp_file = tempfile::tempfile()?;
 
-    env.copy_to_file(&mut temp_file, meilisearch_types::zerodb_typed::CompactionOption::Disabled)?;
+    env.copy_to_open_file(
+        &mut temp_file,
+        meilisearch_types::zerodb_typed::CompactionOption::Disabled,
+    )?;
 
     temp_file.flush()?;
     temp_file.seek(std::io::SeekFrom::Start(0))?;

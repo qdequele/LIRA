@@ -63,13 +63,15 @@
 //! }
 //! ```
 #![warn(missing_docs)]
+// Vendored upstream code: like the other crates in external-crates/, it is not
+// held to LIRA's lints (CI builds with `-D warnings` and `-D clippy::todo`).
+#![allow(warnings, clippy::todo)]
 #![doc(
     html_favicon_url = "https://raw.githubusercontent.com/nnethercott/hannoy/main/assets/hanoi_new.png?raw=true"
 )]
 #![doc(
     html_logo_url = "https://raw.githubusercontent.com/nnethercott/hannoy/main/assets/hanoi_new.png?raw=true"
 )]
-#![warn(clippy::todo)]
 
 mod distance;
 mod error;

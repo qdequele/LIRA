@@ -43,7 +43,7 @@ mod db_keys {
 pub struct MigrateNetwork;
 
 impl super::UpgradeIndexScheduler for MigrateNetwork {
-    fn upgrade<'e>(
+    fn upgrade(
         &self,
         dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
@@ -77,7 +77,7 @@ impl super::UpgradeIndexScheduler for MigrateNetwork {
     }
 }
 
-fn set_network<'e>(
+fn set_network(
     dbo: &meilisearch_types::zerodb_typed::Env,
     wtxn: &mut RwTxn,
     network: &Network,
@@ -92,7 +92,7 @@ fn set_network<'e>(
     Ok(())
 }
 
-pub fn get_network<'e>(
+pub fn get_network(
     dbo: &meilisearch_types::zerodb_typed::Env,
     wtxn: &RwTxn,
 ) -> Result<Option<Network>> {

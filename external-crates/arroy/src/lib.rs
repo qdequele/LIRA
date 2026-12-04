@@ -71,6 +71,9 @@
 //! ```
 
 #![warn(missing_docs)]
+// Vendored upstream code: like the other crates in external-crates/, it is not
+// held to LIRA's lints (CI builds with `-D warnings` and `-D clippy::todo`).
+#![allow(warnings, clippy::todo)]
 #![doc(
     html_favicon_url = "https://raw.githubusercontent.com/meilisearch/arroy/main/assets/arroy-electric-clusters.ico?raw=true"
 )]

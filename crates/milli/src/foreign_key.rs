@@ -1,5 +1,5 @@
 use zerodb_typed::types::{SerdeJson, Str};
-use zerodb_typed::{RoTxn, RwTxn};
+use zerodb_typed::{RwTxn, TxnRead};
 
 use crate::index::main_key;
 use crate::Index;
@@ -29,7 +29,7 @@ impl Index {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::FOREIGN_KEYS_KEY)
     }
 
-    pub fn foreign_keys(&self, rtxn: &RoTxn<'_>) -> zerodb_typed::Result<Vec<ForeignKey>> {
+    pub fn foreign_keys(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<Vec<ForeignKey>> {
         self.main
             .remap_types::<Str, SerdeJson<_>>()
             .get(rtxn, main_key::FOREIGN_KEYS_KEY)

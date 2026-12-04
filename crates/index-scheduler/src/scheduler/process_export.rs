@@ -138,7 +138,7 @@ impl IndexScheduler {
         &self,
         target: TargetInstance<'_>,
         options: ExportOptions<'_>,
-        ctx: ExportContext<'_>,
+        ctx: ExportContext<'_, impl milli::zerodb_typed::TxnRead>,
     ) -> Result<u64, Error> {
         let err = |err| Error::from_milli(err, Some(options.index_uid.to_string()));
         let total_index_documents = ctx.universe.len();
@@ -866,9 +866,11 @@ impl ExportOptions<'_> {
     }
 }
 
-pub(super) struct ExportContext<'a> {
+/// Generic over the transaction: the network change exports documents from
+/// inside the index's write transaction.
+pub(super) struct ExportContext<'a, T: milli::zerodb_typed::TxnRead> {
     pub(super) index: &'a meilisearch_types::milli::Index,
-    pub(super) index_rtxn: &'a milli::zerodb_typed::RoTxn<'a>,
+    pub(super) index_rtxn: &'a T,
     pub(super) universe: &'a RoaringBitmap,
     pub(super) progress: &'a Progress,
     pub(super) agent: &'a http_client::ureq::Agent,

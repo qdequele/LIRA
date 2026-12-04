@@ -208,7 +208,6 @@ pub fn v1_9_to_v1_10(
             let index_env = unsafe {
                 // FIXME: fetch the 25 magic number from the index file
                 EnvOpenOptions::new()
-                    
                     .max_dbs(25)
                     .open(&index_path)
                     .with_context(|| {
@@ -264,7 +263,6 @@ pub fn v1_9_to_v1_10(
             let index_env = unsafe {
                 // FIXME: fetch the 25 magic number from the index file
                 EnvOpenOptions::new()
-                    
                     .max_dbs(25)
                     .open(&index_path)
                     .with_context(|| {
