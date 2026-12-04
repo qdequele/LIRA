@@ -167,7 +167,7 @@ fn execute_task_queue_compaction(
     let mut dest_file = tempfile::NamedTempFile::from_parts(dest_file, dest_path);
 
     index_scheduler.env.copy_to_open_file(dest_file.as_file_mut(), CompactionOption::Enabled)?;
-    // reset the file position as specified in the heed documentation
+    // reset the file position: the copy leaves it at the end of the file
     dest_file.seek(SeekFrom::Start(0))?;
 
     let file = dest_file.persist(&src_path)?;

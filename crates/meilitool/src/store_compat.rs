@@ -1,6 +1,6 @@
-//! ZeroDB port: heed 0.23's commit-closure API (`create_databases_and_commit`,
-//! `open_databases_and_commit`, `CommitOrAbort`), rebuilt on ZeroDB's
-//! transactions for meilitool.
+//! A commit-closure API (`create_databases_and_commit`,
+//! `open_databases_and_commit`, `CommitOrAbort`) over ZeroDB's transactions,
+//! which meilitool's upgrade code is written against.
 //!
 //! meilitool's offline upgrades read data written by older Meilisearch
 //! versions. On ZeroDB they can only meet data that LIRA wrote, so they are
@@ -15,7 +15,7 @@ pub enum CommitOrAbort<C, A> {
 }
 
 impl<C, A> CommitOrAbort<C, A> {
-    /// The committed value. Panics on an abort, as heed's does.
+    /// The committed value. Panics on an abort.
     pub fn unwrap_commit(self) -> C {
         match self {
             CommitOrAbort::Commit(c) => c,
@@ -24,7 +24,7 @@ impl<C, A> CommitOrAbort<C, A> {
     }
 }
 
-/// heed's opening closures, as methods of ZeroDB's `Env`.
+/// Database opening in a closure, as methods of ZeroDB's `Env`.
 pub trait EnvExt {
     /// Runs `f` with the write transaction, then commits it or aborts it.
     fn create_databases_and_commit<'e, C, A, E>(

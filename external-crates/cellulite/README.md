@@ -13,7 +13,7 @@ The preferred way of initializing it is through the [`Cellulite::create_from_env
 use cellulite::Cellulite;
 
 let env = unsafe {
-    heed::EnvOpenOptions::new()
+    zerodb_typed::EnvOpenOptions::new()
         .map_size(200 * 1024 * 1024 * 1024)
         .max_dbs(Cellulite::nb_dbs())
         .open("path/to/your/database")
@@ -31,7 +31,7 @@ Once the databases are initialized, the only two actions possible with the datab
 - Removing documents
 
 ```rust,no_run
-# let (cellulite, env): (cellulite::Cellulite, heed::Env) = todo!();
+# let (cellulite, env): (cellulite::Cellulite, zerodb_typed::Env) = todo!();
 use geojson::GeoJson;
 
 // We'll need a write transaction in order to write in the database
@@ -78,7 +78,7 @@ This means, if you need to get back the original geojson it's your job to save i
 the methods we're going to see in this part are only returning the IDs of the matching documents:
 
 ```rust,no_run
-# let (cellulite, env): (cellulite::Cellulite, heed::Env) = todo!();
+# let (cellulite, env): (cellulite::Cellulite, zerodb_typed::Env) = todo!();
 use geo::{polygon, point};
 
 // We only need a read transaction to search in the database
@@ -466,19 +466,19 @@ alignment on 64 bits, and I have to write my keys on 64 bits.
 ```rust,ignore
 pub struct ItemKeyCodec;
 
-impl heed::BytesEncode<'_> for ItemKeyCodec {
+impl zerodb_typed::BytesEncode<'_> for ItemKeyCodec {
     type EItem = u32;
 
-    fn bytes_encode(item: &'_ Self::EItem) -> Result<std::borrow::Cow<'_, [u8]>, heed::BoxedError> {
+    fn bytes_encode(item: &'_ Self::EItem) -> Result<std::borrow::Cow<'_, [u8]>, zerodb_typed::BoxedError> {
         let aligned_item = *item as u64;
         Ok(Cow::from(aligned_item.to_be_bytes().to_vec()))
     }
 }
 
-impl heed::BytesDecode<'_> for ItemKeyCodec {
+impl zerodb_typed::BytesDecode<'_> for ItemKeyCodec {
     type DItem = u32;
 
-    fn bytes_decode(bytes: &'_ [u8]) -> Result<Self::DItem, heed::BoxedError> {
+    fn bytes_decode(bytes: &'_ [u8]) -> Result<Self::DItem, zerodb_typed::BoxedError> {
         U64::<BE>::bytes_decode(bytes).map(|n| n as u32)
     }
 }
@@ -516,6 +516,6 @@ this database.
 This means by having one database for the items and one database for the data structure
 I could freeze the items while I'm writing in the cells.
 
-This is not supported by heed at all currently, and can't be since the `Database` type
+This is not supported by the storage layer at all currently, and can't be since the `Database` type
 is `Copy`.
 We would need the values to be linked both to their txn and their database.

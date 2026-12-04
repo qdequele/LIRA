@@ -27,7 +27,7 @@ Many popular HNSW libraries are built in memory, meaning you need enough RAM to 
 ### Rust 🦀
 ```rust
 use hannoy::{distances::Cosine, Database, Reader, Result, Writer};
-use heed::EnvOpenOptions;
+use zerodb_typed::EnvOpenOptions;
 use rand::{rngs::StdRng, SeedableRng};
 
 fn main() -> Result<()> {

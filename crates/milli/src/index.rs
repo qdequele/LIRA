@@ -625,7 +625,7 @@ impl Index {
         self.env.clone().static_read_txn()
     }
 
-    /// Returns the canonicalized path where the heed `Env` of this `Index` lives.
+    /// Returns the canonicalized path where the `Env` of this `Index` lives.
     pub fn path(&self) -> &Path {
         self.env.path()
     }
@@ -726,8 +726,7 @@ impl Index {
 
     /// Copies the environment to a new file at `path` and returns it open.
     ///
-    /// ZeroDB port: ZeroDB's path form returns nothing, heed's returned the
-    /// file, so the file is reopened here.
+    /// The copy writes the file and closes it, so it is reopened here.
     pub fn copy_to_path<P: AsRef<Path>>(&self, path: P, option: CompactionOption) -> Result<File> {
         let path = path.as_ref();
         self.env.copy_to_file(path, option)?;
@@ -1855,7 +1854,7 @@ impl Index {
     }
 
     pub fn authorize_typos(&self, txn: &impl TxnRead) -> zerodb_typed::Result<bool> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         match self.main.remap_types::<Str, U8>().get(txn, main_key::AUTHORIZE_TYPOS)? {
@@ -1869,7 +1868,7 @@ impl Index {
         txn: &mut RwTxn<'_>,
         flag: bool,
     ) -> zerodb_typed::Result<()> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         self.main.remap_types::<Str, U8>().put(txn, main_key::AUTHORIZE_TYPOS, &(flag as u8))?;
@@ -1878,7 +1877,7 @@ impl Index {
     }
 
     pub fn min_word_len_one_typo(&self, txn: &impl TxnRead) -> zerodb_typed::Result<u8> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         Ok(self
@@ -1893,7 +1892,7 @@ impl Index {
         txn: &mut RwTxn<'_>,
         val: u8,
     ) -> zerodb_typed::Result<()> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         self.main.remap_types::<Str, U8>().put(txn, main_key::ONE_TYPO_WORD_LEN, &val)?;
@@ -1901,7 +1900,7 @@ impl Index {
     }
 
     pub fn min_word_len_two_typos(&self, txn: &impl TxnRead) -> zerodb_typed::Result<u8> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         Ok(self
@@ -1916,7 +1915,7 @@ impl Index {
         txn: &mut RwTxn<'_>,
         val: u8,
     ) -> zerodb_typed::Result<()> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         self.main.remap_types::<Str, U8>().put(txn, main_key::TWO_TYPOS_WORD_LEN, &val)?;

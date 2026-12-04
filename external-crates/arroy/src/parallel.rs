@@ -18,7 +18,7 @@ use crate::key::{Prefix, PrefixCodec};
 use crate::node::Node;
 use crate::{Database, Distance, Error, ItemId, Result};
 
-/// A structure to store the tree nodes out of the heed database.
+/// A structure to store the tree nodes out of the database.
 pub struct TmpNodes<DE> {
     file: BufWriter<File>,
     ids: Vec<ItemId>,

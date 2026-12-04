@@ -68,7 +68,7 @@ impl AuthStore {
     pub fn used_size(&self) -> Result<u64> {
         let rtxn = self.env.read_txn()?;
         let Self { env, keys, action_keyid_index_expiration } = self;
-        // ZeroDB port: heed's `unnamed_database_stat`.
+        // The main (unnamed) database's stats.
         let main = Database::<Bytes, Bytes>::from_native(env.main_database());
         let total_size = main.stat(&rtxn)?.non_free_page_size()
             + keys.stat(&rtxn)?.non_free_page_size()

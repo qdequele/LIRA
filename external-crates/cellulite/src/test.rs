@@ -555,7 +555,7 @@ fn build_that_spills_matches_one_that_does_not() {
     assert!(spills_bounded > 0, "the bounded build must spill");
     assert_eq!(bounded, unbounded);
     assert_eq!(bounded_stats, unbounded_stats);
-    // The answers upstream cellulite 0.4.0 gives on heed 0.23 / LMDB for the
+    // The answers upstream cellulite 0.4.0 gives on LMDB for the
     // same data (run in the port's notes, not in this crate).
     assert_eq!(unbounded[0].len(), 103);
     assert_eq!(unbounded[1].iter().collect::<Vec<_>>(), [2440]);

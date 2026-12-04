@@ -67,8 +67,8 @@ where
 }
 
 /// Fetch the document ids that have a facet with a value between the two given bounds
-// ZeroDB port: generic over the transaction, because filters are evaluated
-// in write transactions too (heed allowed it through `Deref`).
+// Generic over the transaction, because filters are evaluated in write
+// transactions too.
 struct FacetRangeSearch<'t, 'b, 'bitmap, T: zerodb_typed::TxnRead> {
     rtxn: &'t T,
     db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupLazyValueCodec>,

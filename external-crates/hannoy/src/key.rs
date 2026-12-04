@@ -48,7 +48,7 @@ impl Key {
     }
 }
 
-/// The heed codec used internally to encode/decoding the internal key type.
+/// The codec used internally to encode/decoding the internal key type.
 pub enum KeyCodec {}
 
 impl<'a> zerodb_typed::BytesEncode<'a> for KeyCodec {

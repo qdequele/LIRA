@@ -97,8 +97,6 @@ impl Cellulite {
 
     /// Create all the databases required for cellulite to work.
     /// The prefix lets you to hold multiple cellulite database in a single environment.
-    ///
-    /// ZeroDB port: takes the environment instead of heed's `DatabaseOpener`.
     pub fn create_from_dbo(env: &Env, wtxn: &mut RwTxn, prefix: &str) -> Result<Self> {
         let item = zerodb_typed::Database::create(env, wtxn, Some(&format!("{prefix}-item")))?;
         let cell = zerodb_typed::Database::create(env, wtxn, Some(&format!("{prefix}-cell")))?;
@@ -110,8 +108,6 @@ impl Cellulite {
 
     /// Open all the databases required for cellulite to work, return an error if any of the required database doesn't exists.
     /// The prefix lets you to hold multiple cellulite database in a single environment.
-    ///
-    /// ZeroDB port: takes the environment instead of heed's `DatabaseOpener`.
     pub fn open_from_dbo(env: &Env, rtxn: &impl TxnRead, prefix: &str) -> Result<Self> {
         let item = zerodb_typed::Database::open(env, rtxn, Some(&format!("{prefix}-item")))?
             .ok_or(Error::DatabaseDoesntExists)?;

@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use roaring::RoaringBitmap;
 use zerodb_typed::BoxedError;
 
-/// A `heed` codec for `roaring::RoaringBitmap`.
+/// A codec for `roaring::RoaringBitmap`.
 ///
 /// Encodes via [`RoaringBitmap::serialize_into`] and decodes via
 /// [`RoaringBitmap::deserialize_unchecked_from`].

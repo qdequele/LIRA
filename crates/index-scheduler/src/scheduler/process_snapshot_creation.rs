@@ -25,9 +25,9 @@ unsafe fn remove_tasks(
 ) -> Result<()> {
     let env_options = EnvOpenOptions::new();
     let mut env_options = env_options;
-    // heed rejects a map_size that isn't a multiple of the system page size —
-    // on platforms with a larger page size (e.g. Windows, 4096B) an unclamped
-    // value here makes snapshot creation fail.
+    // The map size must be a multiple of the system page size: on platforms
+    // with a larger page size (e.g. Windows, 4096B) an unclamped value here
+    // makes snapshot creation fail.
     let env = env_options
         .max_dbs(TaskQueue::nb_db())
         .map_size(clamp_to_page_size(index_base_map_size))

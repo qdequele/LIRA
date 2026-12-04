@@ -321,7 +321,7 @@ impl IndexScheduler {
                 run_loop_iteration: _,
         } = self;
 
-        // ZeroDB port: heed's `unnamed_database_stat`.
+        // The main (unnamed) database's stats.
         let main = Database::<Unspecified, Unspecified>::from_native(env.main_database());
         let total_size = main.stat(rtxn)?.non_free_page_size()
             + chat_settings.stat(rtxn)?.non_free_page_size()
@@ -565,8 +565,8 @@ impl IndexScheduler {
         let mut index_count = budget / base_map_size;
         if index_count < 2 {
             // take a bit less than half than the budget to make sure we can always afford to open an index
-            // clamp to the page size like the other budget paths: heed rejects an
-            // unaligned map_size on platforms with a larger page size (e.g. Windows, 4096B).
+            // clamp to the page size like the other budget paths, so that the map size
+            // stays a multiple of the system page size (e.g. Windows, 4096B).
             let map_size = clamp_to_page_size((budget * 2) / 5);
             // single index of max budget
             tracing::debug!("1 index of {map_size}B can be opened simultaneously.");
