@@ -1,10 +1,10 @@
+use crate::heed_compat::{CommitOrAbort, EnvExt};
+use meilisearch_types::heed::Env;
 use std::path::Path;
 
 use anyhow::{bail, Context};
 use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::{
-    CommitOrAbort, Database, DatabaseOpener, EnvOpenOptions, RoTxn, RwTxn, Unspecified, WithoutTls,
-};
+use meilisearch_types::heed::{Database, EnvOpenOptions, RoTxn, RwTxn, Unspecified};
 use meilisearch_types::milli::index::{db_name, main_key};
 
 use super::v1_9;
@@ -94,7 +94,7 @@ fn update_index_stats(
 
 fn update_date_format<'e>(
     index_uid: &str,
-    index_dbo: &DatabaseOpener<'e, WithoutTls>,
+    index_dbo: &Env,
     index_wtxn: &mut RwTxn<'e>,
 ) -> anyhow::Result<()> {
     let main = try_opening_poly_database(index_dbo, index_wtxn, db_name::MAIN)
@@ -108,8 +108,8 @@ fn update_date_format<'e>(
 
 fn find_rest_embedders<'e>(
     index_uid: &str,
-    index_dbo: &DatabaseOpener<'e, WithoutTls>,
-    index_txn: &RoTxn<'e, WithoutTls>,
+    index_dbo: &Env,
+    index_txn: &RoTxn<'e>,
 ) -> anyhow::Result<Vec<String>> {
     let main = try_opening_poly_database(index_dbo, index_txn, db_name::MAIN)
         .with_context(|| format!("while checking REST embedders for index `{index_uid}`"))?;
@@ -166,10 +166,8 @@ pub fn v1_9_to_v1_10(
     // 2. REST embedders. We don't support this case right now, so bail
 
     let index_scheduler_path = db_path.join("tasks");
-    let env = unsafe {
-        EnvOpenOptions::new().read_txn_without_tls().max_dbs(100).open(&index_scheduler_path)
-    }
-    .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
+    let env = unsafe { EnvOpenOptions::new().max_dbs(100).open(&index_scheduler_path) }
+        .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
 
     let sched_wtxn = env.write_txn()?;
     env.create_databases_and_commit(sched_wtxn, |dbo, sched_wtxn| -> anyhow::Result<_> {
@@ -210,7 +208,7 @@ pub fn v1_9_to_v1_10(
             let index_env = unsafe {
                 // FIXME: fetch the 25 magic number from the index file
                 EnvOpenOptions::new()
-                    .read_txn_without_tls()
+                    
                     .max_dbs(25)
                     .open(&index_path)
                     .with_context(|| {
@@ -266,7 +264,7 @@ pub fn v1_9_to_v1_10(
             let index_env = unsafe {
                 // FIXME: fetch the 25 magic number from the index file
                 EnvOpenOptions::new()
-                    .read_txn_without_tls()
+                    
                     .max_dbs(25)
                     .open(&index_path)
                     .with_context(|| {

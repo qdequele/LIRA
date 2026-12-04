@@ -1,6 +1,8 @@
 //! The breaking changes that happened between the v1.11 and the v1.12 are:
 //! - The new indexer changed the update files format from OBKV to ndjson. https://github.com/meilisearch/meilisearch/pull/4900
 
+use crate::heed_compat::{CommitOrAbort, EnvExt};
+use meilisearch_types::heed::TxnRead;
 use std::borrow::Cow;
 use std::io::BufWriter;
 use std::path::Path;
@@ -9,10 +11,9 @@ use std::sync::atomic::AtomicBool;
 use anyhow::Context;
 use file_store::FileStore;
 use indexmap::IndexMap;
-use meilisearch_types::heed::CommitOrAbort;
 use meilisearch_types::milli::documents::DocumentsBatchReader;
 use meilisearch_types::milli::heed::types::{SerdeJson, Str};
-use meilisearch_types::milli::heed::{Database, EnvOpenOptions, RoTxn, RwTxn};
+use meilisearch_types::milli::heed::{Database, EnvOpenOptions, RwTxn};
 use meilisearch_types::milli::progress::Step;
 use meilisearch_types::milli::{CreateOrOpen, FieldDistribution, Index};
 use serde::Serialize;
@@ -116,10 +117,8 @@ fn convert_update_files(db_path: &Path) -> anyhow::Result<()> {
 /// Rebuild field distribution as it was wrongly computed in v1.12.x if x < 3
 fn rebuild_field_distribution(db_path: &Path) -> anyhow::Result<()> {
     let index_scheduler_path = db_path.join("tasks");
-    let env = unsafe {
-        EnvOpenOptions::new().read_txn_without_tls().max_dbs(100).open(&index_scheduler_path)
-    }
-    .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
+    let env = unsafe { EnvOpenOptions::new().max_dbs(100).open(&index_scheduler_path) }
+        .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
 
     let sched_rtxn = env.read_txn()?;
     let (index_mapping, stats_db) = env
@@ -183,7 +182,7 @@ fn rebuild_field_distribution(db_path: &Path) -> anyhow::Result<()> {
             println!("\t- Rebuilding field distribution");
 
             let index = meilisearch_types::milli::Index::new(
-                EnvOpenOptions::new().read_txn_without_tls(),
+                EnvOpenOptions::new(),
                 &index_path,
                 CreateOrOpen::Open,
             )
@@ -296,7 +295,7 @@ impl IndexStats {
     /// # Parameters
     ///
     /// - rtxn: a RO transaction for the index, obtained from `Index::read_txn()`.
-    pub fn new(index: &Index, rtxn: &RoTxn) -> meilisearch_types::milli::Result<Self> {
+    pub fn new(index: &Index, rtxn: &impl TxnRead) -> meilisearch_types::milli::Result<Self> {
         Ok(IndexStats {
             number_of_documents: index.number_of_documents(rtxn)?,
             database_size: index.on_disk_size()?,

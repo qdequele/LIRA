@@ -1,5 +1,8 @@
 #![allow(clippy::result_large_err)]
 
+use crate::heed_compat::{CommitOrAbort, EnvExt};
+use meilisearch_types::heed::Env;
+use meilisearch_types::heed::TxnRead;
 use std::fs::{read_dir, read_to_string, remove_file, File};
 use std::io::{BufWriter, Write as _};
 use std::path::PathBuf;
@@ -12,10 +15,7 @@ use file_store::FileStore;
 use meilisearch_auth::{open_auth_store_env, AuthController};
 use meilisearch_types::batches::Batch;
 use meilisearch_types::heed::types::{Bytes, SerdeJson, Str};
-use meilisearch_types::heed::{
-    CommitOrAbort, CompactionOption, Database, DatabaseOpener, EnvOpenOptions, RoTxn, RwTxn,
-    Unspecified, WithoutTls,
-};
+use meilisearch_types::heed::{CompactionOption, Database, EnvOpenOptions, RwTxn, Unspecified};
 use meilisearch_types::milli::constants::RESERVED_VECTORS_FIELD_NAME;
 use meilisearch_types::milli::documents::{obkv_to_object, DocumentsBatchReader};
 use meilisearch_types::milli::index::EmbeddingsWithMetadata;
@@ -30,6 +30,7 @@ use time::OffsetDateTime;
 use upgrade::OfflineUpgrade;
 use uuid_codec::UuidCodec;
 
+mod heed_compat;
 mod upgrade;
 mod uuid_codec;
 
@@ -119,7 +120,7 @@ enum Command {
     ///
     /// **Another possibility** is to keep Meilisearch running to serve search requests, run the
     /// compaction and once done, close and immediately reopen Meilisearch. This way Meilisearch
-    /// will reopened the data.mdb file when rebooting and see the newly compacted file, ignoring
+    /// will reopened the data file when rebooting and see the newly compacted file, ignoring
     /// the previous non-compacted data.
     ///
     /// Note that the compaction will open the index, copy and compact the index into another file
@@ -180,7 +181,7 @@ fn main() -> anyhow::Result<()> {
 /// Clears the task queue located at `db_path`.
 fn clear_task_queue(db_path: PathBuf) -> anyhow::Result<()> {
     let path = db_path.join("tasks");
-    let env = unsafe { EnvOpenOptions::new().read_txn_without_tls().max_dbs(100).open(&path) }
+    let env = unsafe { EnvOpenOptions::new().max_dbs(100).open(&path) }
         .with_context(|| format!("While trying to open {:?}", path.display()))?;
 
     eprintln!("Deleting tasks from the database...");
@@ -239,23 +240,21 @@ fn clear_task_queue(db_path: PathBuf) -> anyhow::Result<()> {
 }
 
 fn try_opening_database<'e, KC: 'static, DC: 'static>(
-    dbo: &DatabaseOpener<'e, WithoutTls>,
-    rtxn: &RoTxn<'e, WithoutTls>,
+    dbo: &Env,
+    rtxn: &impl TxnRead,
     db_name: &str,
-) -> anyhow::Result<Database<'e, KC, DC>> {
-    dbo.open_database(rtxn, Some(db_name))
+) -> anyhow::Result<Database<KC, DC>> {
+    Database::open(dbo, rtxn, Some(db_name))
         .with_context(|| format!("While opening the {db_name:?} database"))?
         .with_context(|| format!("Missing the {db_name:?} database"))
 }
 
 fn try_opening_poly_database<'e>(
-    dbo: &DatabaseOpener<'e, WithoutTls>,
-    rtxn: &RoTxn<'e, WithoutTls>,
+    dbo: &Env,
+    rtxn: &impl TxnRead,
     db_name: &str,
-) -> anyhow::Result<Database<'e, Unspecified, Unspecified>> {
-    dbo.database_options()
-        .name(db_name)
-        .open(rtxn)
+) -> anyhow::Result<Database<Unspecified, Unspecified>> {
+    Database::open(dbo, rtxn, Some(db_name))
         .with_context(|| format!("While opening the {db_name:?} poly database"))?
         .with_context(|| format!("Missing the {db_name:?} poly database"))
 }
@@ -298,10 +297,8 @@ fn export_a_dump(
         FileStore::new(db_path.join("update_files")).context("While opening the FileStore")?;
 
     let index_scheduler_path = db_path.join("tasks");
-    let env = unsafe {
-        EnvOpenOptions::new().read_txn_without_tls().max_dbs(100).open(&index_scheduler_path)
-    }
-    .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
+    let env = unsafe { EnvOpenOptions::new().max_dbs(100).open(&index_scheduler_path) }
+        .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
 
     eprintln!("Dumping the keys...");
 
@@ -410,7 +407,7 @@ fn export_a_dump(
             let (uid, uuid) = result?;
             let index_path = db_path.join("indexes").join(uuid.to_string());
             let index = Index::new(
-                EnvOpenOptions::new().read_txn_without_tls(),
+                EnvOpenOptions::new(),
                 &index_path,
                 CreateOrOpen::Open,
             )
@@ -469,10 +466,8 @@ fn export_a_dump(
 
 fn compact_index(db_path: PathBuf, index_name: &str) -> anyhow::Result<()> {
     let index_scheduler_path = db_path.join("tasks");
-    let env = unsafe {
-        EnvOpenOptions::new().read_txn_without_tls().max_dbs(100).open(&index_scheduler_path)
-    }
-    .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
+    let env = unsafe { EnvOpenOptions::new().max_dbs(100).open(&index_scheduler_path) }
+        .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
 
     let rtxn = env.read_txn()?;
     env.open_databases_and_commit(rtxn, |dbo, rtxn| -> anyhow::Result<_> {
@@ -491,7 +486,7 @@ fn compact_index(db_path: PathBuf, index_name: &str) -> anyhow::Result<()> {
 
             let index_path = db_path.join("indexes").join(uuid.to_string());
             let index = Index::new(
-                EnvOpenOptions::new().read_txn_without_tls(),
+                EnvOpenOptions::new(),
                 &index_path,
                 CreateOrOpen::Open,
             )
@@ -503,8 +498,8 @@ fn compact_index(db_path: PathBuf, index_name: &str) -> anyhow::Result<()> {
             let _wtxn = index.write_txn().context("While awaiting for a write transaction")?;
 
             // We create and immediately drop the file because the
-            let non_compacted_index_file_path = index_path.join("data.mdb");
-            let compacted_index_file_path = index_path.join("data.mdb.cpy");
+            let non_compacted_index_file_path = index_path.join(meilisearch_types::milli::constants::DATA_FILE_NAME);
+            let compacted_index_file_path = index_path.join(meilisearch_types::milli::constants::DATA_FILE_COPY_NAME);
 
             eprintln!("Compacting the index...");
             let before_compaction = Instant::now();
@@ -554,10 +549,8 @@ fn export_documents(
     offset: Option<usize>,
 ) -> anyhow::Result<()> {
     let index_scheduler_path = db_path.join("tasks");
-    let env = unsafe {
-        EnvOpenOptions::new().read_txn_without_tls().max_dbs(100).open(&index_scheduler_path)
-    }
-    .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
+    let env = unsafe { EnvOpenOptions::new().max_dbs(100).open(&index_scheduler_path) }
+        .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
 
     let rtxn = env.read_txn()?;
     env.open_databases_and_commit(rtxn, |dbo, rtxn| -> anyhow::Result<_> {
@@ -568,14 +561,10 @@ fn export_documents(
             let (uid, uuid) = result?;
             if uid == index_name {
                 let index_path = db_path.join("indexes").join(uuid.to_string());
-                let index = Index::new(
-                    EnvOpenOptions::new().read_txn_without_tls(),
-                    &index_path,
-                    CreateOrOpen::Open,
-                )
-                .with_context(|| {
-                    format!("While trying to open the index at path {:?}", index_path.display())
-                })?;
+                let index = Index::new(EnvOpenOptions::new(), &index_path, CreateOrOpen::Open)
+                    .with_context(|| {
+                        format!("While trying to open the index at path {:?}", index_path.display())
+                    })?;
 
                 let rtxn = index.read_txn()?;
                 let fields_ids_map = index.fields_ids_map(&rtxn)?;
@@ -671,10 +660,8 @@ fn export_documents(
 
 fn export_word_fst(db_path: PathBuf, index_name: &str) -> anyhow::Result<()> {
     let index_scheduler_path = db_path.join("tasks");
-    let env = unsafe {
-        EnvOpenOptions::new().read_txn_without_tls().max_dbs(100).open(&index_scheduler_path)
-    }
-    .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
+    let env = unsafe { EnvOpenOptions::new().max_dbs(100).open(&index_scheduler_path) }
+        .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
 
     let rtxn = env.read_txn()?;
     env.open_databases_and_commit(rtxn, |dbo, rtxn| -> anyhow::Result<_> {
@@ -685,14 +672,10 @@ fn export_word_fst(db_path: PathBuf, index_name: &str) -> anyhow::Result<()> {
             let (uid, uuid) = result?;
             if uid == index_name {
                 let index_path = db_path.join("indexes").join(uuid.to_string());
-                let index = Index::new(
-                    EnvOpenOptions::new().read_txn_without_tls(),
-                    &index_path,
-                    CreateOrOpen::Open,
-                )
-                .with_context(|| {
-                    format!("While trying to open the index at path {:?}", index_path.display())
-                })?;
+                let index = Index::new(EnvOpenOptions::new(), &index_path, CreateOrOpen::Open)
+                    .with_context(|| {
+                        format!("While trying to open the index at path {:?}", index_path.display())
+                    })?;
 
                 let rtxn = index.read_txn()?;
                 let fst = index.words_fst(&rtxn)?;
@@ -714,10 +697,8 @@ fn hair_dryer(
     index_parts: &[IndexPart],
 ) -> anyhow::Result<()> {
     let index_scheduler_path = db_path.join("tasks");
-    let env = unsafe {
-        EnvOpenOptions::new().read_txn_without_tls().max_dbs(100).open(&index_scheduler_path)
-    }
-    .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
+    let env = unsafe { EnvOpenOptions::new().max_dbs(100).open(&index_scheduler_path) }
+        .with_context(|| format!("While trying to open {:?}", index_scheduler_path.display()))?;
 
     eprintln!("Trying to get a read transaction on the index scheduler...");
 
@@ -730,14 +711,10 @@ fn hair_dryer(
             let (uid, uuid) = result?;
             if index_names.iter().any(|i| i == uid) {
                 let index_path = db_path.join("indexes").join(uuid.to_string());
-                let index = Index::new(
-                    EnvOpenOptions::new().read_txn_without_tls(),
-                    &index_path,
-                    CreateOrOpen::Open,
-                )
-                .with_context(|| {
-                    format!("While trying to open the index at path {:?}", index_path.display())
-                })?;
+                let index = Index::new(EnvOpenOptions::new(), &index_path, CreateOrOpen::Open)
+                    .with_context(|| {
+                        format!("While trying to open the index at path {:?}", index_path.display())
+                    })?;
 
                 eprintln!("Trying to get a read transaction on the {uid} index...");
 
