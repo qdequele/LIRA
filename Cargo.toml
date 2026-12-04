@@ -42,9 +42,9 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-# Storage: ZeroDB's typed API (IRBench design 05). The path points to the ZeroDB
-# spike worktree (branch qdequele/zerodb-typed-spike) next to this LIRA worktree.
-zerodb-typed = { path = "../../../../zerodb/.claude/worktrees/zerodb-typed-spike/crates/zerodb-typed" }
+# Storage: ZeroDB's typed API (IRBench design 05), pinned to a commit of
+# ZeroDB's branch qdequele/zerodb-typed-spike.
+zerodb-typed = { git = "https://github.com/qdequele/ZeroDB.git", rev = "8372b981b071f5a0cbaf077885f84cc2c717757e" }
 tikv-jemallocator = {version = "0.7.0", features = ["override_allocator_on_supported_platforms"]}
 
 [profile.release]
