@@ -91,7 +91,7 @@ pub fn to_str_bounds(bounds: &(Bound<String>, Bound<String>)) -> (Bound<&str>, B
 }
 
 pub fn evaluate_equal(
-    rtxn: &heed::RoTxn<'_>,
+    rtxn: &impl heed::TxnRead,
     field_id: u16,
     numbers_db: heed::Database<
         FacetGroupKeyCodec<crate::heed_codec::facet::OrderedF64Codec>,

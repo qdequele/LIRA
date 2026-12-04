@@ -161,8 +161,7 @@ fn delete_old_fid_word_count_docids(
         let mut iter = db.prefix_iter_mut(wtxn, &(fid_to_delete, 0))?;
         while let Some(((fid, _word_count), ())) = iter.next().transpose()? {
             debug_assert_eq!(fid, fid_to_delete);
-            // safety: We don't keep any references to the data.
-            unsafe { iter.del_current()? };
+            iter.del_current()?;
         }
     }
 

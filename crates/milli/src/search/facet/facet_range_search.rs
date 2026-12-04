@@ -13,8 +13,8 @@ use crate::{CboRoaringBitmapCodec, Result};
 /// Find all the document ids for which the given field contains a value contained within
 /// the two bounds.
 pub fn find_docids_of_facet_within_bounds<'t, BoundCodec>(
-    rtxn: &'t heed::RoTxn<'t>,
-    db: heed::Database<'static, FacetGroupKeyCodec<BoundCodec>, FacetGroupValueCodec>,
+    rtxn: &'t impl heed::TxnRead,
+    db: heed::Database<FacetGroupKeyCodec<BoundCodec>, FacetGroupValueCodec>,
     field_id: u16,
     left: &'t Bound<<BoundCodec as BytesEncode<'t>>::EItem>,
     right: &'t Bound<<BoundCodec as BytesEncode<'t>>::EItem>,
@@ -67,9 +67,11 @@ where
 }
 
 /// Fetch the document ids that have a facet with a value between the two given bounds
-struct FacetRangeSearch<'t, 'b, 'bitmap> {
-    rtxn: &'t heed::RoTxn<'t>,
-    db: heed::Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupLazyValueCodec>,
+// ZeroDB port: generic over the transaction, because filters are evaluated
+// in write transactions too (heed allowed it through `Deref`).
+struct FacetRangeSearch<'t, 'b, 'bitmap, T: heed::TxnRead> {
+    rtxn: &'t T,
+    db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupLazyValueCodec>,
     field_id: u16,
     left: Bound<&'b [u8]>,
     right: Bound<&'b [u8]>,
@@ -79,7 +81,7 @@ struct FacetRangeSearch<'t, 'b, 'bitmap> {
     docids: &'bitmap mut RoaringBitmap,
 }
 
-impl<'t> FacetRangeSearch<'t, '_, '_> {
+impl<'t, T: heed::TxnRead> FacetRangeSearch<'t, '_, '_, T> {
     fn run_level_0(&mut self, starting_left_bound: &'t [u8], group_size: usize) -> Result<()> {
         let left_key =
             FacetGroupKey { field_id: self.field_id, level: 0, left_bound: starting_left_bound };

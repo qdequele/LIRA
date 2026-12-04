@@ -47,7 +47,7 @@ impl<'a> From<VectorFilterError<'a>> for Error {
 }
 
 pub(super) fn evaluate(
-    rtxn: &heed::RoTxn<'_>,
+    rtxn: &impl heed::TxnRead,
     index: &Index,
     universe: Option<&RoaringBitmap>,
     embedder: Option<Token>,
@@ -77,7 +77,7 @@ pub(super) fn evaluate(
 }
 
 fn evaluate_inner(
-    rtxn: &heed::RoTxn<'_>,
+    rtxn: &impl heed::TxnRead,
     index: &Index,
     embedder: &Token,
     embedding_configs: &[IndexEmbeddingConfig],

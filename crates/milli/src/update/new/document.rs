@@ -1,3 +1,4 @@
+use heed::TxnRead;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -5,7 +6,7 @@ use std::sync::RwLock;
 
 use bumpalo::Bump;
 use bumparaw_collections::RawMap;
-use heed::{RoTxn, WithoutTls};
+use heed::RoTxn;
 use permissive_json_pointer::SPLIT_SYMBOL;
 use rustc_hash::FxBuildHasher;
 use serde_json::value::RawValue;
@@ -150,7 +151,7 @@ impl<'t, Mapper: FieldIdMapper> Document<'t> for DocumentFromDb<'t, Mapper> {
 impl<'t, Mapper: FieldIdMapper> DocumentFromDb<'t, Mapper> {
     pub fn new(
         docid: DocumentId,
-        rtxn: &'t RoTxn,
+        rtxn: &'t impl TxnRead,
         index: &'t Index,
         db_fields_ids_map: &'t Mapper,
     ) -> Result<Option<Self>> {
@@ -776,7 +777,7 @@ pub struct DocumentContext<
     /// inside of the DB.
     pub db_fields_ids_map: &'indexer FieldsIdsMap,
     /// A transaction providing data from the DB before all indexing operations
-    pub rtxn: RoTxn<'indexer, WithoutTls>,
+    pub rtxn: RoTxn<'indexer>,
 
     /// Global field id map that is up to date with the current state of the indexing process.
     ///

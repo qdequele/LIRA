@@ -1,3 +1,4 @@
+use heed::TxnRead;
 use std::collections::HashMap;
 
 use heed::types::Str;
@@ -16,10 +17,10 @@ pub struct DocumentOperation {
     pub kind: DocumentOperationKind,
 }
 
-pub struct ExternalDocumentsIds(Database<'static, Str, BEU32>);
+pub struct ExternalDocumentsIds(Database<Str, BEU32>);
 
 impl ExternalDocumentsIds {
-    pub fn new(db: Database<'static, Str, BEU32>) -> ExternalDocumentsIds {
+    pub fn new(db: Database<Str, BEU32>) -> ExternalDocumentsIds {
         ExternalDocumentsIds(db)
     }
 
@@ -30,7 +31,7 @@ impl ExternalDocumentsIds {
 
     pub fn get<A: AsRef<str>>(
         &self,
-        rtxn: &RoTxn<'_>,
+        rtxn: &impl TxnRead,
         external_id: A,
     ) -> heed::Result<Option<DocumentId>> {
         self.0.get(rtxn, external_id.as_ref())
@@ -77,7 +78,7 @@ impl ExternalDocumentsIds {
     }
 
     /// Returns an iterator over all the external ids.
-    pub fn iter<'t>(&self, rtxn: &'t RoTxn<'_>) -> heed::Result<RoIter<'t, Str, BEU32>> {
+    pub fn iter<'t>(&self, rtxn: &'t impl TxnRead) -> heed::Result<RoIter<'t, Str, BEU32>> {
         self.0.iter(rtxn)
     }
 }

@@ -1,9 +1,10 @@
+use heed::TxnRead;
 use std::fs::File;
 use std::io::BufReader;
 
 use grenad::Merger;
 use heed::types::{Bytes, DecodeIgnore};
-use heed::{BytesDecode, Error, RoTxn, RwTxn};
+use heed::{BytesDecode, Error, RwTxn};
 use obkv::KvReader;
 use roaring::RoaringBitmap;
 
@@ -149,7 +150,7 @@ impl FacetsUpdateIncremental {
 
 /// Implementation of `FacetsUpdateIncremental` that is independent of milli's `Index` type
 pub struct FacetsUpdateIncrementalInner {
-    pub db: heed::Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    pub db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     pub group_size: u8,
     pub min_level_size: u8,
     pub max_group_size: u8,
@@ -172,7 +173,7 @@ impl FacetsUpdateIncrementalInner {
         field_id: u16,
         level: u8,
         facet_value: &[u8],
-        txn: &RoTxn<'_>,
+        txn: &impl TxnRead,
     ) -> Result<(FacetGroupKey<Vec<u8>>, FacetGroupValue)> {
         assert!(level > 0);
         match self.db.get_lower_than_or_equal_to(

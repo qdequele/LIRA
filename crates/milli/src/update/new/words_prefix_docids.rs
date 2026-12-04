@@ -14,14 +14,14 @@ use crate::update::new::indexer::MiniString;
 use crate::{CboRoaringBitmapCodec, Index, Result};
 
 struct WordPrefixDocids {
-    database: Database<'static, Bytes, CboRoaringBitmapCodec>,
-    prefix_database: Database<'static, Bytes, CboRoaringBitmapCodec>,
+    database: Database<Bytes, CboRoaringBitmapCodec>,
+    prefix_database: Database<Bytes, CboRoaringBitmapCodec>,
 }
 
 impl WordPrefixDocids {
     fn new(
-        database: Database<'static, Bytes, CboRoaringBitmapCodec>,
-        prefix_database: Database<'static, Bytes, CboRoaringBitmapCodec>,
+        database: Database<Bytes, CboRoaringBitmapCodec>,
+        prefix_database: Database<Bytes, CboRoaringBitmapCodec>,
     ) -> WordPrefixDocids {
         WordPrefixDocids { database, prefix_database }
     }
@@ -123,14 +123,14 @@ struct PrefixEntry {
 }
 
 struct WordPrefixIntegerDocids {
-    database: Database<'static, Bytes, CboRoaringBitmapCodec>,
-    prefix_database: Database<'static, Bytes, CboRoaringBitmapCodec>,
+    database: Database<Bytes, CboRoaringBitmapCodec>,
+    prefix_database: Database<Bytes, CboRoaringBitmapCodec>,
 }
 
 impl WordPrefixIntegerDocids {
     fn new(
-        database: Database<'static, Bytes, CboRoaringBitmapCodec>,
-        prefix_database: Database<'static, Bytes, CboRoaringBitmapCodec>,
+        database: Database<Bytes, CboRoaringBitmapCodec>,
+        prefix_database: Database<Bytes, CboRoaringBitmapCodec>,
     ) -> WordPrefixIntegerDocids {
         WordPrefixIntegerDocids { database, prefix_database }
     }
@@ -289,8 +289,7 @@ fn delete_prefixes(
             .remap_data_type::<DecodeIgnore>()
             .prefix_iter_mut(wtxn, prefix.as_bytes())?;
         while iter.next().transpose()?.is_some() {
-            // safety: we do not keep a reference on database entries.
-            unsafe { iter.del_current()? };
+            iter.del_current()?;
         }
     }
 

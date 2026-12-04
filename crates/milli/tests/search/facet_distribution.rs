@@ -19,7 +19,7 @@ use serde_json::{from_value, json};
 fn test_facet_distribution_with_no_facet_values() {
     let path = tempfile::tempdir().unwrap();
     let options = EnvOpenOptions::new();
-    let mut options = options.read_txn_without_tls();
+    let mut options = options;
     options.map_size(10 * 1024 * 1024); // 10 MB
     let index = Index::new(options, &path, CreateOrOpen::create_without_shards()).unwrap();
 

@@ -19,7 +19,7 @@ pub struct FacetsUpdateIncremental {
 }
 
 struct FacetsUpdateIncrementalInner {
-    db: Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    db: Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     field_id: FieldId,
     group_size: u8,
     min_level_size: u8,
@@ -165,7 +165,7 @@ impl FacetsUpdateIncrementalInner {
                                     return Ok(());
                                 }
                                 // remove old left bound
-                                unsafe { parent_it.del_current()? };
+                                parent_it.del_current()?;
                                 drop(parent_it);
                                 changed_parents.push(FacetFieldIdChange {
                                     facet_value: child.facet_value.clone(),

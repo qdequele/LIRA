@@ -1,7 +1,8 @@
 pub use facet_sort_ascending::ascending_facet_sort;
 pub use facet_sort_descending::descending_facet_sort;
 use heed::types::{Bytes, DecodeIgnore};
-use heed::{BytesDecode, RoTxn};
+use heed::BytesDecode;
+use heed::TxnRead;
 use roaring::RoaringBitmap;
 
 pub use self::facet_distribution::{FacetDistribution, OrderBy, DEFAULT_VALUES_PER_FACET};
@@ -60,7 +61,7 @@ pub fn facet_max_value<'t>(
 
 /// Get the first facet value in the facet database
 pub(crate) fn get_first_facet_value<'t, BoundCodec, DC>(
-    txn: &'t RoTxn<'t>,
+    txn: &'t impl TxnRead,
     db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, DC>,
     field_id: u16,
 ) -> heed::Result<Option<BoundCodec::DItem>>
@@ -84,7 +85,7 @@ where
 
 /// Get the last facet value in the facet database
 pub(crate) fn get_last_facet_value<'t, BoundCodec, DC>(
-    txn: &'t RoTxn<'t>,
+    txn: &'t impl TxnRead,
     db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, DC>,
     field_id: u16,
 ) -> heed::Result<Option<BoundCodec::DItem>>
@@ -108,7 +109,7 @@ where
 
 /// Get the height of the highest level in the facet database
 pub(crate) fn get_highest_level<'t, DC>(
-    txn: &'t RoTxn<'t>,
+    txn: &'t impl TxnRead,
     db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, DC>,
     field_id: u16,
 ) -> heed::Result<u8> {

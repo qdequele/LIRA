@@ -47,7 +47,7 @@ impl TempIndex {
     /// Creates a temporary index
     pub fn new_with_map_size(size: usize) -> Self {
         let options = EnvOpenOptions::new();
-        let mut options = options.read_txn_without_tls();
+        let mut options = options;
         options.map_size(size);
         let _tempdir = TempDir::new_in(".").unwrap();
         let inner =

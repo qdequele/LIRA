@@ -2,10 +2,11 @@
 pub mod community_edition;
 #[cfg(feature = "enterprise")]
 pub mod enterprise_edition;
+use heed::TxnRead;
 use std::collections::BTreeSet;
 
 use heed::types::{Bytes, DecodeIgnore, Str};
-use heed::{Database, RoTxn, RwTxn};
+use heed::{Database, RwTxn};
 use roaring::RoaringBitmap;
 
 use crate::{CboRoaringBitmapCodec, Index, Result};
@@ -27,9 +28,9 @@ impl Shards {
 }
 
 /// View over the `shard_docids` DB of an index
-pub struct DbShardDocids<'e>(Database<'e, Str, CboRoaringBitmapCodec>);
+pub struct DbShardDocids(Database<Str, CboRoaringBitmapCodec>);
 
-impl<'e> DbShardDocids<'e> {
+impl DbShardDocids {
     /// Create the view from the index.
     ///
     /// A transaction will be necessary to actually access the view.
@@ -40,7 +41,7 @@ impl<'e> DbShardDocids<'e> {
     /// Create the view from the internal database.
     ///
     /// A transaction will be necessary to actually access the view.
-    pub fn from_database(db: Database<'e, Str, CboRoaringBitmapCodec>) -> Self {
+    pub fn from_database(db: Database<Str, CboRoaringBitmapCodec>) -> Self {
         Self(db)
     }
 
@@ -49,7 +50,7 @@ impl<'e> DbShardDocids<'e> {
     /// Returns `Ok(None)` if the specified shard doesn't exist in the index.
     pub fn docids_intersection(
         &self,
-        rtxn: &RoTxn<'_>,
+        rtxn: &impl TxnRead,
         shard: &str,
         universe: &RoaringBitmap,
     ) -> Result<Option<RoaringBitmap>> {
@@ -58,7 +59,7 @@ impl<'e> DbShardDocids<'e> {
         Ok(Some(CboRoaringBitmapCodec::intersection_with_serialized(docids, universe)?))
     }
 
-    pub fn docids(&self, rtxn: &RoTxn<'_>, shard: &str) -> Result<Option<RoaringBitmap>> {
+    pub fn docids(&self, rtxn: &impl TxnRead, shard: &str) -> Result<Option<RoaringBitmap>> {
         Ok(self.0.get(rtxn, shard)?)
     }
 
@@ -87,10 +88,7 @@ impl<'e> DbShardDocids<'e> {
             let (shard, mut docids) = res?;
             let shard = shard.to_owned();
             if f(&shard, &mut docids) {
-                // SAFETY: we are not keeping any reference to LMDB's data
-                unsafe {
-                    it.put_current(&shard, &docids)?;
-                }
+                it.put_current(&shard, &docids)?;
             }
         }
         Ok(())
@@ -121,10 +119,7 @@ impl<'e> DbShardDocids<'e> {
             let (k, _) = entry?;
             let k = k.to_owned();
             put_it = get_it.remap_data_type();
-            // SAFETY: k has been moved to an owned value so we are not passing any reference to LMDB data
-            unsafe {
-                put_it.put_current(&k, &RoaringBitmap::new())?;
-            }
+            put_it.put_current(&k, &RoaringBitmap::new())?;
             get_it = put_it.remap_data_type();
         }
         Ok(())

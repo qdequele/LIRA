@@ -65,7 +65,7 @@ impl GeoSortStrategy {
 #[allow(clippy::too_many_arguments)]
 pub fn fill_cache(
     index: &Index,
-    txn: &RoTxn<heed::AnyTls>,
+    txn: &RoTxn,
     strategy: GeoSortStrategy,
     ascending: bool,
     target_point: [f64; 2],
@@ -136,7 +136,7 @@ pub fn fill_cache(
 #[allow(clippy::too_many_arguments)]
 pub fn next_bucket(
     index: &Index,
-    txn: &RoTxn<heed::AnyTls>,
+    txn: &RoTxn,
     universe: &RoaringBitmap,
     ascending: bool,
     target_point: [f64; 2],

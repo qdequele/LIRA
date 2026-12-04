@@ -1,3 +1,4 @@
+use heed::TxnRead;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::iter;
@@ -6,7 +7,7 @@ use either::Either;
 use facet_bulk::generate_facet_levels;
 use fst::Streamer;
 use heed::types::{Bytes, DecodeIgnore, Str, Unit};
-use heed::{RoTxn, RwTxn};
+use heed::RwTxn;
 use itertools::{merge_join_by, EitherOrBoth};
 
 use super::document_changes::IndexingContext;
@@ -260,7 +261,7 @@ fn compute_facet_search_database(
     };
 
     fn level_0_searchable_facets<'a>(
-        txn: &'a RoTxn,
+        txn: &'a impl TxnRead,
         index: &'a Index,
         facet_searchable_field_ids: &'a BTreeSet<FieldId>,
     ) -> impl Iterator<Item = Result<(FacetGroupKey<&'a str>, ()), heed::Error>> + 'a {

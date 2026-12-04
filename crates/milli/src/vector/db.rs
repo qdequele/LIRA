@@ -1,10 +1,11 @@
 //! Module containing types and methods to store meta-information about the embedders and fragments
 
+use heed::TxnRead;
 use std::borrow::Cow;
 
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
 use heed::types::{Bytes, SerdeJson, Str, U8};
-use heed::{BytesDecode, BytesEncode, Database, RoTxn, RwTxn, Unspecified};
+use heed::{BytesDecode, BytesEncode, Database, RwTxn, Unspecified};
 use roaring::RoaringBitmap;
 use serde::{Deserialize, Serialize};
 
@@ -92,8 +93,8 @@ pub struct FragmentConfig {
 }
 
 pub struct IndexEmbeddingConfigs {
-    main: Database<'static, Unspecified, Unspecified>,
-    embedder_info: Database<'static, Str, Unspecified>,
+    main: Database<Unspecified, Unspecified>,
+    embedder_info: Database<Str, Unspecified>,
 }
 
 #[derive(Debug)]
@@ -511,8 +512,8 @@ impl<'a> heed::BytesEncode<'a> for LegacyEmbedderInfoCodec {
 
 impl IndexEmbeddingConfigs {
     pub(crate) fn new(
-        main: Database<'static, Unspecified, Unspecified>,
-        embedder_info: Database<'static, Unspecified, Unspecified>,
+        main: Database<Unspecified, Unspecified>,
+        embedder_info: Database<Unspecified, Unspecified>,
     ) -> Self {
         Self { main, embedder_info: embedder_info.remap_types() }
     }
@@ -533,7 +534,10 @@ impl IndexEmbeddingConfigs {
         self.main.remap_key_type::<Str>().delete(wtxn, crate::index::main_key::EMBEDDING_CONFIGS)
     }
 
-    pub fn embedding_configs(&self, rtxn: &RoTxn<'_>) -> heed::Result<Vec<IndexEmbeddingConfig>> {
+    pub fn embedding_configs(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> heed::Result<Vec<IndexEmbeddingConfig>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<Vec<IndexEmbeddingConfig>>>()
@@ -541,7 +545,7 @@ impl IndexEmbeddingConfigs {
             .unwrap_or_default())
     }
 
-    pub fn embedder_id(&self, rtxn: &RoTxn<'_>, name: &str) -> heed::Result<Option<u8>> {
+    pub fn embedder_id(&self, rtxn: &impl TxnRead, name: &str) -> heed::Result<Option<u8>> {
         self.embedder_info.remap_data_type::<U8>().get(rtxn, name)
     }
 
@@ -594,7 +598,7 @@ impl IndexEmbeddingConfigs {
 
     pub fn embedder_info(
         &self,
-        rtxn: &RoTxn<'_>,
+        rtxn: &impl TxnRead,
         name: &str,
     ) -> heed::Result<Option<EmbedderInfo>> {
         if self.use_legacy_embedder_info_codec(rtxn)? {
@@ -613,16 +617,13 @@ impl IndexEmbeddingConfigs {
             while let Some(res) = it.next() {
                 let (embedder_name, info) = res?;
                 let embedder_name = embedder_name.to_owned();
-                // SAFETY: we copied the `embedder_name` so are not using the reference while using put
-                unsafe {
-                    it.put_current(
-                        &embedder_name,
-                        &EmbedderInfo {
-                            embedder_id: info.embedder_id,
-                            embedding_status: EmbeddingStatus::new(),
-                        },
-                    )?;
-                }
+                it.put_current(
+                    &embedder_name,
+                    &EmbedderInfo {
+                        embedder_id: info.embedder_id,
+                        embedding_status: EmbeddingStatus::new(),
+                    },
+                )?;
             }
         } else {
             let mut it =
@@ -631,16 +632,13 @@ impl IndexEmbeddingConfigs {
             while let Some(res) = it.next() {
                 let (embedder_name, info) = res?;
                 let embedder_name = embedder_name.to_owned();
-                // SAFETY: we copied the `embedder_name` so are not using the reference while using put
-                unsafe {
-                    it.put_current(
-                        &embedder_name,
-                        &EmbedderInfo {
-                            embedder_id: info.embedder_id,
-                            embedding_status: EmbeddingStatus::new(),
-                        },
-                    )?;
-                }
+                it.put_current(
+                    &embedder_name,
+                    &EmbedderInfo {
+                        embedder_id: info.embedder_id,
+                        embedding_status: EmbeddingStatus::new(),
+                    },
+                )?;
             }
         };
         Ok(())
@@ -648,7 +646,7 @@ impl IndexEmbeddingConfigs {
 
     pub fn iter_embedder_info<'a>(
         &self,
-        rtxn: &'a RoTxn<'_>,
+        rtxn: &'a impl TxnRead,
     ) -> heed::Result<impl Iterator<Item = heed::Result<(&'a str, EmbedderInfo)>>> {
         if self.use_legacy_embedder_info_codec(rtxn)? {
             self.embedder_info
@@ -665,7 +663,7 @@ impl IndexEmbeddingConfigs {
 
     pub fn iter_embedder_id<'a>(
         &self,
-        rtxn: &'a RoTxn<'_>,
+        rtxn: &'a impl TxnRead,
     ) -> heed::Result<impl Iterator<Item = heed::Result<(&'a str, u8)>>> {
         self.embedder_info.remap_data_type::<U8>().iter(rtxn)
     }
@@ -693,7 +691,7 @@ impl IndexEmbeddingConfigs {
         }
     }
 
-    fn use_legacy_embedder_info_codec(&self, rtxn: &RoTxn<'_>) -> heed::Result<bool> {
+    fn use_legacy_embedder_info_codec(&self, rtxn: &impl TxnRead) -> heed::Result<bool> {
         Ok(self
             .main
             .remap_types::<Str, crate::heed_codec::version::VersionCodec>()
@@ -717,10 +715,7 @@ pub(crate) fn migrate_embedder_info_format(
             EmbedderInfoCodec::bytes_encode(&embedder_info).map_err(heed::Error::Encoding)?;
         let embedder_name = embedder_name.to_owned();
 
-        // SAFETY: we copied the `embedder_name` so are not using the reference while using put
-        unsafe {
-            it.put_current(&embedder_name, &embedder_info)?;
-        }
+        it.put_current(&embedder_name, &embedder_info)?;
     }
 
     Ok(())

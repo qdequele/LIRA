@@ -675,6 +675,9 @@ impl From<HeedError> for Error {
             HeedError::Encoding(_) => InternalError(Serialization(Encoding { db_name: None })),
             HeedError::Decoding(_) => InternalError(Serialization(Decoding { db_name: None })),
             HeedError::EnvAlreadyOpened => UserError(EnvAlreadyOpened),
+            // ZeroDB's error is `#[non_exhaustive]`: an engine error milli
+            // does not know yet is reported as an invalid store.
+            _ => InternalError(Store(MdbError::Invalid)),
         }
     }
 }

@@ -1,5 +1,6 @@
 use heed::types::{SerdeJson, Str};
-use heed::{RoTxn, RwTxn};
+use heed::RwTxn;
+use heed::TxnRead;
 use serde::{Deserialize, Serialize};
 
 use crate::index::main_key;
@@ -12,7 +13,7 @@ pub struct WordPosition {
 }
 
 impl Index {
-    pub fn word_position(&self, txn: &RoTxn<'_>) -> heed::Result<WordPosition> {
+    pub fn word_position(&self, txn: &impl TxnRead) -> heed::Result<WordPosition> {
         self.main
             .remap_types::<Str, SerdeJson<WordPosition>>()
             .get(txn, main_key::WORD_POSITION)

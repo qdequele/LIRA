@@ -2077,7 +2077,7 @@ pub struct InnerIndexSettings {
 impl InnerIndexSettings {
     pub fn from_index(
         index: &Index,
-        rtxn: &heed::RoTxn<'_>,
+        rtxn: &impl heed::TxnRead,
         ip_policy: &http_client::policy::IpPolicy,
         runtime_embedders: Option<RuntimeEmbedders>,
     ) -> Result<Self> {
@@ -2089,7 +2089,7 @@ impl InnerIndexSettings {
     /// avoiding to fail the indexing because of settings that would have been replaced or removed.
     fn from_index_inner(
         index: &Index,
-        rtxn: &heed::RoTxn<'_>,
+        rtxn: &impl heed::TxnRead,
         ip_policy: &http_client::policy::IpPolicy,
         runtime_embedders: Option<RuntimeEmbedders>,
         ignore_embedder_errors: bool,

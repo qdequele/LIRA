@@ -296,7 +296,7 @@ fn criteria_mixup() {
 fn criteria_ascdesc() {
     let path = tempfile::tempdir().unwrap();
     let options = EnvOpenOptions::new();
-    let mut options = options.read_txn_without_tls();
+    let mut options = options;
     options.map_size(12 * 1024 * 1024); // 10 MB
     let index = Index::new(options, &path, CreateOrOpen::create_without_shards()).unwrap();
 

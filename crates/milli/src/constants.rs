@@ -15,3 +15,20 @@ pub const RESERVED_GEOJSON_FIELD_NAME: &str = "_geojson";
 pub const RESERVED_GEO_FIELD_NAME: &str = "_geo";
 pub const RESERVED_GEO_LAT_FIELD_NAME: &str = "_geo.lat";
 pub const RESERVED_GEO_LNG_FIELD_NAME: &str = "_geo.lng";
+
+/// The name of the data file of an environment (index, tasks or auth).
+///
+/// ZeroDB names it `zerodb.dat`, where LMDB named it `data.mdb`. Snapshots
+/// and compaction name the file, so they use this constant.
+pub const DATA_FILE_NAME: &str = crate::heed::DATA_FILE_NAME;
+
+/// The name of the temporary compacted copy of [`DATA_FILE_NAME`].
+pub const DATA_FILE_COPY_NAME: &str = "zerodb.dat.cpy";
+
+#[cfg(test)]
+mod data_file_name_tests {
+    #[test]
+    fn copy_name_extends_data_file_name() {
+        assert_eq!(super::DATA_FILE_COPY_NAME, format!("{}.cpy", super::DATA_FILE_NAME));
+    }
+}

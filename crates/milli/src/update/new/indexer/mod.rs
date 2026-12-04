@@ -1,3 +1,4 @@
+use heed::TxnRead;
 use std::collections::{BTreeMap, BTreeSet, LinkedList};
 use std::iter;
 use std::ops::Bound;
@@ -475,7 +476,7 @@ where
 
 fn vector_stores_from_embedder_actions<'indexer>(
     index: &Index,
-    rtxn: &RoTxn,
+    rtxn: &impl TxnRead,
     embedder_actions: &'indexer BTreeMap<String, EmbedderAction>,
     embedders: &'indexer RuntimeEmbedders,
     index_embedder_category_ids: &'indexer std::collections::HashMap<String, u8>,
@@ -682,7 +683,7 @@ where
 }
 
 pub fn extract_numbers_from_words_fst(
-    rtxn: &RoTxn<'_>,
+    rtxn: &impl TxnRead,
     index: &Index,
     disabled_typos_terms: &DisabledTyposTerms,
 ) -> Result<BTreeSet<String>> {
@@ -702,7 +703,7 @@ pub fn extract_numbers_from_words_fst(
 }
 
 pub fn extract_numbers_from_non_exact_searchable_attributes(
-    rtxn: &RoTxn<'_>,
+    rtxn: &impl TxnRead,
     index: &Index,
     exact_attributes: &FieldIdMapWithMetadata,
     disabled_typos_terms: &DisabledTyposTerms,
@@ -847,8 +848,7 @@ where
             for id in remove_from_everywhere.iter().copied() {
                 let mut iter = database.prefix_iter_mut(wtxn, &id.to_be_bytes())?;
                 while iter.next().transpose()?.is_some() {
-                    // safety: We don't keep any reference to the database.
-                    unsafe { iter.del_current()? };
+                    iter.del_current()?;
                 }
             }
 
@@ -874,8 +874,7 @@ where
             for id in remove_from_facet_search.iter().copied() {
                 let mut iter = database.prefix_iter_mut(wtxn, &id.to_be_bytes())?;
                 while iter.next().transpose()?.is_some() {
-                    // safety: We don't keep any reference to the database.
-                    unsafe { iter.del_current()? };
+                    iter.del_current()?;
                 }
             }
 
@@ -908,8 +907,7 @@ where
                     // The first two bytes corresponds to the field ID
                     // while the third byte corresponds to the level.
                     if key.get(2).copied() != Some(0) {
-                        // safety: We don't keep any reference to the database.
-                        unsafe { iter.del_current()? };
+                        iter.del_current()?;
                     }
                 }
             }
@@ -1143,8 +1141,7 @@ fn delete_old_fid_word_count_docids(
         let mut iter = db.prefix_iter_mut(wtxn, &(fid_to_delete, 0))?;
         while let Some(((fid, _word_count), ())) = iter.next().transpose()? {
             debug_assert_eq!(fid, fid_to_delete);
-            // safety: We don't keep any references to the data.
-            unsafe { iter.del_current()? };
+            iter.del_current()?;
         }
     }
 

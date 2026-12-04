@@ -76,7 +76,7 @@ impl IndexFilter {
 
     pub fn evaluate(
         &self,
-        rtxn: &heed::RoTxn<'_>,
+        rtxn: &impl heed::TxnRead,
         index: &Index,
         fields_ids_map: &FieldsIdsMap,
     ) -> Result<RoaringBitmap> {
@@ -107,7 +107,7 @@ impl IndexFilter {
     }
 
     fn evaluate_operator(
-        rtxn: &heed::RoTxn<'_>,
+        rtxn: &impl heed::TxnRead,
         index: &Index,
         field_id: FieldId,
         universe_hint: Option<&RoaringBitmap>,
@@ -286,7 +286,7 @@ impl IndexFilter {
     }
 
     fn evaluate_shard_operator(
-        rtxn: &heed::RoTxn<'_>,
+        rtxn: &impl heed::TxnRead,
         index: &Index,
         universe_hint: Option<&RoaringBitmap>,
         operator: &Condition,
@@ -330,8 +330,8 @@ impl IndexFilter {
     /// Aggregates the documents ids that are part of the specified range automatically
     /// going deeper through the levels.
     fn explore_facet_levels<'data, BoundCodec>(
-        rtxn: &'data heed::RoTxn<'data>,
-        db: heed::Database<'static, FacetGroupKeyCodec<BoundCodec>, FacetGroupValueCodec>,
+        rtxn: &'data impl heed::TxnRead,
+        db: heed::Database<FacetGroupKeyCodec<BoundCodec>, FacetGroupValueCodec>,
         field_id: FieldId,
         left: &'data Bound<<BoundCodec as heed::BytesEncode<'data>>::EItem>,
         right: &'data Bound<<BoundCodec as heed::BytesEncode<'data>>::EItem>,
@@ -365,7 +365,7 @@ impl IndexFilter {
 
     fn inner_evaluate(
         &self,
-        rtxn: &heed::RoTxn<'_>,
+        rtxn: &impl heed::TxnRead,
         index: &Index,
         field_ids_map: &FieldsIdsMap,
         filterable_attribute_rules: &[FilterableAttributesRule],
@@ -756,7 +756,7 @@ impl IndexFilter {
 }
 
 fn generate_filter_error(
-    rtxn: &heed::RoTxn<'_>,
+    rtxn: &impl heed::TxnRead,
     index: &Index,
     field_id: FieldId,
     operator: &Condition,

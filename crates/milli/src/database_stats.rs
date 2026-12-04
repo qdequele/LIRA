@@ -1,6 +1,7 @@
+use heed::TxnRead;
 use std::mem;
 
-use heed::{Database, DatabaseStat, RoTxn, Unspecified};
+use heed::{Database, DatabaseStat, Unspecified};
 use serde::{Deserialize, Serialize};
 
 use crate::BEU32;
@@ -24,7 +25,7 @@ impl DatabaseStats {
     /// It is not efficient and should be cached somewhere.
     pub(crate) fn new(
         database: Database<BEU32, Unspecified>,
-        rtxn: &RoTxn<'_>,
+        rtxn: &impl TxnRead,
     ) -> heed::Result<Self> {
         let DatabaseStat { page_size, depth: _, branch_pages, leaf_pages, overflow_pages, entries } =
             database.stat(rtxn)?;
