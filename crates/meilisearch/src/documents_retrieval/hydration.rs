@@ -3,13 +3,13 @@ use std::collections::{BTreeSet, HashMap};
 use index_scheduler::IndexScheduler;
 use meilisearch_auth::AuthFilter;
 use meilisearch_types::error::ResponseError;
-use meilisearch_types::heed::RoTxn;
 use meilisearch_types::index_uid::{ForeignIndexUid, IndexUid, SourceIndexUid};
 use meilisearch_types::milli::progress::Progress;
 use meilisearch_types::milli::search::steps::PerformRetrievalStep;
 use meilisearch_types::milli::{
     self, make_document, ExternalDocumentsIds, FieldId, FieldsIdsMap, ForeignKey,
 };
+use meilisearch_types::zerodb_typed::RoTxn;
 use meilisearch_types::{ForeignKeysPerIndex, Index};
 use permissive_json_pointer::{map_leaf_values, map_leaf_values_in_object, visit_leaf_values};
 use serde_json::{Map, Value};

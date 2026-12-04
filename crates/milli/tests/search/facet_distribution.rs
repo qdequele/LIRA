@@ -1,6 +1,5 @@
 use big_s::S;
 use bumpalo::Bump;
-use heed::EnvOpenOptions;
 use http_client::policy::IpPolicy;
 use milli::documents::mmap_from_objects;
 use milli::progress::Progress;
@@ -14,12 +13,13 @@ use milli::{
     OrderBy,
 };
 use serde_json::{from_value, json};
+use zerodb_typed::EnvOpenOptions;
 
 #[test]
 fn test_facet_distribution_with_no_facet_values() {
     let path = tempfile::tempdir().unwrap();
     let options = EnvOpenOptions::new();
-    let mut options = options.read_txn_without_tls();
+    let mut options = options;
     options.map_size(10 * 1024 * 1024); // 10 MB
     let index = Index::new(options, &path, CreateOrOpen::create_without_shards()).unwrap();
 

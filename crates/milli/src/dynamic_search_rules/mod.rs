@@ -4,12 +4,12 @@
 
 use std::cmp::Ordering;
 
-use heed::{BytesDecode, RoTxn, WithoutTls};
 use roaring::RoaringBitmap;
 use time::OffsetDateTime;
+use zerodb_typed::{BytesDecode, RoTxn};
 
+use crate::codec::facet::{FacetGroupKey, FacetGroupValue, OrderedF64Codec};
 use crate::dynamic_search_rules::preview::RulePreviewWithId;
-use crate::heed_codec::facet::{FacetGroupKey, FacetGroupValue, OrderedF64Codec};
 use crate::progress::Progress;
 use crate::search::facet::ascending_facet_sort;
 use crate::search::new::LocatedQueryTerm;
@@ -64,7 +64,7 @@ pub type RuleId = u32;
 /// It should also be created when creating the index (see [`create_metadata`]).
 pub struct DynamicSearchRules {
     index: Index,
-    rtxn: RoTxn<'static, WithoutTls>,
+    rtxn: RoTxn<'static>,
     db_fields_ids_map: FieldsIdsMap,
 }
 
@@ -84,17 +84,13 @@ pub struct DynamicSearchRules {
 #[derive(Clone, Copy)]
 pub struct DynamicSearchRulesView<'a> {
     index: &'a Index,
-    rtxn: &'a RoTxn<'a, WithoutTls>,
+    rtxn: &'a RoTxn<'a>,
     db_fields_ids_map: &'a FieldsIdsMap,
 }
 
 impl<'a> DynamicSearchRulesView<'a> {
     /// Creates a view around an index and rtxn.
-    pub fn new(
-        index: &'a Index,
-        rtxn: &'a RoTxn<'a, WithoutTls>,
-        db_fields_ids_map: &'a FieldsIdsMap,
-    ) -> Self {
+    pub fn new(index: &'a Index, rtxn: &'a RoTxn<'a>, db_fields_ids_map: &'a FieldsIdsMap) -> Self {
         Self { index, rtxn, db_fields_ids_map }
     }
 
@@ -459,7 +455,7 @@ impl DynamicSearchRules {
     }
 
     /// Returns the raw components making up this object.
-    pub fn as_raw(&self) -> (&Index, &RoTxn<'static, WithoutTls>, &FieldsIdsMap) {
+    pub fn as_raw(&self) -> (&Index, &RoTxn<'static>, &FieldsIdsMap) {
         (&self.index, &self.rtxn, &self.db_fields_ids_map)
     }
 

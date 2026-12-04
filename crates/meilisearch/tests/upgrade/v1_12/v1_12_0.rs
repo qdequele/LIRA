@@ -12,6 +12,7 @@ use crate::json;
 use crate::upgrade::copy_dir_all;
 
 #[actix_rt::test]
+#[ignore = "opens a v1.12 database written by LMDB; LIRA stores its data in ZeroDB and does not read LMDB data (instances move by full reimport)"]
 async fn import_v1_12_0() {
     let temp = tempfile::tempdir().unwrap();
     let original_db_path = exist_relative_path!("tests/upgrade/v1_12/v1_12_0.ms");

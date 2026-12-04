@@ -1,20 +1,20 @@
 use std::ops::{Bound, RangeBounds};
 
-use heed::BytesEncode;
 use roaring::RoaringBitmap;
+use zerodb_typed::BytesEncode;
 
 use super::{get_first_facet_value, get_highest_level, get_last_facet_value};
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupLazyValueCodec, FacetGroupValueCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
 use crate::{CboRoaringBitmapCodec, Result};
 
 /// Find all the document ids for which the given field contains a value contained within
 /// the two bounds.
 pub fn find_docids_of_facet_within_bounds<'t, BoundCodec>(
-    rtxn: &'t heed::RoTxn<'t>,
-    db: heed::Database<'static, FacetGroupKeyCodec<BoundCodec>, FacetGroupValueCodec>,
+    rtxn: &'t impl zerodb_typed::TxnRead,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BoundCodec>, FacetGroupValueCodec>,
     field_id: u16,
     left: &'t Bound<<BoundCodec as BytesEncode<'t>>::EItem>,
     right: &'t Bound<<BoundCodec as BytesEncode<'t>>::EItem>,
@@ -28,11 +28,11 @@ where
     let inner;
     let left = match left {
         Bound::Included(left) => {
-            inner = BoundCodec::bytes_encode(left).map_err(heed::Error::Encoding)?;
+            inner = BoundCodec::bytes_encode(left).map_err(zerodb_typed::Error::Encoding)?;
             Bound::Included(inner.as_ref())
         }
         Bound::Excluded(left) => {
-            inner = BoundCodec::bytes_encode(left).map_err(heed::Error::Encoding)?;
+            inner = BoundCodec::bytes_encode(left).map_err(zerodb_typed::Error::Encoding)?;
             Bound::Excluded(inner.as_ref())
         }
         Bound::Unbounded => Bound::Unbounded,
@@ -40,11 +40,11 @@ where
     let inner;
     let right = match right {
         Bound::Included(right) => {
-            inner = BoundCodec::bytes_encode(right).map_err(heed::Error::Encoding)?;
+            inner = BoundCodec::bytes_encode(right).map_err(zerodb_typed::Error::Encoding)?;
             Bound::Included(inner.as_ref())
         }
         Bound::Excluded(right) => {
-            inner = BoundCodec::bytes_encode(right).map_err(heed::Error::Encoding)?;
+            inner = BoundCodec::bytes_encode(right).map_err(zerodb_typed::Error::Encoding)?;
             Bound::Excluded(inner.as_ref())
         }
         Bound::Unbounded => Bound::Unbounded,
@@ -67,9 +67,11 @@ where
 }
 
 /// Fetch the document ids that have a facet with a value between the two given bounds
-struct FacetRangeSearch<'t, 'b, 'bitmap> {
-    rtxn: &'t heed::RoTxn<'t>,
-    db: heed::Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupLazyValueCodec>,
+// Generic over the transaction, because filters are evaluated in write
+// transactions too.
+struct FacetRangeSearch<'t, 'b, 'bitmap, T: zerodb_typed::TxnRead> {
+    rtxn: &'t T,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupLazyValueCodec>,
     field_id: u16,
     left: Bound<&'b [u8]>,
     right: Bound<&'b [u8]>,
@@ -79,7 +81,7 @@ struct FacetRangeSearch<'t, 'b, 'bitmap> {
     docids: &'bitmap mut RoaringBitmap,
 }
 
-impl<'t> FacetRangeSearch<'t, '_, '_> {
+impl<'t, T: zerodb_typed::TxnRead> FacetRangeSearch<'t, '_, '_, T> {
     fn run_level_0(&mut self, starting_left_bound: &'t [u8], group_size: usize) -> Result<()> {
         let left_key =
             FacetGroupKey { field_id: self.field_id, level: 0, left_bound: starting_left_bound };

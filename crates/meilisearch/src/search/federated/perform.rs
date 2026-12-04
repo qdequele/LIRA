@@ -1907,7 +1907,7 @@ impl FacetOrder {
         current_index: &str,
         facets_by_index: &Option<AttributePatterns>,
         index: &milli::Index,
-        rtxn: &milli::heed::RoTxn<'_>,
+        rtxn: &milli::zerodb_typed::RoTxn<'_>,
         fidmap: &FieldsIdsMap,
         metadata_builder: &MetadataBuilder,
     ) -> Result<(), ResponseError> {

@@ -1,6 +1,6 @@
 use bumpalo::Bump;
-use heed::RoTxn;
 use serde_json::Value;
+use zerodb_typed::RoTxn;
 
 use super::document::{
     Document as _, DocumentFromDb, DocumentFromVersions, MergedDocument, Versions,

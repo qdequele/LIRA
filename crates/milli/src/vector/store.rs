@@ -1,9 +1,10 @@
 use hannoy::distances::{Cosine, Hamming};
 use hannoy::{ItemId, Searched};
-use heed::{RoTxn, RwTxn, Unspecified};
 use ordered_float::OrderedFloat;
 use roaring::RoaringBitmap;
 use serde::{Deserialize, Serialize};
+use zerodb_typed::TxnRead;
+use zerodb_typed::{RoTxn, RwTxn, Unspecified};
 
 use crate::progress::Progress;
 use crate::vector::Embeddings;
@@ -81,7 +82,7 @@ impl VectorStore {
     /// The ids are accessed via a lambda to avoid lifetime shenanigans.
     pub fn items_in_store<F, O>(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         store_id: u8,
         with_items: F,
     ) -> crate::Result<O>
@@ -105,7 +106,7 @@ impl VectorStore {
         }
     }
 
-    pub fn dimensions(&self, rtxn: &RoTxn) -> crate::Result<Option<usize>> {
+    pub fn dimensions(&self, rtxn: &impl TxnRead) -> crate::Result<Option<usize>> {
         if self.backend == VectorStoreBackend::Arroy {
             if self.quantized {
                 Ok(self
@@ -681,7 +682,7 @@ impl VectorStore {
         }
     }
 
-    pub fn item_vectors(&self, rtxn: &RoTxn, item_id: u32) -> crate::Result<Vec<Vec<f32>>> {
+    pub fn item_vectors(&self, rtxn: &impl TxnRead, item_id: u32) -> crate::Result<Vec<Vec<f32>>> {
         let mut vectors = Vec::new();
 
         if self.backend == VectorStoreBackend::Arroy {
@@ -717,7 +718,7 @@ impl VectorStore {
 
     pub fn aggregate_stats(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         stats: &mut VectorStoreStats,
     ) -> Result<(), crate::Error> {
         if self.backend == VectorStoreBackend::Arroy {
@@ -758,7 +759,7 @@ impl VectorStore {
     // private functions
     fn _arroy_readers<'a, D: arroy::Distance>(
         &'a self,
-        rtxn: &'a RoTxn<'a>,
+        rtxn: &'a impl TxnRead,
         db: arroy::Database<'static, D>,
     ) -> impl Iterator<Item = Result<arroy::Reader<'a, D>, arroy::Error>> + 'a {
         vector_store_range_for_embedder(self.embedder_index).filter_map(move |index| {
@@ -776,7 +777,7 @@ impl VectorStore {
 
     fn _hannoy_readers<'a, D: hannoy::Distance>(
         &'a self,
-        rtxn: &'a RoTxn<'a>,
+        rtxn: &'a impl TxnRead,
         db: hannoy::Database<'static, D>,
     ) -> impl Iterator<Item = Result<hannoy::Reader<'a, D>, hannoy::Error>> + 'a {
         vector_store_range_for_embedder(self.embedder_index).filter_map(move |index| {
@@ -794,7 +795,7 @@ impl VectorStore {
 
     fn _arroy_items_in_store<D: arroy::Distance, F, O>(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         db: arroy::Database<'static, D>,
         store_id: u8,
         with_items: F,
@@ -813,7 +814,7 @@ impl VectorStore {
 
     fn _hannoy_items_in_store<D: hannoy::Distance, F, O>(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         db: hannoy::Database<'static, D>,
         store_id: u8,
         with_items: F,

@@ -20,7 +20,7 @@ pub mod words_tms;
 
 fn collect_field_values(
     index: &crate::Index,
-    txn: &heed::RoTxn<'_>,
+    txn: &zerodb_typed::RoTxn<'_>,
     fid: &str,
     docids: &[u32],
 ) -> Vec<String> {

@@ -4,13 +4,13 @@ use std::hash::Hash;
 
 use fxhash::FxHashMap;
 use grenad::MergeFunction;
-use heed::types::Bytes;
-use heed::{BytesEncode, Database, RoTxn};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{BytesEncode, Database, RoTxn};
 
 use super::interner::Interned;
 use super::Word;
-use crate::heed_codec::{BytesDecodeOwned, StrBEU16Codec};
+use crate::codec::{BytesDecodeOwned, StrBEU16Codec};
 use crate::proximity::ProximityPrecision;
 use crate::update::MergeCboRoaringBitmaps;
 use crate::{
@@ -80,7 +80,7 @@ impl<'ctx> DatabaseCache<'ctx> {
             }
             (bytes, None) => CboRoaringBitmapCodec::bytes_decode_owned(bytes)
                 .map(Some)
-                .map_err(heed::Error::Decoding)
+                .map_err(zerodb_typed::Error::Decoding)
                 .map_err(Into::into),
         }
     }
@@ -109,7 +109,7 @@ impl<'ctx> DatabaseCache<'ctx> {
 
         CboRoaringBitmapLenCodec::bytes_decode_owned(bitmap_bytes)
             .map(Some)
-            .map_err(heed::Error::Decoding)
+            .map_err(zerodb_typed::Error::Decoding)
             .map_err(Into::into)
     }
 
@@ -165,7 +165,7 @@ impl<'ctx> DatabaseCache<'ctx> {
             }
             (bytes, None) => CboRoaringBitmapCodec::bytes_decode_owned(bytes)
                 .map(Some)
-                .map_err(heed::Error::Decoding)
+                .map_err(zerodb_typed::Error::Decoding)
                 .map_err(Into::into),
         }
     }
@@ -414,7 +414,7 @@ impl<'ctx> SearchContext<'ctx> {
                         .as_ref()
                         .map(|d| CboRoaringBitmapCodec::bytes_decode_owned(d))
                         .transpose()
-                        .map_err(heed::Error::Decoding)?
+                        .map_err(zerodb_typed::Error::Decoding)?
                 } else {
                     // Compute the distance at the attribute level and store it in the cache.
                     let fids = self.index.searchable_fields_ids(self.txn, self.fields_ids_map)?;
@@ -434,7 +434,7 @@ impl<'ctx> SearchContext<'ctx> {
                         .map(Cow::into_owned)
                         .map(Cow::Owned)
                         .map(Some)
-                        .map_err(heed::Error::Decoding)?;
+                        .map_err(zerodb_typed::Error::Decoding)?;
                     self.db_cache
                         .word_pair_proximity_docids
                         .insert((proximity, word1, word2), encoded);

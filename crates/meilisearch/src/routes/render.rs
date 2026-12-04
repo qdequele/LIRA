@@ -12,14 +12,14 @@ use meilisearch_auth::AuthFilter;
 use meilisearch_types::deserr::DeserrJsonError;
 use meilisearch_types::error::deserr_codes::{InvalidRenderInput, InvalidRenderTemplate};
 use meilisearch_types::error::{Code, ErrorCode, ResponseError};
-use meilisearch_types::heed::RoTxn;
 use meilisearch_types::index_uid::IndexUid;
 use meilisearch_types::keys::actions;
 use meilisearch_types::milli::prompt::{Prompt, PromptData};
 use meilisearch_types::milli::update::new::document::DocumentFromDb;
 use meilisearch_types::milli::vector::json_template::{self, JsonTemplate};
 use meilisearch_types::milli::{FieldIdMapWithMetadata, FieldsIdsMap, GlobalFieldsIdsMap};
-use meilisearch_types::{heed, milli, Index};
+use meilisearch_types::zerodb_typed::RoTxn;
+use meilisearch_types::{milli, zerodb_typed, Index};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::Value;
@@ -232,7 +232,7 @@ enum FetchInputError {
     #[error("parameter `{missing_param}` missing for kind `{kind}`")]
     MissingParameterForKind { kind: RenderQueryInputKind, missing_param: &'static str },
     #[error("internal error: {0}")]
-    Heed(#[from] heed::Error),
+    Store(#[from] zerodb_typed::Error),
     #[error("internal error: {0}")]
     Milli(#[from] Box<milli::Error>),
     #[error("document `{docid}` not found in `{index_uid}`")]
@@ -255,7 +255,7 @@ impl ErrorCode for FetchInputError {
             | FetchInputError::ParseInlineSearch { .. }
             | FetchInputError::ParseInlineSearchQ
             | FetchInputError::MissingParameterForKind { .. } => Code::InvalidRenderInput,
-            FetchInputError::Heed(_) | FetchInputError::Milli(_) => Code::Internal,
+            FetchInputError::Store(_) | FetchInputError::Milli(_) => Code::Internal,
             FetchInputError::DocumentNotFound { .. } => Code::RenderDocumentNotFound,
             FetchInputError::Features { error } => error.error_code(),
         }
@@ -265,11 +265,7 @@ impl ErrorCode for FetchInputError {
 fn fetch_input<'doc>(
     RenderQueryInput { kind, index_uid, id, inline }: &'doc RenderQueryInput,
     features: RoFeatures,
-    index_rtxn_fidmap: Option<(
-        &'doc Index,
-        &'doc RoTxn<'doc, heed::WithoutTls>,
-        &'doc FieldsIdsMap,
-    )>,
+    index_rtxn_fidmap: Option<(&'doc Index, &'doc RoTxn<'doc>, &'doc FieldsIdsMap)>,
     doc_alloc: &'doc Bump,
 ) -> Result<RenderableInput<'doc>, FetchInputError> {
     let kind = *kind;
@@ -418,7 +414,7 @@ enum FetchTemplateError {
     #[error("{}", error.parsing_error(""))]
     InlineFragmentParsing { error: json_template::Error },
     #[error("internal error: {0}")]
-    Heed(#[from] heed::Error),
+    Store(#[from] zerodb_typed::Error),
     #[error("{error}")]
     Features { error: Box<index_scheduler::Error> },
     #[error("cannot open index `{index}`: {error}")]
@@ -439,7 +435,7 @@ impl ErrorCode for FetchTemplateError {
             }
             FetchTemplateError::InlineTemplateParsing(_)
             | FetchTemplateError::InlineFragmentParsing { .. } => Code::TemplateParsingError,
-            FetchTemplateError::Heed(_) => Code::Internal,
+            FetchTemplateError::Store(_) => Code::Internal,
             FetchTemplateError::Features { error } => error.error_code(),
             FetchTemplateError::CannotOpenIndex { .. } => Code::IndexNotFound,
         }
@@ -450,26 +446,26 @@ enum RenderQueryTemplateView<'a> {
     DocumentTemplate {
         index_uid: &'a str,
         index: Index,
-        rtxn: RoTxn<'static, heed::WithoutTls>,
+        rtxn: RoTxn<'static>,
         embedder: &'a str,
         document_template_max_bytes: Option<NonZeroUsize>,
     },
     ChatDocumentTemplate {
         index: Index,
-        rtxn: RoTxn<'static, heed::WithoutTls>,
+        rtxn: RoTxn<'static>,
         document_template_max_bytes: Option<NonZeroUsize>,
     },
     IndexingFragment {
         index_uid: &'a str,
         index: Index,
-        rtxn: RoTxn<'static, heed::WithoutTls>,
+        rtxn: RoTxn<'static>,
         embedder: &'a str,
         fragment: &'a str,
     },
     SearchFragment {
         index_uid: &'a str,
         index: Index,
-        rtxn: RoTxn<'static, heed::WithoutTls>,
+        rtxn: RoTxn<'static>,
         embedder: &'a str,
         fragment: &'a str,
     },
@@ -486,10 +482,7 @@ impl<'a> RenderQueryTemplateView<'a> {
     #[allow(clippy::type_complexity)]
     pub fn fetch(
         self,
-    ) -> Result<
-        (RenderingTemplate, Option<(Index, RoTxn<'static, heed::WithoutTls>)>),
-        FetchTemplateError,
-    > {
+    ) -> Result<(RenderingTemplate, Option<(Index, RoTxn<'static>)>), FetchTemplateError> {
         use RenderQueryTemplateView::*;
         Ok(match self {
             DocumentTemplate { index_uid, index, rtxn, embedder, document_template_max_bytes } => {
@@ -624,10 +617,7 @@ fn fetch_template<'a>(
     auth_filter: &'a AuthFilter,
     features: RoFeatures,
     template: &'a RenderQueryTemplate,
-) -> Result<
-    (RenderingTemplate, Option<(Index, RoTxn<'static, heed::WithoutTls>)>),
-    FetchTemplateError,
-> {
+) -> Result<(RenderingTemplate, Option<(Index, RoTxn<'static>)>), FetchTemplateError> {
     let RenderQueryTemplate {
         kind,
         index_uid,

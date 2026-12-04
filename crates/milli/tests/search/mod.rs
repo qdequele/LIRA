@@ -5,7 +5,6 @@ use std::io::Write;
 use big_s::S;
 use bumpalo::Bump;
 use either::{Either, Left, Right};
-use heed::EnvOpenOptions;
 use http_client::policy::IpPolicy;
 use maplit::{btreemap, hashset};
 use milli::progress::Progress;
@@ -20,6 +19,7 @@ use milli::{
 };
 use serde::{Deserialize, Deserializer};
 use slice_group_by::GroupBy;
+use zerodb_typed::EnvOpenOptions;
 
 mod distinct;
 mod facet_distribution;
@@ -39,7 +39,7 @@ pub const CONTENT: &str = include_str!("../assets/test_set.ndjson");
 pub fn setup_search_index_with_criteria(criteria: &[Criterion]) -> Index {
     let path = tempfile::tempdir().unwrap();
     let options = EnvOpenOptions::new();
-    let mut options = options.read_txn_without_tls();
+    let mut options = options;
     options.map_size(10 * 1024 * 1024); // 10 MiB
     let index = Index::new(options, &path, milli::CreateOrOpen::create_without_shards()).unwrap();
 

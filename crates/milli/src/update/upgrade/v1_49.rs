@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use charabia::TokenizerBuilder;
-use heed::types::Str;
-use heed::RwTxn;
+use zerodb_typed::types::Str;
+use zerodb_typed::RwTxn;
 
 use super::{UpgradeIndex, UpgradeParams};
 use crate::index::AssociatedSynonyms;

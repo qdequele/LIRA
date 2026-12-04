@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use big_s::S;
 use bumpalo::Bump;
 use fst::IntoStreamer;
-use heed::RwTxn;
 use http_client::policy::IpPolicy;
 use maplit::hashset;
 use time::OffsetDateTime;
+use zerodb_typed::RwTxn;
 
 use super::*;
 use crate::constants::RESERVED_GEO_FIELD_NAME;
@@ -2695,11 +2695,14 @@ fn geo_filtered_placeholder_search_should_not_return_deleted_documents() {
     let fields_ids_map = index.fields_ids_map(&wtxn).unwrap();
     let external_ids_to_delete = ["5", "6", "7", "12", "17", "19"];
     let deleted_internal_ids = delete_documents(&mut wtxn, &index, &external_ids_to_delete);
+    // ZeroDB: `Search` reads through a read transaction, so commit first.
+    wtxn.commit().unwrap();
+    let rtxn = index.read_txn().unwrap();
 
     // Placeholder search with geo filter
     let filter = Filter::from_str("_geoRadius(50.6924, 3.1763, 20000)").unwrap().unwrap();
     let results = index
-        .search(&wtxn, &fields_ids_map)
+        .search(&rtxn, &fields_ids_map)
         .filter(Some(IndexFilter::from(filter)))
         .execute()
         .unwrap();
@@ -2712,7 +2715,7 @@ fn geo_filtered_placeholder_search_should_not_return_deleted_documents() {
         );
     }
 
-    wtxn.commit().unwrap();
+    drop(rtxn);
 
     db_snap!(index, facet_id_f64_docids);
     db_snap!(index, facet_id_string_docids);

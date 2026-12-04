@@ -1,7 +1,8 @@
-use meilisearch_types::heed::types::Str;
-use meilisearch_types::heed::{self, Database, DatabaseOpener, RoTxn, RwTxn, WithoutTls};
-use meilisearch_types::milli::heed_codec::version::VersionCodec;
+use meilisearch_types::milli::codec::version::VersionCodec;
 use meilisearch_types::versioning;
+use meilisearch_types::zerodb_typed::types::Str;
+use meilisearch_types::zerodb_typed::TxnRead;
+use meilisearch_types::zerodb_typed::{self, Database, RwTxn};
 
 use crate::upgrade::upgrade_index_scheduler;
 use crate::Result;
@@ -17,20 +18,23 @@ mod entry_name {
 }
 
 #[derive(Clone)]
-pub struct Versioning<'e> {
-    pub version: Database<'e, Str, VersionCodec>,
+pub struct Versioning {
+    pub version: Database<Str, VersionCodec>,
 }
 
-impl<'e> Versioning<'e> {
+impl Versioning {
     pub const fn nb_db() -> u32 {
         NUMBER_OF_DATABASES
     }
 
-    pub fn used_size(&self, rtxn: &RoTxn) -> Result<u64> {
+    pub fn used_size(&self, rtxn: &impl TxnRead) -> Result<u64> {
         Ok(self.version.stat(rtxn)?.non_free_page_size() as u64)
     }
 
-    pub fn get_version(&self, rtxn: &RoTxn) -> Result<Option<(u32, u32, u32)>, heed::Error> {
+    pub fn get_version(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> Result<Option<(u32, u32, u32)>, zerodb_typed::Error> {
         self.version.get(rtxn, entry_name::MAIN)
     }
 
@@ -38,11 +42,11 @@ impl<'e> Versioning<'e> {
         &self,
         wtxn: &mut RwTxn,
         version: (u32, u32, u32),
-    ) -> Result<(), heed::Error> {
+    ) -> Result<(), zerodb_typed::Error> {
         self.version.put(wtxn, entry_name::MAIN, &version)
     }
 
-    pub fn set_current_version(&self, wtxn: &mut RwTxn) -> Result<(), heed::Error> {
+    pub fn set_current_version(&self, wtxn: &mut RwTxn) -> Result<(), zerodb_typed::Error> {
         let major = versioning::VERSION_MAJOR;
         let minor = versioning::VERSION_MINOR;
         let patch = versioning::VERSION_PATCH;
@@ -51,16 +55,16 @@ impl<'e> Versioning<'e> {
 
     /// Return `Self` without checking anything about the version
     pub fn raw_new(
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
-    ) -> Result<Self, heed::Error> {
-        let version = dbo.create_database(wtxn, Some(db_name::VERSION))?;
+        dbo: &meilisearch_types::zerodb_typed::Env,
+        wtxn: &mut RwTxn,
+    ) -> Result<Self, zerodb_typed::Error> {
+        let version = Database::create(dbo, wtxn, Some(db_name::VERSION))?;
         Ok(Self { version })
     }
 
     pub(crate) fn new(
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::zerodb_typed::Env,
+        wtxn: &mut RwTxn,
         db_version: (u32, u32, u32),
     ) -> Result<Self> {
         let this = Self::raw_new(dbo, wtxn)?;
@@ -80,14 +84,5 @@ impl<'e> Versioning<'e> {
         this.set_current_version(wtxn)?;
 
         Ok(this)
-    }
-}
-
-impl<'e> meilisearch_types::heed::OnCommit for Versioning<'e> {
-    type Committed = Versioning<'static>;
-
-    fn on_commit(self, token: &heed::CommitToken) -> Self::Committed {
-        let Self { version } = self;
-        Versioning { version: version.on_commit(token) }
     }
 }

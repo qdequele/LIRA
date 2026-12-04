@@ -1,9 +1,9 @@
 use std::borrow::Cow;
 
-use meilisearch_types::heed::{BoxedError, BytesDecode, BytesEncode};
+use meilisearch_types::zerodb_typed::{BoxedError, BytesDecode, BytesEncode};
 use uuid::Uuid;
 
-/// A heed codec for value of struct Uuid.
+/// A codec for value of struct Uuid.
 pub struct UuidCodec;
 
 impl<'a> BytesDecode<'a> for UuidCodec {

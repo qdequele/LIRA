@@ -1,7 +1,8 @@
 use std::collections::HashMap;
+use zerodb_typed::TxnRead;
 
-use heed::types::Str;
-use heed::{Database, RoIter, RoTxn, RwTxn};
+use zerodb_typed::types::Str;
+use zerodb_typed::{Database, RoIter, RoTxn, RwTxn};
 
 use crate::{DocumentId, BEU32};
 
@@ -16,29 +17,32 @@ pub struct DocumentOperation {
     pub kind: DocumentOperationKind,
 }
 
-pub struct ExternalDocumentsIds(Database<'static, Str, BEU32>);
+pub struct ExternalDocumentsIds(Database<Str, BEU32>);
 
 impl ExternalDocumentsIds {
-    pub fn new(db: Database<'static, Str, BEU32>) -> ExternalDocumentsIds {
+    pub fn new(db: Database<Str, BEU32>) -> ExternalDocumentsIds {
         ExternalDocumentsIds(db)
     }
 
     /// Returns `true` if hard and soft external documents lists are empty.
-    pub fn is_empty(&self, rtxn: &RoTxn<'_>) -> heed::Result<bool> {
+    pub fn is_empty(&self, rtxn: &RoTxn<'_>) -> zerodb_typed::Result<bool> {
         self.0.is_empty(rtxn)
     }
 
     pub fn get<A: AsRef<str>>(
         &self,
-        rtxn: &RoTxn<'_>,
+        rtxn: &impl TxnRead,
         external_id: A,
-    ) -> heed::Result<Option<DocumentId>> {
+    ) -> zerodb_typed::Result<Option<DocumentId>> {
         self.0.get(rtxn, external_id.as_ref())
     }
 
     /// An helper function to debug this type, returns an `HashMap` of both,
     /// soft and hard fst maps, combined.
-    pub fn to_hash_map(&self, rtxn: &RoTxn<'_>) -> heed::Result<HashMap<String, DocumentId>> {
+    pub fn to_hash_map(
+        &self,
+        rtxn: &RoTxn<'_>,
+    ) -> zerodb_typed::Result<HashMap<String, DocumentId>> {
         let mut map = HashMap::default();
         for result in self.0.iter(rtxn)? {
             let (external, internal) = result?;
@@ -59,7 +63,7 @@ impl ExternalDocumentsIds {
         &self,
         wtxn: &mut RwTxn<'_>,
         operations: Vec<DocumentOperation>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         for DocumentOperation { external_id, internal_id, kind } in operations {
             match kind {
                 DocumentOperationKind::Create => {
@@ -77,7 +81,7 @@ impl ExternalDocumentsIds {
     }
 
     /// Returns an iterator over all the external ids.
-    pub fn iter<'t>(&self, rtxn: &'t RoTxn<'_>) -> heed::Result<RoIter<'t, Str, BEU32>> {
+    pub fn iter<'t>(&self, rtxn: &'t impl TxnRead) -> zerodb_typed::Result<RoIter<'t, Str, BEU32>> {
         self.0.iter(rtxn)
     }
 }

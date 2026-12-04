@@ -13,10 +13,10 @@ use std::collections::BTreeSet;
 
 use charabia::Language;
 use fst::{IntoStreamer, Streamer};
-use heed::{RoTxn, RwTxn};
 use rust_stemmers::{Algorithm, Stemmer};
+use zerodb_typed::{RoTxn, RwTxn};
 
-use crate::heed_codec::CboRoaringBitmapLenCodec;
+use crate::codec::CboRoaringBitmapLenCodec;
 use crate::update::del_add::DelAdd;
 use crate::update::new::fst_merger_builder::FstMergerBuilder;
 use crate::{Index, Result};

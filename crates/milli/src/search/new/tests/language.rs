@@ -13,7 +13,7 @@ fn test_kanji_language_detection() {
         ]))
         .unwrap();
 
-    let txn = index.write_txn().unwrap();
+    let txn = index.read_txn().unwrap();
     let fields_ids_map = index.fields_ids_map(&txn).unwrap();
 
     let mut search = index.search(&txn, &fields_ids_map);

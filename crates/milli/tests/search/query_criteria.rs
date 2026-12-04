@@ -2,7 +2,6 @@ use std::cmp::Reverse;
 
 use big_s::S;
 use bumpalo::Bump;
-use heed::EnvOpenOptions;
 use http_client::policy::IpPolicy;
 use itertools::Itertools;
 use maplit::hashset;
@@ -17,6 +16,7 @@ use milli::{
     TermsMatchingStrategy,
 };
 use rand::RngExt as _;
+use zerodb_typed::EnvOpenOptions;
 use Criterion::*;
 
 use crate::search::{self, EXTERNAL_DOCUMENTS_IDS};
@@ -296,7 +296,7 @@ fn criteria_mixup() {
 fn criteria_ascdesc() {
     let path = tempfile::tempdir().unwrap();
     let options = EnvOpenOptions::new();
-    let mut options = options.read_txn_without_tls();
+    let mut options = options;
     options.map_size(12 * 1024 * 1024); // 10 MB
     let index = Index::new(options, &path, CreateOrOpen::create_without_shards()).unwrap();
 

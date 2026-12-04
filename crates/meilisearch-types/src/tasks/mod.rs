@@ -1145,8 +1145,8 @@ mod tests {
     use std::str::FromStr;
 
     use super::{Details, Kind};
-    use crate::heed::types::SerdeJson;
-    use crate::heed::{BytesDecode, BytesEncode};
+    use crate::zerodb_typed::types::SerdeJson;
+    use crate::zerodb_typed::{BytesDecode, BytesEncode};
 
     #[test]
     fn bad_deser() {

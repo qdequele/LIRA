@@ -1,8 +1,8 @@
 This issue is about updating Meilisearch dependencies:
-  - [ ] Update Meilisearch dependencies with the help of `cargo +nightly udeps --all-targets` (remove unused dependencies) and `cargo upgrade` (upgrade dependencies versions) - ⚠️ Some repositories may contain subdirectories (like heed, charabia, or deserr). Take care of updating these in the main crate as well. This won't be done automatically by `cargo upgrade`.
+  - [ ] Update Meilisearch dependencies with the help of `cargo +nightly udeps --all-targets` (remove unused dependencies) and `cargo upgrade` (upgrade dependencies versions) - ⚠️ Some repositories may contain subdirectories (like charabia or deserr). Take care of updating these in the main crate as well. This won't be done automatically by `cargo upgrade`.
     - [ ] [deserr](https://github.com/meilisearch/deserr)
     - [ ] [charabia](https://github.com/meilisearch/charabia/)
-    - [ ] [heed](https://github.com/meilisearch/heed/)
+    - [ ] zerodb-typed (ZeroDB)
     - [ ] [roaring-rs](https://github.com/RoaringBitmap/roaring-rs/)
     - [ ] [obkv](https://github.com/meilisearch/obkv)
     - [ ] [grenad](https://github.com/meilisearch/grenad/)

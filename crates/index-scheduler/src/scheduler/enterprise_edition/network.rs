@@ -9,19 +9,19 @@ use std::time::Duration;
 use bumpalo::Bump;
 use hashbrown::hash_map::EntryRef;
 use http_client::reqwest::header::AUTHORIZATION;
-use meilisearch_types::heed::RoTxn;
 use meilisearch_types::index_uid::{AnyIndex, UserIndex};
 use meilisearch_types::milli::documents::PrimaryKey;
-use meilisearch_types::milli::heed::RwTxn;
 use meilisearch_types::milli::progress::{EmbedderStats, Progress, VariableNameStep};
 use meilisearch_types::milli::sharding::enterprise_edition::Resharding;
 use meilisearch_types::milli::sharding::{DbShardDocids, ShardBalancingOutcome, Shards};
 use meilisearch_types::milli::update::new::indexer;
 use meilisearch_types::milli::vector::RuntimeEmbedders;
+use meilisearch_types::milli::zerodb_typed::RwTxn;
 use meilisearch_types::milli::{self, MustStopProcessing};
 use meilisearch_types::network::{route, Remote};
 use meilisearch_types::tasks::network::{ExportMode, ExportShard, NetworkTopologyState, Origin};
 use meilisearch_types::tasks::{KindWithContent, Status, Task};
+use meilisearch_types::zerodb_typed::TxnRead;
 use roaring::RoaringBitmap;
 
 use crate::scheduler::create_batch::Batch;
@@ -604,7 +604,7 @@ impl IndexScheduler {
 fn docids_for_shard<'a>(
     new_shard_docids: &'a mut hashbrown::HashMap<String, RoaringBitmap>,
     shard: &str,
-    rtxn: &RoTxn<'_>,
+    rtxn: &impl TxnRead,
     shard_docids: &DbShardDocids,
 ) -> Result<&'a mut RoaringBitmap, milli::Error> {
     Ok(match new_shard_docids.entry_ref(shard) {
@@ -658,7 +658,7 @@ fn balance_shards(
                     let docids = docids_for_shard(
                         &mut new_shard_docids,
                         previous,
-                        index_wtxn,
+                        &*index_wtxn,
                         shard_docids,
                     )?;
 
@@ -675,7 +675,7 @@ fn balance_shards(
             continue;
         };
 
-        let docids = docids_for_shard(&mut new_shard_docids, new, index_wtxn, shard_docids)?;
+        let docids = docids_for_shard(&mut new_shard_docids, new, &*index_wtxn, shard_docids)?;
         docids.insert(docid);
     }
 

@@ -106,7 +106,7 @@ fn create_fields_mapping(
 
 impl<'a, 'i> Transform<'a, 'i> {
     pub fn new(
-        wtxn: &mut heed::RwTxn<'_>,
+        wtxn: &mut zerodb_typed::RwTxn<'_>,
         index: &'i Index,
         indexer_config: IndexerConfig<'a>,
         index_documents_method: IndexDocumentsMethod,
@@ -170,7 +170,7 @@ impl<'a, 'i> Transform<'a, 'i> {
     pub fn read_documents<R, FP>(
         &mut self,
         reader: EnrichedDocumentsBatchReader<R>,
-        wtxn: &mut heed::RwTxn<'_>,
+        wtxn: &mut zerodb_typed::RwTxn<'_>,
         progress_callback: FP,
         should_abort: &MustStopProcessing,
     ) -> Result<usize>
@@ -264,7 +264,7 @@ impl<'a, 'i> Transform<'a, 'i> {
                 let base_obkv = self
                     .index
                     .documents
-                    .remap_data_type::<heed::types::Bytes>()
+                    .remap_data_type::<zerodb_typed::types::Bytes>()
                     .get(wtxn, &original_key)?
                     .ok_or(InternalError::DatabaseMissingEntry {
                         db_name: db_name::DOCUMENTS,
@@ -503,7 +503,7 @@ impl<'a, 'i> Transform<'a, 'i> {
     #[tracing::instrument(level = "trace", skip_all, target = "indexing::transform")]
     pub(crate) fn output_from_sorter<F>(
         self,
-        wtxn: &mut heed::RwTxn<'_>,
+        wtxn: &mut zerodb_typed::RwTxn<'_>,
         progress_callback: F,
     ) -> Result<TransformOutput>
     where
@@ -808,7 +808,7 @@ impl<'a, 'i> Transform<'a, 'i> {
     )]
     pub fn prepare_for_documents_reindexing(
         self,
-        wtxn: &mut heed::RwTxn<'i>,
+        wtxn: &mut zerodb_typed::RwTxn<'i>,
         settings_diff: InnerIndexSettingsDiff,
     ) -> Result<TransformOutput> {
         // There already has been a document addition, the primary key should be set by now.

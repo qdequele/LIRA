@@ -4,8 +4,8 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use meilisearch_types::heed::{EnvClosingEvent, EnvFlags, EnvOpenOptions};
 use meilisearch_types::milli::{CreateOrOpen, Index, Result};
+use meilisearch_types::zerodb_typed::{EnvClosingEvent, EnvFlags, EnvOpenOptions};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -313,7 +313,7 @@ fn create_or_open_index(
     create_or_open: CreateOrOpen,
 ) -> Result<Index> {
     let options = EnvOpenOptions::new();
-    let mut options = options.read_txn_without_tls();
+    let mut options = options;
     options.map_size(clamp_to_page_size(map_size));
 
     // You can find more details about this experimental
@@ -328,7 +328,7 @@ fn create_or_open_index(
     };
     options.max_readers(max_readers);
     if enable_mdb_writemap {
-        unsafe { options.flags(EnvFlags::WRITE_MAP) };
+        options.flags(EnvFlags::WRITE_MAP);
     }
 
     if let Some((created, updated)) = date {
@@ -342,8 +342,8 @@ fn create_or_open_index(
 #[cfg(test)]
 mod tests {
 
-    use meilisearch_types::heed::{Env, WithoutTls};
     use meilisearch_types::index_uid::UserIndex;
+    use meilisearch_types::zerodb_typed::Env;
     use meilisearch_types::Index;
     use uuid::Uuid;
 
@@ -352,8 +352,8 @@ mod tests {
     use crate::utils::clamp_to_page_size;
     use crate::IndexScheduler;
 
-    impl IndexMapper<'_> {
-        fn test() -> (Self, Env<WithoutTls>, IndexSchedulerHandle) {
+    impl IndexMapper {
+        fn test() -> (Self, Env, IndexSchedulerHandle) {
             let (index_scheduler, handle) = IndexScheduler::test(true, vec![]);
             (index_scheduler.index_mapper, index_scheduler.env, handle)
         }

@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use bumpalo::Bump;
-use heed::EnvOpenOptions;
 use http_client::policy::IpPolicy;
 use milli::documents::mmap_from_objects;
 use milli::progress::Progress;
@@ -15,6 +14,7 @@ use milli::{
 };
 use serde_json::{from_value, json};
 use tempfile::tempdir;
+use zerodb_typed::EnvOpenOptions;
 use Criterion::*;
 
 #[test]
@@ -80,6 +80,9 @@ fn test_typo_tolerance_one_typo() {
         .unwrap();
 
     // typo is now supported for 4 letters words
+    // ZeroDB: `Search` reads through a read transaction, so commit first.
+    txn.commit().unwrap();
+    let txn = index.read_txn().unwrap();
     let progress = Progress::quiet();
     let mut search = Search::new(
         &txn,
@@ -161,6 +164,9 @@ fn test_typo_tolerance_two_typo() {
         .unwrap();
 
     // typo is now supported for 4 letters words
+    // ZeroDB: `Search` reads through a read transaction, so commit first.
+    txn.commit().unwrap();
+    let txn = index.read_txn().unwrap();
     let progress = Progress::quiet();
     let mut search = Search::new(
         &txn,
@@ -183,7 +189,7 @@ fn test_typo_tolerance_two_typo() {
 fn test_typo_disabled_on_word() {
     let tmp = tempdir().unwrap();
     let options = EnvOpenOptions::new();
-    let mut options = options.read_txn_without_tls();
+    let mut options = options;
     options.map_size(4096 * 100);
     let index = Index::new(options, tmp.path(), CreateOrOpen::create_without_shards()).unwrap();
 
@@ -280,6 +286,9 @@ fn test_typo_disabled_on_word() {
         )
         .unwrap();
 
+    // ZeroDB: `Search` reads through a read transaction, so commit first.
+    txn.commit().unwrap();
+    let txn = index.read_txn().unwrap();
     let progress = Progress::quiet();
     let mut search = Search::new(
         &txn,
@@ -345,6 +354,9 @@ fn test_disable_typo_on_attribute() {
         )
         .unwrap();
 
+    // ZeroDB: `Search` reads through a read transaction, so commit first.
+    txn.commit().unwrap();
+    let txn = index.read_txn().unwrap();
     let progress = Progress::quiet();
     let mut search = Search::new(
         &txn,

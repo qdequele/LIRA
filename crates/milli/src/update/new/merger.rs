@@ -2,11 +2,11 @@ use std::cell::RefCell;
 use std::ops::BitOr;
 
 use hashbrown::HashMap;
-use heed::types::Bytes;
-use heed::{Database, RoTxn};
 use memmap2::Mmap;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{Database, RoTxn};
 
 use super::channel::*;
 use super::extract::{
@@ -179,7 +179,7 @@ impl<'a> FacetDatabases<'a> {
         &self,
         rtxn: &'t RoTxn<'_>,
         key: &[u8],
-    ) -> heed::Result<Option<&'t [u8]>> {
+    ) -> zerodb_typed::Result<Option<&'t [u8]>> {
         let (facet_kind, key) = FacetKind::extract_from_key(key);
 
         let value =

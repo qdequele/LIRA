@@ -1,7 +1,7 @@
 use anyhow::bail;
-use meilisearch_types::heed::{DatabaseOpener, RwTxn, WithoutTls};
 use meilisearch_types::tasks::{Details, KindWithContent, Status, Task};
 use meilisearch_types::versioning;
+use meilisearch_types::zerodb_typed::RwTxn;
 use time::OffsetDateTime;
 use tracing::info;
 
@@ -16,10 +16,10 @@ mod v1_49;
 mod v1_50;
 
 trait UpgradeIndexScheduler {
-    fn upgrade<'e>(
+    fn upgrade(
         &self,
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::zerodb_typed::Env,
+        wtxn: &mut RwTxn,
     ) -> anyhow::Result<()>;
     /// Whether the migration should be applied, depending on the initial version of the index scheduler before
     /// any migration was applied
@@ -36,9 +36,9 @@ trait UpgradeIndexScheduler {
 /// If migrations start taking take a long time, it might prevent tasks from being registered.
 /// If this issue manifests, then it can be mitigated by adding a `fn target_version` to `UpgradeIndexScheduler`,
 /// to be able to write intermediate versions and drop the wtxn between applying migrations.
-pub fn upgrade_index_scheduler<'e>(
-    dbo: &DatabaseOpener<'e, WithoutTls>,
-    wtxn: &mut RwTxn<'e>,
+pub fn upgrade_index_scheduler(
+    dbo: &meilisearch_types::zerodb_typed::Env,
+    wtxn: &mut RwTxn,
     versioning: &Versioning,
     initial_version: (u32, u32, u32),
 ) -> anyhow::Result<()> {

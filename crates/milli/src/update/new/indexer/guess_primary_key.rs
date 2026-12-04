@@ -1,6 +1,6 @@
 use bumparaw_collections::RawMap;
-use heed::RoTxn;
 use rustc_hash::FxBuildHasher;
+use zerodb_typed::RoTxn;
 
 use crate::documents::{PrimaryKey, DEFAULT_PRIMARY_KEY};
 use crate::update::new::StdResult;

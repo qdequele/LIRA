@@ -1,17 +1,18 @@
 use std::fs::File;
 use std::io::BufReader;
+use zerodb_typed::TxnRead;
 
 use grenad::{CompressionType, Merger};
-use heed::types::Bytes;
-use heed::{BytesDecode, BytesEncode, Error, PutFlags, RoTxn, RwTxn};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{BytesDecode, BytesEncode, Error, PutFlags, RwTxn};
 
 use super::{clear_facet_levels, FACET_GROUP_SIZE, FACET_MIN_LEVEL_SIZE};
-use crate::facet::FacetType;
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValue, FacetGroupValueCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
+use crate::facet::FacetType;
 use crate::update::del_add::{DelAdd, KvReaderDelAdd};
 use crate::update::index_documents::{create_writer, valid_lmdb_key, writer_into_reader};
 use crate::update::MergeDeladdCboRoaringBitmaps;
@@ -67,7 +68,7 @@ impl<'i> FacetsUpdateBulk<'i> {
     }
 
     #[tracing::instrument(level = "trace", skip_all, target = "indexing::facets::bulk")]
-    pub fn execute(self, wtxn: &mut heed::RwTxn<'_>) -> Result<()> {
+    pub fn execute(self, wtxn: &mut zerodb_typed::RwTxn<'_>) -> Result<()> {
         let Self { index, field_ids, group_size, min_level_size, facet_type, delta_data } = self;
 
         let db = match facet_type {
@@ -89,7 +90,7 @@ impl<'i> FacetsUpdateBulk<'i> {
 
 /// Implementation of `FacetsUpdateBulk` that is independent of milli's `Index` type
 pub(crate) struct FacetsUpdateBulkInner<R: std::io::Read + std::io::Seek> {
-    pub db: heed::Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    pub db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     pub delta_data: Option<Merger<R, MergeDeladdCboRoaringBitmaps>>,
     pub group_size: u8,
     pub min_level_size: u8,
@@ -137,9 +138,7 @@ impl<R: std::io::Read + std::io::Seek> FacetsUpdateBulkInner<R> {
                 buffer.push(1);
                 // then we extend the buffer with the docids bitmap
                 buffer.extend_from_slice(value);
-                unsafe {
-                    database.put_current_with_options::<Bytes>(PutFlags::APPEND, key, &buffer)?
-                };
+                database.put_current_with_options::<Bytes>(PutFlags::APPEND, key, &buffer)?;
             }
         } else {
             let mut buffer = Vec::new();
@@ -188,7 +187,7 @@ impl<R: std::io::Read + std::io::Seek> FacetsUpdateBulkInner<R> {
     fn compute_levels_for_field_id(
         &self,
         field_id: FieldId,
-        txn: &RoTxn<'_>,
+        txn: &impl TxnRead,
     ) -> Result<Vec<grenad::Reader<BufReader<File>>>> {
         let subwriters = self.compute_higher_levels(txn, field_id, 32, &mut |_, _| Ok(()))?;
 
@@ -197,7 +196,7 @@ impl<R: std::io::Read + std::io::Seek> FacetsUpdateBulkInner<R> {
     #[allow(clippy::type_complexity)]
     fn read_level_0<'t>(
         &self,
-        rtxn: &'t RoTxn<'t>,
+        rtxn: &'t impl TxnRead,
         field_id: u16,
         handle_group: &mut dyn FnMut(&[RoaringBitmap], &'t [u8]) -> Result<()>,
     ) -> Result<()> {
@@ -251,7 +250,7 @@ impl<R: std::io::Read + std::io::Seek> FacetsUpdateBulkInner<R> {
     #[allow(clippy::type_complexity)]
     fn compute_higher_levels<'t>(
         &self,
-        rtxn: &'t RoTxn<'t>,
+        rtxn: &'t impl TxnRead,
         field_id: u16,
         level: u8,
         handle_group: &mut dyn FnMut(&[RoaringBitmap], &'t [u8]) -> Result<()>,
@@ -357,9 +356,9 @@ mod tests {
 
     use roaring::RoaringBitmap;
 
+    use crate::codec::facet::OrderedF64Codec;
+    use crate::codec::StrRefCodec;
     use crate::documents::mmap_from_objects;
-    use crate::heed_codec::facet::OrderedF64Codec;
-    use crate::heed_codec::StrRefCodec;
     use crate::index::tests::TempIndex;
     use crate::update::facet::test_helpers::{ordered_string, FacetIndex};
     use crate::{db_snap, milli_snap, FilterableAttributesRule};

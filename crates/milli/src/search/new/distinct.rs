@@ -1,14 +1,14 @@
-use heed::types::{Bytes, Str, Unit};
-use heed::{Database, RoPrefix, RoTxn};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::{Bytes, Str, Unit};
+use zerodb_typed::{Database, RoPrefix, RoTxn};
 
 const FID_SIZE: usize = 2;
 const DOCID_SIZE: usize = 4;
 
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValueCodec, FieldDocIdFacetCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
 use crate::{FieldId, FieldsIdsMap, Index, Result, SearchContext};
 
 pub struct DistinctOutput {
@@ -75,7 +75,7 @@ fn facet_value_docids(
     txn: &RoTxn<'_>,
     field_id: u16,
     facet_value: &[u8],
-) -> heed::Result<Option<RoaringBitmap>> {
+) -> zerodb_typed::Result<Option<RoaringBitmap>> {
     database
         .get(txn, &FacetGroupKey { field_id, level: 0, left_bound: facet_value })
         .map(|opt| opt.map(|v| v.bitmap))

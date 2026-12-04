@@ -3,9 +3,9 @@ This module tests the `geo_sort` ranking rule
 */
 
 use big_s::S;
-use heed::RoTxn;
 use itertools::Itertools;
 use maplit::hashset;
+use zerodb_typed::RoTxn;
 
 use crate::constants::RESERVED_GEO_FIELD_NAME;
 use crate::index::tests::TempIndex;

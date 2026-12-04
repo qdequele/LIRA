@@ -6,10 +6,10 @@ use std::io::{self, BufReader};
 use bytemuck::allocation::pod_collect_to_vec;
 use byteorder::{BigEndian, ReadBytesExt as _};
 use grenad::{MergeFunction, Merger, MergerBuilder};
-use heed::types::Bytes;
-use heed::{BytesDecode, RwTxn};
 use obkv::{KvReader, KvWriter};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{BytesDecode, RwTxn};
 
 use super::helpers::{
     self, merge_deladd_cbo_roaring_bitmaps_into_cbo_roaring_bitmap, valid_lmdb_key,
@@ -828,7 +828,7 @@ where
 #[tracing::instrument(level = "trace", skip_all, target = "indexing::write_db")]
 fn write_entries_into_database<R, K, V, FS, FM, MF>(
     merger: Merger<R, MF>,
-    database: &heed::Database<K, V>,
+    database: &zerodb_typed::Database<K, V>,
     wtxn: &mut RwTxn<'_>,
     serialize_value: FS,
     merge_values: FM,
@@ -867,7 +867,7 @@ where
 #[tracing::instrument(level = "trace", skip_all, target = "indexing::write_db")]
 fn write_proximity_entries_into_database_additional_searchables<R, MF>(
     merger: Merger<R, MF>,
-    database: &heed::Database<U8StrStrCodec, CboRoaringBitmapCodec>,
+    database: &zerodb_typed::Database<U8StrStrCodec, CboRoaringBitmapCodec>,
     wtxn: &mut RwTxn<'_>,
 ) -> Result<()>
 where
@@ -879,11 +879,10 @@ where
     while let Some((key, value)) = iter.next()? {
         if valid_lmdb_key(key) {
             let (proximity_to_insert, word1, word2) =
-                U8StrStrCodec::bytes_decode(key).map_err(heed::Error::Decoding)?;
+                U8StrStrCodec::bytes_decode(key).map_err(zerodb_typed::Error::Decoding)?;
             let data_to_insert = match KvReaderDelAdd::from_slice(value).get(DelAdd::Addition) {
-                Some(value) => {
-                    CboRoaringBitmapCodec::bytes_decode(value).map_err(heed::Error::Decoding)?
-                }
+                Some(value) => CboRoaringBitmapCodec::bytes_decode(value)
+                    .map_err(zerodb_typed::Error::Decoding)?,
                 None => continue,
             };
 

@@ -3,11 +3,11 @@ use std::ops::Deref;
 
 use big_s::S;
 use bumpalo::Bump;
-use heed::{EnvOpenOptions, RwTxn};
 use http_client::policy::IpPolicy;
 use maplit::btreemap;
 use memmap2::Mmap;
 use tempfile::TempDir;
+use zerodb_typed::{EnvOpenOptions, RwTxn};
 
 use crate::constants::RESERVED_GEO_FIELD_NAME;
 use crate::error::{Error, InternalError};
@@ -47,7 +47,7 @@ impl TempIndex {
     /// Creates a temporary index
     pub fn new_with_map_size(size: usize) -> Self {
         let options = EnvOpenOptions::new();
-        let mut options = options.read_txn_without_tls();
+        let mut options = options;
         options.map_size(size);
         let _tempdir = TempDir::new_in(".").unwrap();
         let inner =
@@ -249,7 +249,7 @@ impl TempIndex {
 
     pub fn search<'a>(
         &'a self,
-        rtxn: &'a heed::RoTxn<'a>,
+        rtxn: &'a zerodb_typed::RoTxn<'a>,
         fields_ids_map: &'a FieldsIdsMap,
     ) -> Search<'a> {
         self.inner.search(

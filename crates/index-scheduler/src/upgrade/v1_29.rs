@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
-use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::{DatabaseOpener, RwTxn, WithoutTls};
+use meilisearch_types::zerodb_typed::types::{SerdeJson, Str};
+use meilisearch_types::zerodb_typed::RwTxn;
 use serde::{Deserialize, Serialize};
 
 use crate::Result;
@@ -36,9 +36,16 @@ pub struct Remote {
     pub write_api_key: Option<String>,
 }
 
-pub fn get_network(dbo: &DatabaseOpener<WithoutTls>, wtxn: &RwTxn) -> Result<Option<Network>> {
+pub fn get_network(
+    dbo: &meilisearch_types::zerodb_typed::Env,
+    wtxn: &RwTxn,
+) -> Result<Option<Network>> {
     let Some(network_db) =
-        dbo.open_database::<Str, SerdeJson<Network>>(wtxn, Some(db_name::EXPERIMENTAL_FEATURES))?
+        meilisearch_types::zerodb_typed::Database::<Str, SerdeJson<Network>>::open(
+            dbo,
+            wtxn,
+            Some(db_name::EXPERIMENTAL_FEATURES),
+        )?
     else {
         return Ok(None);
     };

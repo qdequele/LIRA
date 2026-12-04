@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::{DatabaseOpener, RwTxn, WithoutTls};
+use meilisearch_types::zerodb_typed::types::{SerdeJson, Str};
+use meilisearch_types::zerodb_typed::RwTxn;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -51,10 +51,10 @@ mod db_keys {
 pub struct MigrateNetwork;
 
 impl super::UpgradeIndexScheduler for MigrateNetwork {
-    fn upgrade<'e>(
+    fn upgrade(
         &self,
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::zerodb_typed::Env,
+        wtxn: &mut RwTxn,
     ) -> anyhow::Result<()> {
         let Some(v1_30::Network { local, remotes, leader, version }) =
             v1_30::get_network(dbo, wtxn)?
@@ -94,13 +94,16 @@ impl super::UpgradeIndexScheduler for MigrateNetwork {
     }
 }
 
-fn set_network<'e>(
-    dbo: &DatabaseOpener<'e, WithoutTls>,
-    wtxn: &mut RwTxn<'e>,
+fn set_network(
+    dbo: &meilisearch_types::zerodb_typed::Env,
+    wtxn: &mut RwTxn,
     network: &Network,
 ) -> Result<()> {
-    let network_db =
-        dbo.create_database::<Str, SerdeJson<Network>>(wtxn, Some(db_name::EXPERIMENTAL_FEATURES))?;
+    let network_db = meilisearch_types::zerodb_typed::Database::<Str, SerdeJson<Network>>::create(
+        dbo,
+        wtxn,
+        Some(db_name::EXPERIMENTAL_FEATURES),
+    )?;
 
     network_db.put(wtxn, db_keys::NETWORK, network)?;
     Ok(())

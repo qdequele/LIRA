@@ -4,7 +4,7 @@ use bumpalo::Bump;
 use cellulite::zerometry::ZerometryCodec;
 use geo_types::Geometry;
 use geojson::GeoJson;
-use heed::{BytesEncode, RoTxn};
+use zerodb_typed::{BytesEncode, RoTxn};
 use zerometry::Zerometry;
 
 use crate::update::new::channel::GeoJsonSender;

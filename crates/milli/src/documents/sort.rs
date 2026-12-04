@@ -1,15 +1,15 @@
 use std::collections::{BTreeSet, VecDeque};
 
-use heed::Database;
 use roaring::RoaringBitmap;
+use zerodb_typed::Database;
 
+use crate::codec::facet::{FacetGroupKeyCodec, FacetGroupValueCodec};
+use crate::codec::BytesRefCodec;
 use crate::constants::{
     RESERVED_GEO_FIELD_NAME, RESERVED_GEO_LAT_FIELD_NAME, RESERVED_GEO_LNG_FIELD_NAME,
 };
 use crate::documents::geo_sort::next_bucket;
 use crate::documents::GeoSortParameter;
-use crate::heed_codec::facet::{FacetGroupKeyCodec, FacetGroupValueCodec};
-use crate::heed_codec::BytesRefCodec;
 use crate::search::facet::{ascending_facet_sort, descending_facet_sort};
 use crate::{is_faceted, AscDesc, DocumentId, FieldsIdsMap, Member, UserError};
 
@@ -179,9 +179,9 @@ impl Iterator for SortedDocumentsIterator<'_> {
 /// Most builders won't ever be built, because pagination will skip them.
 pub struct SortedDocumentsIteratorBuilder<'ctx> {
     index: &'ctx crate::Index,
-    rtxn: &'ctx heed::RoTxn<'ctx>,
-    number_db: Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
-    string_db: Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    rtxn: &'ctx zerodb_typed::RoTxn<'ctx>,
+    number_db: Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    string_db: Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     fields: &'ctx [AscDescId],
     candidates: RoaringBitmap,
     geo_candidates: &'ctx RoaringBitmap,
@@ -231,9 +231,9 @@ impl<'ctx> SortedDocumentsIteratorBuilder<'ctx> {
     #[allow(clippy::too_many_arguments)]
     fn build_facet(
         index: &'ctx crate::Index,
-        rtxn: &'ctx heed::RoTxn<'ctx>,
-        number_db: Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
-        string_db: Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+        rtxn: &'ctx zerodb_typed::RoTxn<'ctx>,
+        number_db: Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+        string_db: Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
         next_fields: &'ctx [AscDescId],
         candidates: RoaringBitmap,
         geo_candidates: &'ctx RoaringBitmap,
@@ -311,9 +311,9 @@ impl<'ctx> SortedDocumentsIteratorBuilder<'ctx> {
     #[allow(clippy::too_many_arguments)]
     fn build_geo(
         index: &'ctx crate::Index,
-        rtxn: &'ctx heed::RoTxn<'ctx>,
-        number_db: Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
-        string_db: Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+        rtxn: &'ctx zerodb_typed::RoTxn<'ctx>,
+        number_db: Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+        string_db: Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
         next_fields: &'ctx [AscDescId],
         candidates: RoaringBitmap,
         geo_candidates: &'ctx RoaringBitmap,
@@ -386,10 +386,10 @@ impl<'ctx> SortedDocumentsIteratorBuilder<'ctx> {
 /// A structure owning the data needed during the lifetime of a [`SortedDocumentsIterator`].
 pub struct SortedDocuments<'ctx> {
     index: &'ctx crate::Index,
-    rtxn: &'ctx heed::RoTxn<'ctx>,
+    rtxn: &'ctx zerodb_typed::RoTxn<'ctx>,
     fields: Vec<AscDescId>,
-    number_db: Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
-    string_db: Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    number_db: Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    string_db: Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     candidates: &'ctx RoaringBitmap,
     geo_candidates: RoaringBitmap,
 }
@@ -411,7 +411,7 @@ impl<'ctx> SortedDocuments<'ctx> {
 
 pub fn recursive_sort<'ctx>(
     index: &'ctx crate::Index,
-    rtxn: &'ctx heed::RoTxn<'ctx>,
+    rtxn: &'ctx zerodb_typed::RoTxn<'ctx>,
     fields_ids_map: &FieldsIdsMap,
     sort: &[AscDesc],
     candidates: &'ctx RoaringBitmap,

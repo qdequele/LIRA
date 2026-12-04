@@ -1,4 +1,4 @@
-use heed::RwTxn;
+use zerodb_typed::RwTxn;
 
 use super::{UpgradeIndex, UpgradeParams};
 use crate::{vector::db::migrate_embedder_info_format, Index, Result};

@@ -1,5 +1,5 @@
-use meilisearch_types::heed::{DatabaseOpener, RwTxn, WithoutTls};
 use meilisearch_types::tasks::{KindWithContent, Status, Task};
+use meilisearch_types::zerodb_typed::RwTxn;
 use time::OffsetDateTime;
 
 use super::UpgradeIndexScheduler;
@@ -10,10 +10,10 @@ use crate::Result;
 pub struct MigrateDynamicSearchRules;
 
 impl UpgradeIndexScheduler for MigrateDynamicSearchRules {
-    fn upgrade<'e>(
+    fn upgrade(
         &self,
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::zerodb_typed::Env,
+        wtxn: &mut RwTxn,
     ) -> anyhow::Result<()> {
         let queue = TaskQueue::new(dbo, wtxn)?;
 

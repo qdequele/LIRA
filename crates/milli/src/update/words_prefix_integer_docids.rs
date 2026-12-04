@@ -2,12 +2,12 @@ use std::collections::{HashMap, HashSet};
 use std::str;
 
 use grenad::CompressionType;
-use heed::types::Bytes;
-use heed::{BytesDecode, BytesEncode, Database};
 use tracing::debug;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{BytesDecode, BytesEncode, Database};
 
+use crate::codec::StrBEU16Codec;
 use crate::error::SerializationError;
-use crate::heed_codec::StrBEU16Codec;
 use crate::index::main_key::WORDS_PREFIXES_FST_KEY;
 use crate::update::del_add::{deladd_serialize_add_side, DelAdd, KvWriterDelAdd};
 use crate::update::index_documents::{
@@ -17,9 +17,9 @@ use crate::update::index_documents::{
 use crate::{CboRoaringBitmapCodec, Result};
 
 pub struct WordPrefixIntegerDocids<'t, 'i> {
-    wtxn: &'t mut heed::RwTxn<'i>,
-    prefix_database: Database<'static, StrBEU16Codec, CboRoaringBitmapCodec>,
-    word_database: Database<'static, StrBEU16Codec, CboRoaringBitmapCodec>,
+    wtxn: &'t mut zerodb_typed::RwTxn<'i>,
+    prefix_database: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
+    word_database: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
     pub(crate) chunk_compression_type: CompressionType,
     pub(crate) chunk_compression_level: Option<u32>,
     pub(crate) max_nb_chunks: Option<usize>,
@@ -28,9 +28,9 @@ pub struct WordPrefixIntegerDocids<'t, 'i> {
 
 impl<'t, 'i> WordPrefixIntegerDocids<'t, 'i> {
     pub fn new(
-        wtxn: &'t mut heed::RwTxn<'i>,
-        prefix_database: Database<'static, StrBEU16Codec, CboRoaringBitmapCodec>,
-        word_database: Database<'static, StrBEU16Codec, CboRoaringBitmapCodec>,
+        wtxn: &'t mut zerodb_typed::RwTxn<'i>,
+        prefix_database: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
+        word_database: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
     ) -> WordPrefixIntegerDocids<'t, 'i> {
         WordPrefixIntegerDocids {
             wtxn,
@@ -77,7 +77,7 @@ impl<'t, 'i> WordPrefixIntegerDocids<'t, 'i> {
                 new_word_integer_docids.into_stream_merger_iter()?;
             while let Some((key, data)) = new_word_integer_docids_iter.next()? {
                 let (word, pos) =
-                    StrBEU16Codec::bytes_decode(key).map_err(heed::Error::Decoding)?;
+                    StrBEU16Codec::bytes_decode(key).map_err(zerodb_typed::Error::Decoding)?;
 
                 current_prefixes = match current_prefixes.take() {
                     Some(prefixes) if word.starts_with(&prefixes[0]) => Some(prefixes),
@@ -149,7 +149,7 @@ impl<'t, 'i> WordPrefixIntegerDocids<'t, 'i> {
             let mut iter = self.prefix_database.iter_mut(self.wtxn)?.lazily_decode_data();
             while let Some(((prefix, _), _)) = iter.next().transpose()? {
                 if del_prefix_fst_words.contains(prefix.as_bytes()) {
-                    unsafe { iter.del_current()? };
+                    iter.del_current()?;
                 }
             }
             drop(iter);

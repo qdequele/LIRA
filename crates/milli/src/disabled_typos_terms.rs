@@ -1,6 +1,7 @@
-use heed::types::{SerdeJson, Str};
-use heed::{RoTxn, RwTxn};
 use serde::{Deserialize, Serialize};
+use zerodb_typed::types::{SerdeJson, Str};
+use zerodb_typed::RwTxn;
+use zerodb_typed::TxnRead;
 
 use crate::index::main_key;
 use crate::Index;
@@ -12,7 +13,10 @@ pub struct DisabledTyposTerms {
 }
 
 impl Index {
-    pub fn disabled_typos_terms(&self, txn: &RoTxn<'_>) -> heed::Result<DisabledTyposTerms> {
+    pub fn disabled_typos_terms(
+        &self,
+        txn: &impl TxnRead,
+    ) -> zerodb_typed::Result<DisabledTyposTerms> {
         self.main
             .remap_types::<Str, SerdeJson<DisabledTyposTerms>>()
             .get(txn, main_key::DISABLED_TYPOS_TERMS)
@@ -23,7 +27,7 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         disabled_typos_terms: &DisabledTyposTerms,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<DisabledTyposTerms>>().put(
             txn,
             main_key::DISABLED_TYPOS_TERMS,
