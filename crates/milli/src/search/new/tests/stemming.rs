@@ -7,6 +7,7 @@ This module tests the stemming setting:
 - words are stemmed in the locales of the localized attributes rules, or in English without any
 - the stems are kept in sync with the indexed words
 - with several locales, the query is stemmed in each of them
+- when a word has too many variants, the most frequent ones are kept
 - some query words are never stemmed: short words, words with digits, exact words,
   and prefixes that are not indexed words
 */
@@ -15,7 +16,7 @@ use charabia::Language;
 
 use super::collect_field_values;
 use crate::index::tests::TempIndex;
-use crate::stemming::Stemmers;
+use crate::stemming::{most_frequent_variants, Stemmers};
 use crate::{LocalizedAttributesRule, Search, SearchResult, TermsMatchingStrategy};
 
 fn all_attributes_are_in(locales: &[Language]) -> Vec<LocalizedAttributesRule> {
@@ -266,4 +267,33 @@ fn some_words_are_not_stemmed() {
     assert_eq!(search(&index, "running", |_| ()), vec![2]);
     assert_eq!(search(&index, "run far", |_| ()), vec![3]);
     assert_eq!(search(&index, "run", |_| ()), vec![3, 2]);
+}
+
+#[test]
+fn the_most_frequent_variants_are_kept() {
+    let index = TempIndex::new();
+    index
+        .update_settings(|s| {
+            s.set_primary_key("id".to_owned());
+            s.set_stemming(true);
+        })
+        .unwrap();
+    index
+        .add_documents(documents!([
+            { "id": 0, "title": "connections" },
+            { "id": 1, "title": "connected connections" },
+            { "id": 2, "title": "connecting connections connected" },
+            { "id": 3, "title": "connect" },
+        ]))
+        .unwrap();
+
+    let txn = index.read_txn().unwrap();
+    let all: std::collections::BTreeSet<String> =
+        variants(&index, "connection").into_iter().collect();
+    let kept = |limit| most_frequent_variants(&index, &txn, all.clone(), limit).unwrap();
+    // "connections" is in 3 documents, "connected" in 2, "connect" and "connecting" in 1.
+    assert_eq!(kept(2), vec!["connections", "connected"]);
+    assert_eq!(kept(3), vec!["connections", "connected", "connect"]);
+    // Under the limit, all the variants are kept, in word order.
+    assert_eq!(kept(10), vec!["connect", "connected", "connecting", "connections"]);
 }

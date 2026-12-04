@@ -288,7 +288,13 @@ fn find_stem_variants(
 
     let stems_fst = ctx.index.stems_fst(ctx.txn)?;
     let word = ctx.word_interner.get(original);
-    let variants = ctx.stemmers.variants(&stems_fst, word, limits::MAX_STEM_VARIANT_COUNT);
+    let variants = ctx.stemmers.variants(&stems_fst, word, limits::MAX_STEM_SCAN_COUNT);
+    let variants = crate::stemming::most_frequent_variants(
+        ctx.index,
+        ctx.txn,
+        variants,
+        limits::MAX_STEM_VARIANT_COUNT,
+    )?;
     Ok(variants.into_iter().map(|variant| ctx.word_interner.insert(variant)).collect())
 }
 

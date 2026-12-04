@@ -13,9 +13,10 @@ use std::collections::BTreeSet;
 
 use charabia::Language;
 use fst::{IntoStreamer, Streamer};
-use heed::RwTxn;
+use heed::{RoTxn, RwTxn};
 use rust_stemmers::{Algorithm, Stemmer};
 
+use crate::heed_codec::CboRoaringBitmapLenCodec;
 use crate::update::del_add::DelAdd;
 use crate::update::new::fst_merger_builder::FstMergerBuilder;
 use crate::{Index, Result};
@@ -121,6 +122,30 @@ impl Stemmers {
         }
         variants
     }
+}
+
+/// Keeps the `limit` variants found in the most documents, the most frequent first.
+///
+/// Ties are broken by the order of the words, so that the result is deterministic.
+pub fn most_frequent_variants(
+    index: &Index,
+    rtxn: &RoTxn<'_>,
+    variants: BTreeSet<String>,
+    limit: usize,
+) -> Result<Vec<String>> {
+    if variants.len() <= limit {
+        return Ok(variants.into_iter().collect());
+    }
+
+    let word_docids_len = index.word_docids.remap_data_type::<CboRoaringBitmapLenCodec>();
+    let mut counted = Vec::with_capacity(variants.len());
+    for variant in variants {
+        let count = word_docids_len.get(rtxn, &variant)?.unwrap_or(0);
+        counted.push((count, variant));
+    }
+    // The sort is stable and the variants are in word order.
+    counted.sort_by(|(left, _), (right, _)| right.cmp(left));
+    Ok(counted.into_iter().take(limit).map(|(_, variant)| variant).collect())
 }
 
 /// Merges the given entries into the stems FST, the same way the words FST is built:
