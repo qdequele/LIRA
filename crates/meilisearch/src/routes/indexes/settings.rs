@@ -520,13 +520,13 @@ make_setting_routes!(
     {
         route: "/stemming",
         update_verb: put,
-        value_type: bool,
+        value_type: meilisearch_types::settings::StemmingSetting,
         err_type: meilisearch_types::deserr::DeserrJsonError<
             meilisearch_types::error::deserr_codes::InvalidSettingsStemming,
         >,
         attr: stemming,
         camelcase_attr: "stemming",
-        body_example: json!(true),
+        body_example: json!(["title", "description"]),
         analytics: StemmingAnalytics
     },
     {

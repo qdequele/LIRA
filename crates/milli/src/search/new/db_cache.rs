@@ -14,7 +14,7 @@ use crate::heed_codec::{BytesDecodeOwned, StrBEU16Codec};
 use crate::proximity::ProximityPrecision;
 use crate::update::MergeCboRoaringBitmaps;
 use crate::{
-    CboRoaringBitmapCodec, CboRoaringBitmapLenCodec, Result, SearchContext, U8StrStrCodec,
+    CboRoaringBitmapCodec, CboRoaringBitmapLenCodec, FieldId, Result, SearchContext, U8StrStrCodec,
 };
 
 /// A cache storing pointers to values in the LMDB databases.
@@ -32,6 +32,8 @@ pub struct DatabaseCache<'ctx> {
         FxHashMap<(u8, Interned<String>, Interned<String>), Option<Cow<'ctx, [u8]>>>,
     pub word_docids: FxHashMap<Interned<String>, Option<Cow<'ctx, [u8]>>>,
     pub exact_word_docids: FxHashMap<Interned<String>, Option<Cow<'ctx, [u8]>>>,
+    /// The documents containing a stem variant in the attributes the `stemming` setting selects.
+    pub stem_word_docids: FxHashMap<Interned<String>, Option<Cow<'ctx, [u8]>>>,
     pub word_prefix_docids: FxHashMap<Interned<String>, Option<Cow<'ctx, [u8]>>>,
     pub exact_word_prefix_docids: FxHashMap<Interned<String>, Option<Cow<'ctx, [u8]>>>,
 
@@ -201,7 +203,38 @@ impl<'ctx> SearchContext<'ctx> {
                 })
             }
             Word::Derived(word) => self.get_db_word_docids(universe, word),
+            Word::Stem(word) => self.get_db_stem_word_docids(universe, word),
         }
+    }
+
+    /// Retrieves the documents containing the given stem variant of a query word,
+    /// in the attributes the `stemming` setting selects.
+    fn get_db_stem_word_docids(
+        &mut self,
+        universe: Option<&RoaringBitmap>,
+        word: Interned<String>,
+    ) -> Result<Option<RoaringBitmap>> {
+        let fids: Vec<FieldId> = match (&self.stemming_fids, &self.restricted_fids) {
+            (None, _) => return self.get_db_word_docids(universe, word),
+            (Some(fids), None) => fids.clone(),
+            (Some(fids), Some(restricted_fids)) => fids
+                .iter()
+                .copied()
+                .filter(|fid| restricted_fids.tolerant.iter().any(|(tolerant, _)| tolerant == fid))
+                .collect(),
+        };
+
+        let interned = self.word_interner.get(word).as_str();
+        let keys: Vec<_> = fids.iter().map(|fid| (interned, *fid)).collect();
+        DatabaseCache::get_value_from_keys(
+            self.txn,
+            word,
+            &keys[..],
+            &mut self.db_cache.stem_word_docids,
+            self.index.word_fid_docids.remap_data_type::<Bytes>(),
+            universe,
+            MergeCboRoaringBitmaps,
+        )
     }
 
     /// Retrieve or insert the given value in the `word_docids` database.
@@ -289,7 +322,9 @@ impl<'ctx> SearchContext<'ctx> {
                     }
                 })
             }
-            Word::Derived(prefix) => self.get_db_word_prefix_docids(universe, prefix),
+            Word::Derived(prefix) | Word::Stem(prefix) => {
+                self.get_db_word_prefix_docids(universe, prefix)
+            }
         }
     }
 

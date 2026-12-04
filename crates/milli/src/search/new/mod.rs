@@ -61,7 +61,7 @@ use crate::score_details::{ScoreDetails, ScoringStrategy};
 use crate::search::facet::IndexFilter;
 use crate::search::new::distinct::apply_distinct_rule;
 use crate::search::steps::RetrieveIndexDataStep;
-use crate::stemming::Stemmers;
+use crate::stemming::{Stemmers, StemmingSetting};
 use crate::vector::Embedder;
 use crate::word_position_enabled::WordPosition;
 use crate::{
@@ -92,6 +92,9 @@ pub struct SearchContext<'ctx> {
     pub prefix_search: PrefixSearch,
     /// The stemmers used to expand the query words with the words sharing their stem.
     pub stemmers: Stemmers,
+    /// The attributes in which the stem variants of the query words match,
+    /// or `None` when they match in all of them.
+    pub stemming_fids: Option<Vec<FieldId>>,
     /// Whether the words sharing the stem of a query word rank like the query word itself.
     pub stemming_rank_as_exact: bool,
     /// The maximum number of words sharing its stem a query word is expanded with.
@@ -110,15 +113,25 @@ impl<'ctx> SearchContext<'ctx> {
         let searchable_fids = index.searchable_fields_and_weights(txn, fields_ids_map)?;
         let exact_attributes_ids = index.exact_attributes_ids(txn, fields_ids_map)?;
 
+        let stemming = index.stemming_setting(txn)?;
+        let all_attributes_stemmed = matches!(stemming, StemmingSetting::Enabled(_));
+
         let mut exact = Vec::new();
         let mut tolerant = Vec::new();
-        for (_name, fid, weight) in searchable_fids {
+        let mut stemming_fids = Vec::new();
+        for (name, fid, weight) in searchable_fids {
             if exact_attributes_ids.contains(&fid) {
                 exact.push((fid, weight));
             } else {
                 tolerant.push((fid, weight));
+                if stemming.stems_in(&name) {
+                    stemming_fids.push(fid);
+                }
             }
         }
+        // Stem variants are derived words: like the words with typos, they never match
+        // in the exact attributes.
+        let stemming_fids = if all_attributes_stemmed { None } else { Some(stemming_fids) };
 
         let prefix_search = index.prefix_search(txn)?.unwrap_or_default();
         let stemmers = Stemmers::new(&index.stemming_languages(txn)?);
@@ -141,6 +154,7 @@ impl<'ctx> SearchContext<'ctx> {
             restricted_fids: None,
             prefix_search,
             stemmers,
+            stemming_fids,
             stemming_rank_as_exact,
             stemming_max_variants,
             vector_store_stats: None,
@@ -261,6 +275,9 @@ impl AddAssign for VectorStoreStats {
 pub enum Word {
     Original(Interned<String>),
     Derived(Interned<String>),
+    /// A word sharing its stem with a query word: it only matches in the attributes
+    /// the `stemming` setting selects.
+    Stem(Interned<String>),
 }
 
 impl Word {
@@ -268,6 +285,19 @@ impl Word {
         match self {
             Word::Original(word) => *word,
             Word::Derived(word) => *word,
+            Word::Stem(word) => *word,
+        }
+    }
+}
+
+impl SearchContext<'_> {
+    /// Whether the given word can match in the given attribute.
+    ///
+    /// Only the stem variants are restricted, to the attributes the `stemming` setting selects.
+    pub fn word_matches_in(&self, word: Word, fid: FieldId) -> bool {
+        match (word, &self.stemming_fids) {
+            (Word::Stem(_), Some(fids)) => fids.contains(&fid),
+            _ => true,
         }
     }
 }

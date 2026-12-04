@@ -7,6 +7,8 @@ use std::path::Path;
 
 use cellulite::Cellulite;
 use charabia::{Language, Tokenizer};
+
+use crate::stemming::StemmingSetting;
 use heed::types::{SerdeJson, *};
 use heed::{
     CommitOrAbort, CompactionOption, Database, DatabaseStat, RoTxn, RwTxn, Unspecified, WithoutTls,
@@ -1510,13 +1512,20 @@ impl Index {
 
     /* stemming */
 
-    /// Returns `true` if the query words must also match the indexed words sharing their stem.
-    pub fn stemming(&self, rtxn: &RoTxn<'_>) -> heed::Result<bool> {
+    /// Returns the `stemming` setting: in which attributes the query words also match the
+    /// indexed words sharing their stem.
+    pub fn stemming_setting(&self, rtxn: &RoTxn<'_>) -> heed::Result<StemmingSetting> {
         Ok(self
             .main
-            .remap_types::<Str, SerdeJson<bool>>()
+            .remap_types::<Str, SerdeJson<StemmingSetting>>()
             .get(rtxn, main_key::STEMMING)?
             .unwrap_or_default())
+    }
+
+    /// Returns `true` if the query words must also match the indexed words sharing their stem,
+    /// in at least one attribute.
+    pub fn stemming(&self, rtxn: &RoTxn<'_>) -> heed::Result<bool> {
+        Ok(self.stemming_setting(rtxn)?.is_enabled())
     }
 
     /// Returns the languages the words are stemmed in.
@@ -1543,8 +1552,16 @@ impl Index {
         Ok(languages)
     }
 
-    pub(crate) fn put_stemming(&self, wtxn: &mut RwTxn<'_>, val: bool) -> heed::Result<()> {
-        self.main.remap_types::<Str, SerdeJson<bool>>().put(wtxn, main_key::STEMMING, &val)
+    pub(crate) fn put_stemming(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        val: &StemmingSetting,
+    ) -> heed::Result<()> {
+        self.main.remap_types::<Str, SerdeJson<StemmingSetting>>().put(
+            wtxn,
+            main_key::STEMMING,
+            val,
+        )
     }
 
     pub(crate) fn delete_stemming(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {

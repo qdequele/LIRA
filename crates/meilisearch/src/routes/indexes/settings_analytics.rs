@@ -11,8 +11,8 @@ use meilisearch_types::milli::update::Setting;
 use meilisearch_types::milli::{FilterableAttributesRule, ForeignKey};
 use meilisearch_types::settings::{
     ChatSettings, FacetingSettings, PaginationSettings, PrefixSearchSettings,
-    ProximityPrecisionView, RankingRuleView, SettingEmbeddingSettings, TypoSettings,
-    WordPositionSettings,
+    ProximityPrecisionView, RankingRuleView, SettingEmbeddingSettings, StemmingSetting,
+    TypoSettings, WordPositionSettings,
 };
 use serde::Serialize;
 
@@ -223,6 +223,10 @@ impl Aggregate for SettingsAnalytics {
             stemming: StemmingAnalytics {
                 set: new.stemming.set | self.stemming.set,
                 value: new.stemming.value.or(self.stemming.value),
+                attribute_patterns: new
+                    .stemming
+                    .attribute_patterns
+                    .or(self.stemming.attribute_patterns),
             },
             experimental_stemming_rank_as_exact: ExperimentalStemmingRankAsExactAnalytics {
                 set: new.experimental_stemming_rank_as_exact.set
@@ -765,12 +769,22 @@ impl PrefixSearchAnalytics {
 #[derive(Serialize, Default)]
 pub struct StemmingAnalytics {
     pub set: bool,
+    /// Whether the query words are stemmed in at least one attribute.
     pub value: Option<bool>,
+    /// The number of attribute patterns, when stemming is restricted to some attributes.
+    pub attribute_patterns: Option<usize>,
 }
 
 impl StemmingAnalytics {
-    pub fn new(settings: Option<&bool>) -> Self {
-        Self { set: settings.is_some(), value: settings.copied() }
+    pub fn new(settings: Option<&StemmingSetting>) -> Self {
+        Self {
+            set: settings.is_some(),
+            value: settings.map(StemmingSetting::is_enabled),
+            attribute_patterns: match settings {
+                Some(StemmingSetting::Attributes(attributes)) => Some(attributes.patterns.len()),
+                _ => None,
+            },
+        }
     }
 
     pub fn into_settings(self) -> SettingsAnalytics {

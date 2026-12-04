@@ -150,11 +150,11 @@ async fn invalid_value() {
     let server = Server::new_shared();
     let index = server.unique_index_with_prefix("test");
 
-    let (response, code) = index.update_settings(json!({ "stemming": ["eng"] })).await;
+    let (response, code) = index.update_settings(json!({ "stemming": "eng" })).await;
     snapshot!(code, @"400 Bad Request");
     snapshot!(json_string!(response), @r###"
     {
-      "message": "Invalid value type at `.stemming`: expected a boolean, but found an array: `[\"eng\"]`",
+      "message": "Invalid value type at `.stemming`: expected a boolean, but found a string: `\"eng\"`",
       "code": "invalid_settings_stemming",
       "type": "invalid_request",
       "link": "https://docs.meilisearch.com/errors#invalid_settings_stemming"
@@ -209,4 +209,60 @@ async fn experimental_settings() {
     let (response, _code) = index.settings().await;
     assert!(response.get("experimentalStemmingRankAsExact").is_none(), "{response:?}");
     assert!(response.get("experimentalStemmingMaxVariants").is_none(), "{response:?}");
+}
+
+#[actix_rt::test]
+async fn only_in_some_attributes() {
+    let server = Server::new_shared();
+    let index = server.unique_index_with_prefix("test");
+
+    let (response, _code) = index
+        .add_documents(
+            json!([
+                { "id": 1, "title": "Running shoes", "description": "For the road" },
+                { "id": 2, "title": "Road bike", "description": "Running smoothly" },
+                { "id": 3, "title": "Runs daily", "description": "A habit" },
+            ]),
+            None,
+        )
+        .await;
+    server.wait_task(response.uid()).await.succeeded();
+
+    let (response, code) = index.update_settings(json!({ "stemming": ["title"] })).await;
+    assert_eq!("202", code.as_str(), "{response:?}");
+    server.wait_task(response.uid()).await.succeeded();
+
+    let (response, code) = index.settings().await;
+    snapshot!(code, @"200 OK");
+    snapshot!(json_string!(response["stemming"]), @r###"
+    [
+      "title"
+    ]
+    "###);
+
+    // "runs" matches "running" in the title only.
+    index
+        .search(json!({"q": "runs"}), |response, code| {
+            snapshot!(code, @"200 OK");
+            assert_eq!(ids(&response), vec![3, 1]);
+        })
+        .await;
+
+    // The dedicated route accepts the same values.
+    let (response, code) = index.update_settings_stemming(json!(true)).await;
+    assert_eq!("202", code.as_str(), "{response:?}");
+    server.wait_task(response.uid()).await.succeeded();
+    index
+        .search(json!({"q": "runs"}), |response, code| {
+            snapshot!(code, @"200 OK");
+            assert_eq!(ids(&response), vec![3, 1, 2]);
+        })
+        .await;
+
+    // An empty list disables stemming, like `false`.
+    let (response, code) = index.update_settings(json!({ "stemming": [] })).await;
+    assert_eq!("202", code.as_str(), "{response:?}");
+    server.wait_task(response.uid()).await.succeeded();
+    let (response, _code) = index.settings().await;
+    assert!(response.get("stemming").is_none(), "{response:?}");
 }

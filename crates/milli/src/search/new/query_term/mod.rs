@@ -224,7 +224,7 @@ impl QueryTermSubset {
                     use_prefix_db: _,
                     stems,
                 } = &original.zero_typo;
-                result.extend(stems.iter().copied().map(Word::Derived));
+                result.extend(stems.iter().copied().map(Word::Stem));
                 result.extend(zero_typo.iter().copied().map(|w| {
                     if original.ngram_words.is_some() {
                         Word::Derived(w)
@@ -249,7 +249,7 @@ impl QueryTermSubset {
                     use_prefix_db: _,
                     stems,
                 } = &original.zero_typo;
-                result.extend(stems.intersection(words).copied().map(Word::Derived));
+                result.extend(stems.intersection(words).copied().map(Word::Stem));
                 if let Some(zero_typo) = zero_typo {
                     if words.contains(zero_typo) {
                         if original.ngram_words.is_some() {
@@ -278,7 +278,7 @@ impl QueryTermSubset {
                     panic!()
                 };
                 result.extend(one_typo.iter().copied().map(Word::Derived));
-                result.extend(stems.iter().copied().map(Word::Derived));
+                result.extend(stems.iter().copied().map(Word::Stem));
             }
             NTypoTermSubset::Subset { words, phrases: _ } => {
                 let Lazy::Init(OneTypoTerm { split_words: _, one_typo, stems }) =
@@ -287,7 +287,7 @@ impl QueryTermSubset {
                     panic!()
                 };
                 result.extend(one_typo.intersection(words).copied().map(Word::Derived));
-                result.extend(stems.intersection(words).copied().map(Word::Derived));
+                result.extend(stems.intersection(words).copied().map(Word::Stem));
             }
             NTypoTermSubset::Nothing => {}
         };

@@ -32,6 +32,7 @@ use crate::order_by_map::OrderByMap;
 use crate::progress::{EmbedderStats, Progress};
 use crate::prompt::{default_max_bytes, default_template_text, Prompt, PromptData};
 use crate::proximity::ProximityPrecision;
+use crate::stemming::StemmingSetting;
 use crate::update::index_documents::IndexDocumentsMethod;
 use crate::update::new::indexer::{reindex, update_index};
 use crate::update::new::steps::SettingsIndexerStep;
@@ -230,7 +231,7 @@ pub struct Settings<'a, 't, 'i> {
     facet_search: Setting<bool>,
     chat: Setting<ChatSettings>,
     /// Whether query words are expanded with the indexed words sharing their stem.
-    stemming: Setting<bool>,
+    stemming: Setting<StemmingSetting>,
     /// Experimental: whether the words sharing the stem rank like the query word itself.
     stemming_rank_as_exact: Setting<bool>,
     /// Experimental: the maximum number of words sharing the stem a query word is expanded with.
@@ -509,7 +510,7 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         self.localized_attributes_rules = Setting::Reset;
     }
 
-    pub fn set_stemming(&mut self, value: bool) {
+    pub fn set_stemming(&mut self, value: StemmingSetting) {
         self.stemming = Setting::Set(value);
     }
 
@@ -1138,9 +1139,11 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
     /// stemming languages. The stems FST is derived from the words FST only, which is why
     /// enabling or disabling stemming never requires reindexing the documents.
     fn update_stemming(&mut self, old_languages: Vec<Language>) -> Result<()> {
-        match self.stemming {
-            Setting::Set(true) => self.index.put_stemming(self.wtxn, true)?,
-            Setting::Set(false) | Setting::Reset => {
+        match &self.stemming {
+            Setting::Set(stemming) if stemming.is_enabled() => {
+                self.index.put_stemming(self.wtxn, stemming)?
+            }
+            Setting::Set(_) | Setting::Reset => {
                 self.index.delete_stemming(self.wtxn)?;
             }
             Setting::NotSet => (),

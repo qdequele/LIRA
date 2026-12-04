@@ -12,13 +12,14 @@ This module tests the stemming setting:
   can be capped
 - some query words are never stemmed: short words, words with digits, exact words,
   and prefixes that are not indexed words
+- stemming can be restricted to some attributes: the other forms of a word only match there
 */
 
 use charabia::Language;
 
 use super::collect_field_values;
 use crate::index::tests::TempIndex;
-use crate::stemming::{most_frequent_variants, Stemmers};
+use crate::stemming::{most_frequent_variants, Stemmers, StemmingSetting};
 use crate::{LocalizedAttributesRule, Search, SearchResult, TermsMatchingStrategy};
 
 fn all_attributes_are_in(locales: &[Language]) -> Vec<LocalizedAttributesRule> {
@@ -35,7 +36,7 @@ fn create_index(stemming: &[Language]) -> TempIndex {
             s.set_searchable_fields(vec!["title".to_owned()]);
             if !stemming.is_empty() {
                 s.set_localized_attributes_rules(all_attributes_are_in(stemming));
-                s.set_stemming(true);
+                s.set_stemming(StemmingSetting::Enabled(true));
             }
         })
         .unwrap();
@@ -107,7 +108,7 @@ fn exact_word_comes_first() {
     index
         .update_settings(|s| {
             s.set_primary_key("id".to_owned());
-            s.set_stemming(true);
+            s.set_stemming(StemmingSetting::Enabled(true));
         })
         .unwrap();
     index
@@ -166,7 +167,7 @@ fn can_be_toggled_without_reindexing() {
         .unwrap();
     assert_eq!(search(&index, "runs", |_| ()), vec![0]);
 
-    index.update_settings(|s| s.set_stemming(true)).unwrap();
+    index.update_settings(|s| s.set_stemming(StemmingSetting::Enabled(true))).unwrap();
     assert_eq!(search(&index, "runs", |_| ()), vec![0, 1, 2]);
 
     index.update_settings(|s| s.reset_stemming()).unwrap();
@@ -179,7 +180,7 @@ fn languages_come_from_the_localized_attributes() {
     let index = create_index(&[]);
 
     // Without any locale the words are assumed to be in English.
-    index.update_settings(|s| s.set_stemming(true)).unwrap();
+    index.update_settings(|s| s.set_stemming(StemmingSetting::Enabled(true))).unwrap();
     assert_eq!(index.stemming_languages(&index.read_txn().unwrap()).unwrap(), vec![Language::Eng]);
     assert_eq!(search(&index, "runs", |_| ()), vec![0, 1, 2]);
     assert_eq!(search(&index, "chevaux", |_| ()), vec![4]);
@@ -238,7 +239,7 @@ fn some_words_are_not_stemmed() {
             s.set_searchable_fields(vec!["title".to_owned()]);
             // Without typos, the stems are the only way for the forms of a word to match.
             s.set_authorize_typos(false);
-            s.set_stemming(true);
+            s.set_stemming(StemmingSetting::Enabled(true));
         })
         .unwrap();
     index
@@ -277,7 +278,7 @@ fn the_most_frequent_variants_are_kept() {
     index
         .update_settings(|s| {
             s.set_primary_key("id".to_owned());
-            s.set_stemming(true);
+            s.set_stemming(StemmingSetting::Enabled(true));
         })
         .unwrap();
     index
@@ -306,7 +307,7 @@ fn experimental_rank_as_exact() {
     index
         .update_settings(|s| {
             s.set_primary_key("id".to_owned());
-            s.set_stemming(true);
+            s.set_stemming(StemmingSetting::Enabled(true));
         })
         .unwrap();
     index
@@ -337,7 +338,7 @@ fn experimental_max_variants() {
             s.set_primary_key("id".to_owned());
             s.set_searchable_fields(vec!["title".to_owned()]);
             s.set_authorize_typos(false);
-            s.set_stemming(true);
+            s.set_stemming(StemmingSetting::Enabled(true));
         })
         .unwrap();
     index
@@ -361,4 +362,52 @@ fn experimental_max_variants() {
 
     index.update_settings(|s| s.reset_stemming_max_variants()).unwrap();
     assert_eq!(search(&index, "connecting", |_| ()), vec![2, 0, 1, 3]);
+}
+
+#[test]
+fn only_in_the_given_attributes() {
+    let index = TempIndex::new();
+    index
+        .update_settings(|s| {
+            s.set_primary_key("id".to_owned());
+            s.set_searchable_fields(vec!["title".to_owned(), "description".to_owned()]);
+            s.set_stemming(StemmingSetting::Attributes(vec!["title".to_owned()].into()));
+        })
+        .unwrap();
+    index
+        .add_documents(documents!([
+            { "id": 0, "title": "Running shoes", "description": "For the road" },
+            { "id": 1, "title": "Road bike", "description": "Runs smoothly" },
+            { "id": 2, "title": "Runs every morning", "description": "A habit" },
+            { "id": 3, "title": "Trail bike", "description": "Running on trails" },
+        ]))
+        .unwrap();
+
+    let txn = index.read_txn().unwrap();
+    assert!(index.stemming(&txn).unwrap());
+    drop(txn);
+
+    // "runs" also matches "running" in the title, but not in the description.
+    assert_eq!(search(&index, "runs", |_| ()), vec![2, 1, 0]);
+    // The exact word still matches everywhere.
+    assert_eq!(search(&index, "running", |_| ()), vec![0, 3, 2]);
+    // Restricting the search to the description leaves only the exact matches.
+    let description: &'static [String] = Box::leak(Box::new(["description".to_owned()]));
+    assert_eq!(
+        search(&index, "runs", |s| {
+            s.searchable_attributes(description);
+        }),
+        vec![1]
+    );
+
+    // Patterns select the attributes, and an empty list disables stemming.
+    index
+        .update_settings(|s| {
+            s.set_stemming(StemmingSetting::Attributes(vec!["desc*".to_owned()].into()))
+        })
+        .unwrap();
+    assert_eq!(search(&index, "runs", |_| ()), vec![2, 1, 3]);
+    index.update_settings(|s| s.set_stemming(StemmingSetting::Attributes(vec![].into()))).unwrap();
+    assert!(!index.stemming(&index.read_txn().unwrap()).unwrap());
+    assert_eq!(search(&index, "runs", |_| ()), vec![2, 1]);
 }

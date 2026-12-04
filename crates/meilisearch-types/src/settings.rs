@@ -11,6 +11,7 @@ use fst::IntoStreamer;
 use milli::disabled_typos_terms::DisabledTyposTerms;
 use milli::index::PrefixSearch;
 use milli::proximity::ProximityPrecision;
+pub use milli::stemming::StemmingSetting;
 pub use milli::update::ChatSettings;
 use milli::update::Setting;
 use milli::vector::db::IndexEmbeddingConfig;
@@ -460,15 +461,15 @@ pub struct Settings<T> {
     )]
     pub prefix_search: Setting<PrefixSearchSettings>,
 
-    /// When true, query words also match the indexed words sharing their stem, e.g. `running` also matches `run` and `runs`. Words are stemmed in the locales declared in `localizedAttributes`, or in English when it is empty.
+    /// Query words also match the indexed words sharing their stem, e.g. `running` also matches `run` and `runs`. `true` stems them in all the searchable attributes, `false` in none, and a list of attribute patterns only in the matching attributes, e.g. `["title", "description_*"]`. Words are stemmed in the locales declared in `localizedAttributes`, or in English when it is empty.
     #[request(
         error = DeserrJsonError<InvalidSettingsStemming>,
-        schema_type = Option<bool>,
+        schema_type = Option<StemmingSetting>,
         schema_default = false,
-        example = json!(true),
+        example = json!(["title", "description"]),
         skip_serializing_if = "Setting::is_not_set",
     )]
-    pub stemming: Setting<bool>,
+    pub stemming: Setting<StemmingSetting>,
 
     /// Experimental: when true, the words sharing their stem with a query word rank like the query word itself instead of like the words one typo away from it.
     #[request(
@@ -796,7 +797,7 @@ impl Settings<Unchecked> {
             },
             facet_search: other.facet_search.or(self.facet_search),
             prefix_search: other.prefix_search.or(self.prefix_search),
-            stemming: other.stemming.or(self.stemming),
+            stemming: other.stemming.clone().or(self.stemming.clone()),
             experimental_stemming_rank_as_exact: other
                 .experimental_stemming_rank_as_exact
                 .or(self.experimental_stemming_rank_as_exact),
@@ -1074,7 +1075,7 @@ pub fn apply_settings_to_builder(
     }
 
     match stemming {
-        Setting::Set(stemming) => builder.set_stemming(*stemming),
+        Setting::Set(stemming) => builder.set_stemming(stemming.clone()),
         Setting::Reset => builder.reset_stemming(),
         Setting::NotSet => (),
     }
@@ -1210,7 +1211,7 @@ pub fn settings(
     let localized_attributes_rules = index.localized_attributes_rules(rtxn)?;
     let prefix_search = index.prefix_search(rtxn)?.map(PrefixSearchSettings::from);
     let facet_search = index.facet_search(rtxn)?;
-    let stemming = index.stemming(rtxn)?;
+    let stemming = index.stemming_setting(rtxn)?;
     let stemming_rank_as_exact = index.stemming_rank_as_exact(rtxn)?;
     let stemming_max_variants = index.stemming_max_variants(rtxn)?;
     let chat = index.chat_config(rtxn).map(ChatSettings::from)?;
@@ -1257,7 +1258,7 @@ pub fn settings(
         prefix_search: Setting::Set(prefix_search.unwrap_or_default()),
         // Left out when disabled, so that the settings of an index without stemming
         // are the same as before the setting existed (dumps, snapshots, clients).
-        stemming: if stemming { Setting::Set(true) } else { Setting::NotSet },
+        stemming: if stemming.is_enabled() { Setting::Set(stemming) } else { Setting::NotSet },
         // Experimental settings are only shown once set.
         experimental_stemming_rank_as_exact: if stemming_rank_as_exact {
             Setting::Set(true)
