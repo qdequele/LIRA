@@ -1,0 +1,71 @@
+# Vendored from hannoy 0.3.0 (crates.io, git 7d26c3c6a5f0a2c87c7f636484b1fdf9c3717a87).
+# Changes from the published crate:
+# - the Python bindings are removed (src/python.rs, src/bin/stub_gen.rs, hannoy.pyi,
+#   the `python` features and their optional dependencies, the cdylib target);
+# - the benches and their dev-dependencies are removed;
+# - the dev profile is removed (cargo ignores it outside a workspace root);
+# - the arroy dev-dependency points to the vendored arroy;
+# - the insta and proptest dev-dependencies are lowered to fit the workspace lock.
+[package]
+name = "hannoy"
+description = "HNSW Approximate Nearest Neighbors in Rust, based on LMDB and optimized for memory usage"
+version = "0.3.0"
+repository = "https://github.com/nnethercott/hannoy"
+keywords = [
+    "HNSW",
+    "Graph-algorithms",
+    "Vector-Search",
+    "Store",
+    "Nearest-Neighbours",
+]
+categories = ["algorithms", "database", "data-structures", "science"]
+authors = [
+    "Kerollmops <clement@meilisearch.com>",
+    "Tamo <tamo@meilisearch.com>",
+    "Nate <natenethercott@gmail.com>",
+]
+license = "MIT"
+publish = false
+edition = "2024"
+
+[dependencies]
+bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
+byteorder = "1.5.0"
+hashbrown = "0.17.1"
+heed = { version = "0.23.0", default-features = false }
+min-max-heap = "1.3.0"
+page_size = "0.6.0"
+papaya = "0.2.4"
+rand = { version = "0.10.2", features = ["alloc"] }
+rayon = "1.12.0"
+roaring = "0.11.4"
+rustc-hash = "2.1.3"
+thiserror = "2.0.20"
+tinyvec = { version = "1.12.0", features = ["rustc_1_55"] }
+tracing = "0.1.44"
+steppe = { version = "0.4", default-features = false }
+thread_local = "1.1.10"
+crossbeam-channel = "0.5.16"
+
+[target.'cfg(not(windows))'.dependencies]
+madvise = "0.1.0"
+
+[dev-dependencies]
+anyhow = "1.0.104"
+approx = "0.5.1"
+arbitrary = { version = "1.4.2", features = ["derive"] }
+arroy = { path = "../arroy", default-features = false }
+insta = "1.39.0"  # the workspace pins =1.39.0 (crates/meilisearch)
+proptest = "~1.11.0"  # 1.12 needs a newer borsh than the workspace locks
+rand = { version = "0.10.2", features = ["std_rng", "thread_rng"] }
+tempfile = "3.27.0"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[features]
+default = []
+
+# Enabling this feature allows dumpless upgrades from arroy to hannoy
+arroy = []
+
+# Enabling this feature provide a method on the reader that assert its own validity.
+assert-reader-validity = []
