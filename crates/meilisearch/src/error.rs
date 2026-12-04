@@ -72,7 +72,7 @@ pub enum MeilisearchHttpError {
     #[error(transparent)]
     SerdeJson(#[from] serde_json::Error),
     #[error(transparent)]
-    HeedError(#[from] meilisearch_types::zerodb_typed::Error),
+    StoreError(#[from] meilisearch_types::zerodb_typed::Error),
     #[error(transparent)]
     IndexScheduler(#[from] index_scheduler::Error),
     #[error("{}", match .index_name {
@@ -181,7 +181,7 @@ impl ErrorCode for MeilisearchHttpError {
             MeilisearchHttpError::SwapIndexPayloadWrongLength(_) => Code::InvalidSwapIndexes,
             MeilisearchHttpError::IndexUid(e) => e.error_code(),
             MeilisearchHttpError::SerdeJson(_) => Code::Internal,
-            MeilisearchHttpError::HeedError(_) => Code::Internal,
+            MeilisearchHttpError::StoreError(_) => Code::Internal,
             MeilisearchHttpError::IndexScheduler(e) => e.error_code(),
             MeilisearchHttpError::RemoteIndexScheduler { error, .. } => error.error_code(),
             MeilisearchHttpError::Milli { error, .. } => error.error_code(),

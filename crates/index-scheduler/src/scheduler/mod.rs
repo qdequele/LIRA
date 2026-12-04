@@ -178,7 +178,7 @@ impl IndexScheduler {
         self.queue.cleanup_task_queue(&mut wtxn)?;
         wtxn.commit()?;
 
-        let rtxn = self.env.read_txn().map_err(Error::HeedTransaction)?;
+        let rtxn = self.env.read_txn().map_err(Error::StoreTransaction)?;
         let (batch, mut processing_batch) = match self
             .create_next_batch(&rtxn, &previous_processing_batch.processing)
             .map_err(|e| Error::CreateBatch(Box::new(e)))?
@@ -276,7 +276,7 @@ impl IndexScheduler {
         // and so we must wait for new tasks. Such a batch is not persisted to DB, and is resumed on the next tick.
         let mut batch_made_progress = false;
         let mut stop_scheduler_forever = false;
-        let mut wtxn = self.env.write_txn().map_err(Error::HeedTransaction)?;
+        let mut wtxn = self.env.write_txn().map_err(Error::StoreTransaction)?;
         let mut canceled = RoaringBitmap::new();
         let mut process_batch_info = ProcessBatchInfo::default();
 
@@ -449,7 +449,7 @@ impl IndexScheduler {
         #[cfg(test)]
         self.maybe_fail(crate::test_utils::FailureLocation::CommittingWtxn)?;
 
-        wtxn.commit().map_err(Error::HeedTransaction)?;
+        wtxn.commit().map_err(Error::StoreTransaction)?;
 
         self.scheduler.waker.send(ModifiedTasks::Some { ids: ids.clone() }).unwrap();
 

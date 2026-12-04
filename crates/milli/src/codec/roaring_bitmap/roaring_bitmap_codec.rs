@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use roaring::RoaringBitmap;
 use zerodb_typed::BoxedError;
 
-use crate::heed_codec::BytesDecodeOwned;
+use crate::codec::BytesDecodeOwned;
 
 pub struct RoaringBitmapCodec;
 

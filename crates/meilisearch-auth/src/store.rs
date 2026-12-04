@@ -27,7 +27,7 @@ const KEY_DB_NAME: &str = "api-keys";
 const KEY_ID_ACTION_INDEX_EXPIRATION_DB_NAME: &str = "keyid-action-index-expiration";
 
 #[derive(Clone)]
-pub struct HeedAuthStore {
+pub struct AuthStore {
     env: Env,
     keys: Database<Bytes, SerdeJson<Key>>,
     action_keyid_index_expiration: Database<KeyIdActionCodec, SerdeJson<Option<OffsetDateTime>>>,
@@ -41,7 +41,7 @@ pub fn open_auth_store_env(path: &Path) -> zerodb_typed::Result<Env> {
     unsafe { options.open(path) }
 }
 
-impl HeedAuthStore {
+impl AuthStore {
     pub fn new(env: Env) -> Result<Self> {
         let mut wtxn = env.write_txn()?;
         let keys = Database::create(&env, &mut wtxn, Some(KEY_DB_NAME))?;

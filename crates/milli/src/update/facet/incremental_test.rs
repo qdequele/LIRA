@@ -2,8 +2,8 @@ use rand::seq::SliceRandom;
 use rand::{RngExt as _, SeedableRng};
 use roaring::RoaringBitmap;
 
-use crate::heed_codec::facet::OrderedF64Codec;
-use crate::heed_codec::StrRefCodec;
+use crate::codec::facet::OrderedF64Codec;
+use crate::codec::StrRefCodec;
 use crate::milli_snap;
 use crate::update::facet::test_helpers::FacetIndex;
 

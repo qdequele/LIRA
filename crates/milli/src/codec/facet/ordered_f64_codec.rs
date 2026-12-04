@@ -4,8 +4,8 @@ use std::convert::TryInto;
 use thiserror::Error;
 use zerodb_typed::{BoxedError, BytesDecode};
 
+use crate::codec::SliceTooShortError;
 use crate::facet::value_encoding::f64_into_bytes;
-use crate::heed_codec::SliceTooShortError;
 
 pub struct OrderedF64Codec;
 

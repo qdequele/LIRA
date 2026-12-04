@@ -2,10 +2,10 @@ use roaring::RoaringBitmap;
 use zerodb_typed::Result;
 
 use super::{get_first_facet_value, get_highest_level};
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValue, FacetGroupValueCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
 
 /// Return an iterator which iterates over the given candidate documents in
 /// ascending order of their facet value for the given field id.

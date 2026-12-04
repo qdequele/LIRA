@@ -3,7 +3,7 @@ use std::marker::PhantomData;
 
 use zerodb_typed::{BoxedError, BytesDecode, BytesEncode};
 
-use crate::heed_codec::SliceTooShortError;
+use crate::codec::SliceTooShortError;
 use crate::{try_split_array_at, DocumentId, FieldId};
 
 pub struct FieldDocIdFacetCodec<C>(PhantomData<C>);

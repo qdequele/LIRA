@@ -10,7 +10,7 @@ use zerodb_typed::types::{Bytes, DecodeIgnore, Unit};
 use zerodb_typed::{BytesDecode, Database, RwTxn};
 
 use super::{UpgradeIndex, UpgradeParams};
-use crate::heed_codec::StrBEU16Codec;
+use crate::codec::StrBEU16Codec;
 use crate::progress::Progress;
 use crate::update::new::steps::SettingsIndexerStep;
 use crate::vector::VectorStore;

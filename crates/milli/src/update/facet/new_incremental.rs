@@ -4,11 +4,11 @@ use roaring::RoaringBitmap;
 use zerodb_typed::types::{Bytes, DecodeIgnore};
 use zerodb_typed::{BytesDecode as _, Database, RwTxn};
 
-use crate::facet::FacetType;
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValue, FacetGroupValueCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
+use crate::facet::FacetType;
 use crate::search::facet::get_highest_level;
 use crate::update::valid_facet_value;
 use crate::{FieldId, Index, Result};

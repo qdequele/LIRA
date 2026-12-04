@@ -1,4 +1,4 @@
-use meilisearch_types::milli::heed_codec::version::VersionCodec;
+use meilisearch_types::milli::codec::version::VersionCodec;
 use meilisearch_types::versioning;
 use meilisearch_types::zerodb_typed::types::Str;
 use meilisearch_types::zerodb_typed::TxnRead;

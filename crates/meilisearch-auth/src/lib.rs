@@ -12,19 +12,19 @@ use meilisearch_types::milli::update::Setting;
 use meilisearch_types::zerodb_typed::Env;
 use serde::{Deserialize, Serialize};
 pub use store::open_auth_store_env;
-use store::{generate_key_as_hexa, HeedAuthStore};
+use store::{generate_key_as_hexa, AuthStore};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
 #[derive(Clone)]
 pub struct AuthController {
-    store: HeedAuthStore,
+    store: AuthStore,
     master_key: Option<String>,
 }
 
 impl AuthController {
     pub fn new(auth_env: Env, master_key: &Option<String>) -> Result<Self> {
-        let store = HeedAuthStore::new(auth_env)?;
+        let store = AuthStore::new(auth_env)?;
 
         if store.is_empty()? {
             generate_default_keys(&store)?;
@@ -378,7 +378,7 @@ pub struct IndexSearchRules {
     pub filter: Option<serde_json::Value>,
 }
 
-fn generate_default_keys(store: &HeedAuthStore) -> Result<()> {
+fn generate_default_keys(store: &AuthStore) -> Result<()> {
     store.put_api_key(Key::default_chat())?;
     store.put_api_key(Key::default_read_only_admin())?;
     store.put_api_key(Key::default_admin())?;

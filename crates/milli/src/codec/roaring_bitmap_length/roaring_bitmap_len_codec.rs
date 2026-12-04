@@ -4,7 +4,7 @@ use std::mem;
 use byteorder::{LittleEndian, ReadBytesExt};
 use zerodb_typed::BoxedError;
 
-use crate::heed_codec::BytesDecodeOwned;
+use crate::codec::BytesDecodeOwned;
 
 const SERIAL_COOKIE_NO_RUNCONTAINER: u32 = 12346;
 const SERIAL_COOKIE: u16 = 12347;
@@ -76,7 +76,7 @@ mod tests {
     use zerodb_typed::BytesEncode;
 
     use super::*;
-    use crate::heed_codec::RoaringBitmapCodec;
+    use crate::codec::RoaringBitmapCodec;
 
     #[test]
     fn deserialize_roaring_bitmap_length() {

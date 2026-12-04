@@ -7,7 +7,7 @@ use crate::{key::Key, node_id::NodeMode, ItemId};
 pub enum Error {
     /// An internal error mostly related to LMDB or encoding/decoding.
     #[error(transparent)]
-    Heed(#[from] zerodb_typed::Error),
+    Store(#[from] zerodb_typed::Error),
 
     /// IO error
     #[error(transparent)]

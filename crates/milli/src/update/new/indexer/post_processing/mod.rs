@@ -11,9 +11,9 @@ use zerodb_typed::types::{Bytes, DecodeIgnore, Str, Unit};
 use zerodb_typed::RwTxn;
 
 use super::document_changes::IndexingContext;
+use crate::codec::facet::{FacetGroupKey, FacetGroupKeyCodec};
+use crate::codec::StrRefCodec;
 use crate::facet::FacetType;
-use crate::heed_codec::facet::{FacetGroupKey, FacetGroupKeyCodec};
-use crate::heed_codec::StrRefCodec;
 use crate::index::main_key::{WORDS_FST_KEY, WORDS_PREFIXES_FST_KEY};
 use crate::progress::Progress;
 use crate::update::del_add::DelAdd;

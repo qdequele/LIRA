@@ -8,8 +8,8 @@ use roaring::RoaringBitmap;
 use time::OffsetDateTime;
 use zerodb_typed::{BytesDecode, RoTxn};
 
+use crate::codec::facet::{FacetGroupKey, FacetGroupValue, OrderedF64Codec};
 use crate::dynamic_search_rules::preview::RulePreviewWithId;
-use crate::heed_codec::facet::{FacetGroupKey, FacetGroupValue, OrderedF64Codec};
 use crate::progress::Progress;
 use crate::search::facet::ascending_facet_sort;
 use crate::search::new::LocatedQueryTerm;

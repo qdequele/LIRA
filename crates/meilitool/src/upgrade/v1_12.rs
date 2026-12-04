@@ -1,7 +1,7 @@
 //! The breaking changes that happened between the v1.11 and the v1.12 are:
 //! - The new indexer changed the update files format from OBKV to ndjson. https://github.com/meilisearch/meilisearch/pull/4900
 
-use crate::heed_compat::{CommitOrAbort, EnvExt};
+use crate::store_compat::{CommitOrAbort, EnvExt};
 use meilisearch_types::zerodb_typed::TxnRead;
 use std::borrow::Cow;
 use std::io::BufWriter;

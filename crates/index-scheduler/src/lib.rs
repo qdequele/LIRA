@@ -538,12 +538,12 @@ impl IndexScheduler {
         #[cfg(not(windows))]
         const DEFAULT_BUDGET: usize = 80 * 1024 * 1024 * 1024 * 1024; // 80 TiB, 18 indexes
 
-        let budget = if Self::is_good_heed(tasks_path, DEFAULT_BUDGET) {
+        let budget = if Self::is_good_store(tasks_path, DEFAULT_BUDGET) {
             DEFAULT_BUDGET
         } else {
             tracing::debug!("determining budget with dichotomic search");
             utils::dichotomic_search(DEFAULT_BUDGET / 2, |map_size| {
-                Self::is_good_heed(tasks_path, map_size)
+                Self::is_good_store(tasks_path, map_size)
             })
         };
 
@@ -582,7 +582,7 @@ impl IndexScheduler {
         IndexBudget { map_size: base_map_size, index_count, task_db_size }
     }
 
-    fn is_good_heed(tasks_path: &Path, map_size: usize) -> bool {
+    fn is_good_store(tasks_path: &Path, map_size: usize) -> bool {
         if let Ok(env) = unsafe {
             zerodb_typed::EnvOpenOptions::new()
                 .map_size(clamp_to_page_size(map_size))
@@ -1283,7 +1283,7 @@ impl IndexScheduler {
     }
 
     pub fn put_runtime_features(&self, features: RuntimeTogglableFeatures) -> Result<()> {
-        let wtxn = self.env.write_txn().map_err(Error::HeedTransaction)?;
+        let wtxn = self.env.write_txn().map_err(Error::StoreTransaction)?;
         self.features.put_runtime_features(wtxn, features)?;
         Ok(())
     }

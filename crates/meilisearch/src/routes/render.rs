@@ -232,7 +232,7 @@ enum FetchInputError {
     #[error("parameter `{missing_param}` missing for kind `{kind}`")]
     MissingParameterForKind { kind: RenderQueryInputKind, missing_param: &'static str },
     #[error("internal error: {0}")]
-    Heed(#[from] zerodb_typed::Error),
+    Store(#[from] zerodb_typed::Error),
     #[error("internal error: {0}")]
     Milli(#[from] Box<milli::Error>),
     #[error("document `{docid}` not found in `{index_uid}`")]
@@ -255,7 +255,7 @@ impl ErrorCode for FetchInputError {
             | FetchInputError::ParseInlineSearch { .. }
             | FetchInputError::ParseInlineSearchQ
             | FetchInputError::MissingParameterForKind { .. } => Code::InvalidRenderInput,
-            FetchInputError::Heed(_) | FetchInputError::Milli(_) => Code::Internal,
+            FetchInputError::Store(_) | FetchInputError::Milli(_) => Code::Internal,
             FetchInputError::DocumentNotFound { .. } => Code::RenderDocumentNotFound,
             FetchInputError::Features { error } => error.error_code(),
         }
@@ -414,7 +414,7 @@ enum FetchTemplateError {
     #[error("{}", error.parsing_error(""))]
     InlineFragmentParsing { error: json_template::Error },
     #[error("internal error: {0}")]
-    Heed(#[from] zerodb_typed::Error),
+    Store(#[from] zerodb_typed::Error),
     #[error("{error}")]
     Features { error: Box<index_scheduler::Error> },
     #[error("cannot open index `{index}`: {error}")]
@@ -435,7 +435,7 @@ impl ErrorCode for FetchTemplateError {
             }
             FetchTemplateError::InlineTemplateParsing(_)
             | FetchTemplateError::InlineFragmentParsing { .. } => Code::TemplateParsingError,
-            FetchTemplateError::Heed(_) => Code::Internal,
+            FetchTemplateError::Store(_) => Code::Internal,
             FetchTemplateError::Features { error } => error.error_code(),
             FetchTemplateError::CannotOpenIndex { .. } => Code::IndexNotFound,
         }

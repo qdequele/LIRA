@@ -5,13 +5,13 @@ use std::path::Path;
 use meilisearch_types::zerodb_typed::Env;
 use serde_json::Deserializer;
 
-use crate::{AuthController, HeedAuthStore, Result};
+use crate::{AuthController, AuthStore, Result};
 
 const KEYS_PATH: &str = "keys";
 
 impl AuthController {
     pub fn dump(auth_env: Env, dst: impl AsRef<Path>) -> Result<()> {
-        let store = HeedAuthStore::new(auth_env)?;
+        let store = AuthStore::new(auth_env)?;
 
         let keys_file_path = dst.as_ref().join(KEYS_PATH);
 
@@ -26,7 +26,7 @@ impl AuthController {
     }
 
     pub fn load_dump(src: impl AsRef<Path>, auth_env: Env) -> Result<()> {
-        let store = HeedAuthStore::new(auth_env)?;
+        let store = AuthStore::new(auth_env)?;
 
         let keys_file_path = src.as_ref().join(KEYS_PATH);
 

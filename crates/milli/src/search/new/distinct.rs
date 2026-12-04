@@ -5,10 +5,10 @@ use zerodb_typed::{Database, RoPrefix, RoTxn};
 const FID_SIZE: usize = 2;
 const DOCID_SIZE: usize = 4;
 
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValueCodec, FieldDocIdFacetCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
 use crate::{FieldId, FieldsIdsMap, Index, Result, SearchContext};
 
 pub struct DistinctOutput {

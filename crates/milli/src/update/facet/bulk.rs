@@ -8,11 +8,11 @@ use zerodb_typed::types::Bytes;
 use zerodb_typed::{BytesDecode, BytesEncode, Error, PutFlags, RwTxn};
 
 use super::{clear_facet_levels, FACET_GROUP_SIZE, FACET_MIN_LEVEL_SIZE};
-use crate::facet::FacetType;
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValue, FacetGroupValueCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
+use crate::facet::FacetType;
 use crate::update::del_add::{DelAdd, KvReaderDelAdd};
 use crate::update::index_documents::{create_writer, valid_lmdb_key, writer_into_reader};
 use crate::update::MergeDeladdCboRoaringBitmaps;
@@ -356,9 +356,9 @@ mod tests {
 
     use roaring::RoaringBitmap;
 
+    use crate::codec::facet::OrderedF64Codec;
+    use crate::codec::StrRefCodec;
     use crate::documents::mmap_from_objects;
-    use crate::heed_codec::facet::OrderedF64Codec;
-    use crate::heed_codec::StrRefCodec;
     use crate::index::tests::TempIndex;
     use crate::update::facet::test_helpers::{ordered_string, FacetIndex};
     use crate::{db_snap, milli_snap, FilterableAttributesRule};

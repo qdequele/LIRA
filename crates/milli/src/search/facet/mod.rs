@@ -11,8 +11,8 @@ pub use self::filter::{
     SHARD_FIELD,
 };
 pub use self::search::{FacetValueHit, SearchForFacetValues};
-use crate::heed_codec::facet::{FacetGroupKeyCodec, OrderedF64Codec};
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::facet::{FacetGroupKeyCodec, OrderedF64Codec};
+use crate::codec::BytesRefCodec;
 use crate::{Index, Result};
 
 mod facet_distribution;
@@ -131,8 +131,8 @@ pub(crate) mod tests {
     use rand::{RngExt as _, SeedableRng};
     use roaring::RoaringBitmap;
 
-    use crate::heed_codec::facet::OrderedF64Codec;
-    use crate::heed_codec::StrRefCodec;
+    use crate::codec::facet::OrderedF64Codec;
+    use crate::codec::StrRefCodec;
     use crate::update::facet::test_helpers::FacetIndex;
 
     pub fn get_simple_index() -> FacetIndex<OrderedF64Codec> {

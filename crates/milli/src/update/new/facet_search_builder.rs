@@ -10,7 +10,7 @@ use zerodb_typed::{BytesDecode, BytesEncode, RoTxn, RwTxn};
 use super::fst_merger_builder::FstMergerBuilder;
 use super::KvReaderDelAdd;
 use crate::attribute_patterns::PatternMatch;
-use crate::heed_codec::facet::FacetGroupKey;
+use crate::codec::facet::FacetGroupKey;
 use crate::update::del_add::{DelAdd, KvWriterDelAdd};
 use crate::update::{create_sorter, MergeDeladdBtreesetString};
 use crate::{

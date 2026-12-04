@@ -91,11 +91,11 @@ use zerodb_typed::BytesDecode as _;
 use self::incremental::FacetsUpdateIncremental;
 use super::settings::{InnerIndexSettings, InnerIndexSettingsDiff};
 use super::{FacetsUpdateBulk, MergeDeladdBtreesetString, MergeDeladdCboRoaringBitmaps};
-use crate::facet::FacetType;
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValueCodec, OrderedF64Codec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
+use crate::facet::FacetType;
 use crate::search::facet::get_highest_level;
 use crate::update::del_add::{DelAdd, KvReaderDelAdd};
 use crate::{try_split_array_at, FieldId, Index, Result};
@@ -359,10 +359,10 @@ pub(crate) mod test_helpers {
     use zerodb_typed::{BytesDecode, BytesEncode, Env, RwTxn, TxnRead};
 
     use super::bulk::FacetsUpdateBulkInner;
-    use crate::heed_codec::facet::{
+    use crate::codec::facet::{
         FacetGroupKey, FacetGroupKeyCodec, FacetGroupValue, FacetGroupValueCodec,
     };
-    use crate::heed_codec::BytesRefCodec;
+    use crate::codec::BytesRefCodec;
     use crate::search::facet::get_highest_level;
     use crate::snapshot_tests::display_bitmap;
     use crate::update::del_add::{DelAdd, KvWriterDelAdd};
@@ -610,7 +610,7 @@ mod comparison_bench {
     use roaring::RoaringBitmap;
 
     use super::test_helpers::FacetIndex;
-    use crate::heed_codec::facet::OrderedF64Codec;
+    use crate::codec::facet::OrderedF64Codec;
 
     // This is a simple test to get an intuition on the relative speed
     // of the incremental vs. bulk indexer.
@@ -703,7 +703,7 @@ pub(crate) fn sanity_checks(
         let mut current_level = 0;
 
         let mut current_parent_facet_value: Option<FacetGroupKey<&[u8]>> = None;
-        let mut current_parent_docids: Option<crate::heed_codec::facet::FacetGroupValue> = None;
+        let mut current_parent_docids: Option<crate::codec::facet::FacetGroupValue> = None;
         loop {
             current_level += 1;
             if current_level >= max_level {

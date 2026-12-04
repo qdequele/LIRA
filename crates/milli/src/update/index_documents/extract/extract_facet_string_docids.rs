@@ -10,8 +10,8 @@ use zerodb_typed::types::SerdeJson;
 use zerodb_typed::BytesEncode;
 
 use super::helpers::{create_sorter, sorter_into_reader, try_split_array_at, GrenadParameters};
-use crate::heed_codec::facet::{FacetGroupKey, FacetGroupKeyCodec};
-use crate::heed_codec::{BEU16StrCodec, StrRefCodec};
+use crate::codec::facet::{FacetGroupKey, FacetGroupKeyCodec};
+use crate::codec::{BEU16StrCodec, StrRefCodec};
 use crate::update::del_add::{DelAdd, KvReaderDelAdd, KvWriterDelAdd};
 use crate::update::index_documents::helpers::{
     MergeDeladdBtreesetString, MergeDeladdCboRoaringBitmaps,

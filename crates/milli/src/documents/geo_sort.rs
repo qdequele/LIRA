@@ -5,7 +5,7 @@ use rstar::RTree;
 use zerodb_typed::types::{Bytes, Unit};
 use zerodb_typed::{RoPrefix, RoTxn};
 
-use crate::heed_codec::facet::{FieldDocIdFacetCodec, OrderedF64Codec};
+use crate::codec::facet::{FieldDocIdFacetCodec, OrderedF64Codec};
 use crate::search::new::{facet_string_values, facet_values_prefix_key};
 use crate::{distance_between_two_points, lat_lng_to_xyz, GeoPoint, Index};
 

@@ -4,10 +4,10 @@ use roaring::RoaringBitmap;
 use zerodb_typed::Result;
 
 use super::{get_first_facet_value, get_highest_level, get_last_facet_value};
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValue, FacetGroupValueCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
 
 /// See documentationg for [`ascending_facet_sort`](super::ascending_facet_sort).
 ///
@@ -122,8 +122,8 @@ impl<'t> Iterator for DescendingFacetSort<'t> {
 mod tests {
     use roaring::RoaringBitmap;
 
-    use crate::heed_codec::facet::FacetGroupKeyCodec;
-    use crate::heed_codec::BytesRefCodec;
+    use crate::codec::facet::FacetGroupKeyCodec;
+    use crate::codec::BytesRefCodec;
     use crate::milli_snap;
     use crate::search::facet::facet_sort_descending::descending_facet_sort;
     use crate::search::facet::tests::{

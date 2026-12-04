@@ -5,7 +5,7 @@ use std::mem::size_of;
 use roaring::RoaringBitmap;
 use zerodb_typed::{BoxedError, BytesDecode};
 
-use crate::heed_codec::BytesDecodeOwned;
+use crate::codec::BytesDecodeOwned;
 
 pub struct BoRoaringBitmapCodec;
 

@@ -3,8 +3,8 @@ use zerodb_typed::BytesDecode;
 
 use super::logger::SearchLogger;
 use super::{RankingRule, RankingRuleOutput, RankingRuleQueryTrait, SearchContext};
-use crate::heed_codec::facet::{FacetGroupKeyCodec, OrderedF64Codec};
-use crate::heed_codec::{BytesRefCodec, StrRefCodec};
+use crate::codec::facet::{FacetGroupKeyCodec, OrderedF64Codec};
+use crate::codec::{BytesRefCodec, StrRefCodec};
 use crate::score_details::{self, ScoreDetails};
 use crate::search::facet::{ascending_facet_sort, descending_facet_sort};
 use crate::search::new::ranking_rules::RankingRuleId;

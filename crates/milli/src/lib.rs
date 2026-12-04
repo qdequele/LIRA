@@ -11,6 +11,7 @@ pub mod documents;
 
 mod asc_desc;
 mod attribute_patterns;
+pub mod codec;
 mod criterion;
 pub mod database_stats;
 pub mod disabled_typos_terms;
@@ -21,7 +22,6 @@ pub mod facet;
 mod fields_ids_map;
 mod filterable_attributes_rules;
 mod foreign_key;
-pub mod heed_codec;
 pub mod index;
 mod localized_attributes_rules;
 pub mod must_stop_processing;
@@ -70,6 +70,12 @@ pub use {arroy, cellulite, charabia as tokenizer, hannoy, rhai, zerodb_typed};
 
 pub use self::asc_desc::{AscDesc, AscDescError, Member, SortError};
 pub use self::attribute_patterns::{AttributePatterns, PatternMatch};
+pub use self::codec::{
+    BEU16StrCodec, BEU32StrCodec, BoRoaringBitmapCodec, BoRoaringBitmapLenCodec,
+    CboRoaringBitmapCodec, CboRoaringBitmapLenCodec, FieldIdWordCountCodec, ObkvCodec,
+    RoaringBitmapCodec, RoaringBitmapLenCodec, StrBEU32Codec, U8StrStrCodec,
+    UncheckedU8StrStrCodec,
+};
 pub use self::criterion::{default_criteria, AttributeState, Criterion, CriterionError};
 pub use self::error::{
     Error, FaultSource, FieldIdMapMissingEntry, InternalError, SerializationError, UserError,
@@ -85,12 +91,6 @@ pub use self::filterable_attributes_rules::{
     FilterableAttributesPatterns, FilterableAttributesRule,
 };
 pub use self::foreign_key::ForeignKey;
-pub use self::heed_codec::{
-    BEU16StrCodec, BEU32StrCodec, BoRoaringBitmapCodec, BoRoaringBitmapLenCodec,
-    CboRoaringBitmapCodec, CboRoaringBitmapLenCodec, FieldIdWordCountCodec, ObkvCodec,
-    RoaringBitmapCodec, RoaringBitmapLenCodec, StrBEU32Codec, U8StrStrCodec,
-    UncheckedU8StrStrCodec,
-};
 pub use self::index::{CreateOrOpen, Index};
 pub use self::localized_attributes_rules::LocalizedAttributesRule;
 pub use self::search::facet::{FacetValueHit, SearchForFacetValues, SHARD_FIELD};

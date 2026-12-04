@@ -14,13 +14,13 @@ use zerodb_typed::types::Bytes;
 use zerodb_typed::BytesDecode;
 
 use crate::attribute_patterns::match_field_legacy;
-use crate::facet::FacetType;
-use crate::filterable_attributes_rules::{filtered_matching_patterns, matching_features};
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupLazyValue, FacetGroupLazyValueCodec,
     FieldDocIdFacetF64Codec, FieldDocIdFacetStringCodec, OrderedF64Codec,
 };
-use crate::heed_codec::{BytesRefCodec, StrRefCodec};
+use crate::codec::{BytesRefCodec, StrRefCodec};
+use crate::facet::FacetType;
+use crate::filterable_attributes_rules::{filtered_matching_patterns, matching_features};
 use crate::progress::Progress;
 use crate::search::facet::facet_distribution_iter::{
     count_iterate_over_facet_distribution, lexicographically_iterate_over_facet_distribution,

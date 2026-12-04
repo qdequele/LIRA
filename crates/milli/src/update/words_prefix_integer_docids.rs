@@ -6,8 +6,8 @@ use tracing::debug;
 use zerodb_typed::types::Bytes;
 use zerodb_typed::{BytesDecode, BytesEncode, Database};
 
+use crate::codec::StrBEU16Codec;
 use crate::error::SerializationError;
-use crate::heed_codec::StrBEU16Codec;
 use crate::index::main_key::WORDS_PREFIXES_FST_KEY;
 use crate::update::del_add::{deladd_serialize_add_side, DelAdd, KvWriterDelAdd};
 use crate::update::index_documents::{

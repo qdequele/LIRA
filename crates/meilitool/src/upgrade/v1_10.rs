@@ -1,4 +1,4 @@
-use crate::heed_compat::{CommitOrAbort, EnvExt};
+use crate::store_compat::{CommitOrAbort, EnvExt};
 use meilisearch_types::zerodb_typed::Env;
 use std::path::Path;
 

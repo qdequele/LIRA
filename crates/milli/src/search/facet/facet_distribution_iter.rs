@@ -6,10 +6,10 @@ use roaring::RoaringBitmap;
 use zerodb_typed::Result;
 
 use super::{get_first_facet_value, get_highest_level};
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupLazyValueCodec, FacetGroupValueCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
 use crate::{CboRoaringBitmapCodec, DocumentId};
 
 /// Call the given closure on the facet distribution of the candidate documents.
@@ -239,7 +239,7 @@ mod tests {
     use zerodb_typed::BytesDecode;
 
     use super::lexicographically_iterate_over_facet_distribution;
-    use crate::heed_codec::facet::OrderedF64Codec;
+    use crate::codec::facet::OrderedF64Codec;
     use crate::milli_snap;
     use crate::search::facet::tests::{get_random_looking_index, get_simple_index};
 

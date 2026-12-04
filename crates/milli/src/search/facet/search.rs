@@ -10,9 +10,9 @@ use roaring::RoaringBitmap;
 use tracing::error;
 use zerodb_typed::RoTxn;
 
+use crate::codec::facet::{FacetGroupKey, FacetGroupValue};
 use crate::error::UserError;
 use crate::filterable_attributes_rules::{filtered_matching_patterns, matching_features};
-use crate::heed_codec::facet::{FacetGroupKey, FacetGroupValue};
 use crate::search::build_dfa;
 use crate::{DocumentId, FieldId, FieldsIdsMap, Index, OrderBy, Result};
 

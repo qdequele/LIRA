@@ -9,7 +9,7 @@ use roaring::MultiOps;
 use zerodb_typed::types::{Bytes, DecodeIgnore};
 use zerodb_typed::{Database, RwTxn};
 
-use crate::heed_codec::StrBEU16Codec;
+use crate::codec::StrBEU16Codec;
 use crate::update::new::indexer::MiniString;
 use crate::{CboRoaringBitmapCodec, Index, Result};
 

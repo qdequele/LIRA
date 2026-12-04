@@ -698,7 +698,7 @@ impl IndexEmbeddingConfigs {
     fn use_legacy_embedder_info_codec(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<bool> {
         Ok(self
             .main
-            .remap_types::<Str, crate::heed_codec::version::VersionCodec>()
+            .remap_types::<Str, crate::codec::version::VersionCodec>()
             .get(rtxn, crate::index::main_key::VERSION_KEY)?
             .is_none_or(|version| version < (1, 59, 0)))
     }

@@ -7,8 +7,8 @@ use itertools::Itertools as _;
 use roaring::RoaringBitmap;
 use time::format_description::well_known::Rfc3339;
 
+use crate::codec::facet::{FacetGroupKey, FacetGroupValue};
 use crate::dynamic_search_rules::{fields, DsrFuel, DynamicSearchRulesView};
-use crate::heed_codec::facet::{FacetGroupKey, FacetGroupValue};
 use crate::search::facet::facet_range_search::find_docids_of_facet_within_bounds;
 use crate::search::facet::value_bounds::{evaluate_equal, to_str_bounds, ValueBounds};
 use crate::search::new::LocatedQueryTerm;

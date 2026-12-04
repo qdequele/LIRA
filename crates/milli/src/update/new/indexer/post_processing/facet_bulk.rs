@@ -9,9 +9,9 @@ use tempfile::tempfile;
 use zerodb_typed::types::{Bytes, LazyDecode};
 use zerodb_typed::{Database, RwTxn};
 
+use crate::codec::facet::{FacetGroupKey, FacetGroupKeyCodec, FacetGroupValueCodec};
+use crate::codec::BytesRefCodec;
 use crate::facet::FacetType;
-use crate::heed_codec::facet::{FacetGroupKey, FacetGroupKeyCodec, FacetGroupValueCodec};
-use crate::heed_codec::BytesRefCodec;
 use crate::update::facet::{FACET_GROUP_SIZE, FACET_MIN_LEVEL_SIZE};
 use crate::update::{create_writer, writer_into_reader};
 use crate::{CboRoaringBitmapCodec, FieldId, Index};

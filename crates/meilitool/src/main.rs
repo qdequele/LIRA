@@ -1,6 +1,6 @@
 #![allow(clippy::result_large_err)]
 
-use crate::heed_compat::{CommitOrAbort, EnvExt};
+use crate::store_compat::{CommitOrAbort, EnvExt};
 use meilisearch_types::zerodb_typed::Env;
 use meilisearch_types::zerodb_typed::TxnRead;
 use std::fs::{read_dir, read_to_string, remove_file, File};
@@ -32,7 +32,7 @@ use time::OffsetDateTime;
 use upgrade::OfflineUpgrade;
 use uuid_codec::UuidCodec;
 
-mod heed_compat;
+mod store_compat;
 mod upgrade;
 mod uuid_codec;
 

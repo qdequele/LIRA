@@ -4,7 +4,7 @@
 //!   - Reorganize the `NodeId` to make the appending of vectors work => We'll have to update the keys of almost all items in the DB.
 //!   - Store the list of updated IDs directly in LMDB instead of a roaring bitmap => This shouldn't be an issue since we are never supposed to commit this roaring bitmap, but it's not forbidden by arroy so ensuring it works is probably better than anything.
 
-use crate::heed_compat::{CommitOrAbort, EnvExt};
+use crate::store_compat::{CommitOrAbort, EnvExt};
 use std::path::Path;
 
 use anyhow::Context;
