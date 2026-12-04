@@ -1205,7 +1205,9 @@ pub fn settings(
         },
         facet_search: Setting::Set(facet_search),
         prefix_search: Setting::Set(prefix_search.unwrap_or_default()),
-        stemming: Setting::Set(stemming),
+        // Left out when disabled, so that the settings of an index without stemming
+        // are the same as before the setting existed (dumps, snapshots, clients).
+        stemming: if stemming { Setting::Set(true) } else { Setting::NotSet },
         chat: Setting::Set(chat),
         _kind: PhantomData,
     };

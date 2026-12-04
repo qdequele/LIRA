@@ -96,6 +96,11 @@ async fn enable_then_disable() {
     assert_eq!("202", code.as_str(), "{response:?}");
     server.wait_task(response.uid()).await.succeeded();
 
+    // A disabled stemming is left out of the settings, like before the setting existed.
+    let (response, code) = index.settings().await;
+    snapshot!(code, @"200 OK");
+    assert!(response.get("stemming").is_none(), "{response:?}");
+
     index
         .search(json!({"q": "running"}), |response, code| {
             snapshot!(code, @"200 OK");
