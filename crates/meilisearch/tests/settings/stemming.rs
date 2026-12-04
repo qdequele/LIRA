@@ -101,10 +101,10 @@ async fn enable_then_disable() {
     assert_eq!("202", code.as_str(), "{response:?}");
     server.wait_task(response.uid()).await.succeeded();
 
-    // A disabled stemming is left out of the settings, like before the setting existed.
+    // A disabled stemming is shown with its defaults, like the typo tolerance.
     let (response, code) = index.settings().await;
     snapshot!(code, @"200 OK");
-    assert!(response.get("stemming").is_none(), "{response:?}");
+    assert_eq!(response["stemming"], json!({ "enabled": false, "disableOnAttributes": [] }));
 
     index
         .search(json!({"q": "running"}), |response, code| {
@@ -277,5 +277,5 @@ async fn disable_on_attributes() {
     assert_eq!("202", code.as_str(), "{response:?}");
     server.wait_task(response.uid()).await.succeeded();
     let (response, _code) = index.settings().await;
-    assert!(response.get("stemming").is_none(), "{response:?}");
+    assert_eq!(response["stemming"], json!({ "enabled": false, "disableOnAttributes": [] }));
 }

@@ -1296,16 +1296,10 @@ pub fn settings(
         },
         facet_search: Setting::Set(facet_search),
         prefix_search: Setting::Set(prefix_search.unwrap_or_default()),
-        // Left out when disabled, so that the settings of an index without stemming
-        // are the same as before the setting existed (dumps, snapshots, clients).
-        stemming: if stemming || !stemming_disabled_attributes.is_empty() {
-            Setting::Set(StemmingSettings {
-                enabled: Setting::Set(stemming),
-                disable_on_attributes: Setting::Set(stemming_disabled_attributes),
-            })
-        } else {
-            Setting::NotSet
-        },
+        stemming: Setting::Set(StemmingSettings {
+            enabled: Setting::Set(stemming),
+            disable_on_attributes: Setting::Set(stemming_disabled_attributes),
+        }),
         // Experimental settings are only shown once set.
         experimental_stemming_rank_as_exact: if stemming_rank_as_exact {
             Setting::Set(true)
