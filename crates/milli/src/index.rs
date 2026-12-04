@@ -7,8 +7,6 @@ use std::path::Path;
 
 use cellulite::Cellulite;
 use charabia::{Language, Tokenizer};
-
-use crate::stemming::StemmingSetting;
 use heed::types::{SerdeJson, *};
 use heed::{
     CommitOrAbort, CompactionOption, Database, DatabaseStat, RoTxn, RwTxn, Unspecified, WithoutTls,
@@ -77,6 +75,7 @@ pub mod main_key {
     pub const WORDS_PREFIXES_FST_KEY: &str = "words-prefixes-fst";
     pub const STEMS_FST_KEY: &str = "stems-fst";
     pub const STEMMING: &str = "stemming";
+    pub const STEMMING_DISABLED_ATTRIBUTES: &str = "stemming-disabled-attributes";
     pub const STEMMING_RANK_AS_EXACT: &str = "stemming-rank-as-exact";
     pub const STEMMING_MAX_VARIANTS: &str = "stemming-max-variants";
     pub const CREATED_AT_KEY: &str = "created-at";
@@ -1512,20 +1511,41 @@ impl Index {
 
     /* stemming */
 
-    /// Returns the `stemming` setting: in which attributes the query words also match the
-    /// indexed words sharing their stem.
-    pub fn stemming_setting(&self, rtxn: &RoTxn<'_>) -> heed::Result<StemmingSetting> {
+    /// Returns `true` if the query words must also match the indexed words sharing their stem.
+    pub fn stemming(&self, rtxn: &RoTxn<'_>) -> heed::Result<bool> {
         Ok(self
             .main
-            .remap_types::<Str, SerdeJson<StemmingSetting>>()
+            .remap_types::<Str, SerdeJson<bool>>()
             .get(rtxn, main_key::STEMMING)?
             .unwrap_or_default())
     }
 
-    /// Returns `true` if the query words must also match the indexed words sharing their stem,
-    /// in at least one attribute.
-    pub fn stemming(&self, rtxn: &RoTxn<'_>) -> heed::Result<bool> {
-        Ok(self.stemming_setting(rtxn)?.is_enabled())
+    /// Returns the attributes in which the query words are not stemmed.
+    pub fn stemming_disabled_attributes(&self, rtxn: &RoTxn<'_>) -> heed::Result<BTreeSet<String>> {
+        Ok(self
+            .main
+            .remap_types::<Str, SerdeJson<BTreeSet<String>>>()
+            .get(rtxn, main_key::STEMMING_DISABLED_ATTRIBUTES)?
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn put_stemming_disabled_attributes(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        attributes: &BTreeSet<String>,
+    ) -> heed::Result<()> {
+        self.main.remap_types::<Str, SerdeJson<BTreeSet<String>>>().put(
+            wtxn,
+            main_key::STEMMING_DISABLED_ATTRIBUTES,
+            attributes,
+        )
+    }
+
+    pub(crate) fn delete_stemming_disabled_attributes(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> heed::Result<bool> {
+        self.main.remap_key_type::<Str>().delete(wtxn, main_key::STEMMING_DISABLED_ATTRIBUTES)
     }
 
     /// Returns the languages the words are stemmed in.
@@ -1552,16 +1572,8 @@ impl Index {
         Ok(languages)
     }
 
-    pub(crate) fn put_stemming(
-        &self,
-        wtxn: &mut RwTxn<'_>,
-        val: &StemmingSetting,
-    ) -> heed::Result<()> {
-        self.main.remap_types::<Str, SerdeJson<StemmingSetting>>().put(
-            wtxn,
-            main_key::STEMMING,
-            val,
-        )
+    pub(crate) fn put_stemming(&self, wtxn: &mut RwTxn<'_>, val: bool) -> heed::Result<()> {
+        self.main.remap_types::<Str, SerdeJson<bool>>().put(wtxn, main_key::STEMMING, &val)
     }
 
     pub(crate) fn delete_stemming(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {

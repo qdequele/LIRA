@@ -16,69 +16,13 @@ use fst::{IntoStreamer, Streamer};
 use heed::{RoTxn, RwTxn};
 use rust_stemmers::{Algorithm, Stemmer};
 
-use crate::attribute_patterns::PatternMatch;
 use crate::heed_codec::CboRoaringBitmapLenCodec;
 use crate::update::del_add::DelAdd;
 use crate::update::new::fst_merger_builder::FstMergerBuilder;
-use crate::{AttributePatterns, Index, Result};
+use crate::{Index, Result};
 
 /// The largest value of the `experimentalStemmingMaxVariants` setting.
 pub const MAX_VARIANTS_SETTING: usize = 100;
-
-/// The value of the `stemming` setting.
-///
-/// Either `true` or `false`, to stem the query words in all the searchable attributes or in none,
-/// or a list of attribute patterns, to stem the query words only in the matching attributes.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, utoipa::ToSchema)]
-#[serde(untagged)]
-pub enum StemmingSetting {
-    /// Stem the query words in all the searchable attributes, or in none.
-    Enabled(bool),
-    /// Stem the query words only in the attributes matching these patterns.
-    #[schema(value_type = Vec<String>)]
-    Attributes(AttributePatterns),
-}
-
-impl Default for StemmingSetting {
-    fn default() -> Self {
-        StemmingSetting::Enabled(false)
-    }
-}
-
-impl StemmingSetting {
-    /// Whether the query words are stemmed in at least one attribute.
-    pub fn is_enabled(&self) -> bool {
-        match self {
-            StemmingSetting::Enabled(enabled) => *enabled,
-            StemmingSetting::Attributes(attributes) => !attributes.patterns.is_empty(),
-        }
-    }
-
-    /// Whether the query words are stemmed in the given attribute.
-    pub fn stems_in(&self, field_name: &str) -> bool {
-        match self {
-            StemmingSetting::Enabled(enabled) => *enabled,
-            StemmingSetting::Attributes(attributes) => {
-                attributes.match_str(field_name) == PatternMatch::Match
-            }
-        }
-    }
-}
-
-impl<E: deserr::DeserializeError> deserr::Deserr<E> for StemmingSetting {
-    fn deserialize_from_value<V: deserr::IntoValue>(
-        value: deserr::Value<V>,
-        location: deserr::ValuePointerRef,
-    ) -> std::result::Result<Self, E> {
-        if value.kind() == deserr::ValueKind::Sequence {
-            AttributePatterns::deserialize_from_value(value, location).map(Self::Attributes)
-        } else {
-            bool::deserialize_from_value(value, location).map(Self::Enabled)
-        }
-    }
-}
-
-impl routes::RequestBody for StemmingSetting {}
 
 /// Separates the stem from the word in the entries of the stems FST.
 const SEPARATOR: u8 = 0;

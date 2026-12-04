@@ -11,7 +11,6 @@ use fst::IntoStreamer;
 use milli::disabled_typos_terms::DisabledTyposTerms;
 use milli::index::PrefixSearch;
 use milli::proximity::ProximityPrecision;
-pub use milli::stemming::StemmingSetting;
 pub use milli::update::ChatSettings;
 use milli::update::Setting;
 use milli::vector::db::IndexEmbeddingConfig;
@@ -145,6 +144,28 @@ pub struct TypoSettings {
         skip_serializing_if = "Setting::is_not_set",
     )]
     pub disable_on_numbers: Setting<bool>,
+}
+
+/// Stemming: query words also match the indexed words sharing their stem.
+#[routes::request(setting, no_error, where_predicate = __Deserr_E: deserr::MergeWithError<DeserrJsonError<InvalidSettingsStemming>>)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StemmingSettings {
+    /// When true, query words also match the indexed words sharing their stem, e.g. `running` also matches `run` and `runs`. Words are stemmed in the locales declared in `localizedAttributes`, or in English when it is empty.
+    #[request(
+        schema_type = Option<bool>,
+        schema_default = false,
+        example = json!(true),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub enabled: Setting<bool>,
+    /// Attributes for which stemming is disabled. In those attributes, query words only match the words themselves. Useful for fields like names or codes.
+    #[request(
+        schema_type = Option<BTreeSet<String>>,
+        schema_default = json!([]),
+        example = json!(["brand", "sku"]),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub disable_on_attributes: Setting<BTreeSet<String>>,
 }
 
 /// Word position: how position of words in fields are handled.
@@ -461,15 +482,15 @@ pub struct Settings<T> {
     )]
     pub prefix_search: Setting<PrefixSearchSettings>,
 
-    /// Query words also match the indexed words sharing their stem, e.g. `running` also matches `run` and `runs`. `true` stems them in all the searchable attributes, `false` in none, and a list of attribute patterns only in the matching attributes, e.g. `["title", "description_*"]`. Words are stemmed in the locales declared in `localizedAttributes`, or in English when it is empty.
+    /// Stemming: enable/disable it, and the attributes where it is disabled. Query words then also match the indexed words sharing their stem, e.g. `running` also matches `run` and `runs`.
     #[request(
         error = DeserrJsonError<InvalidSettingsStemming>,
-        schema_type = Option<StemmingSetting>,
-        schema_default = false,
-        example = json!(["title", "description"]),
+        schema_type = Option<StemmingSettings>,
+        schema_default = json!({ "enabled": false, "disableOnAttributes": [] }),
+        example = json!({ "enabled": true, "disableOnAttributes": ["brand"] }),
         skip_serializing_if = "Setting::is_not_set",
     )]
-    pub stemming: Setting<StemmingSetting>,
+    pub stemming: Setting<StemmingSettings>,
 
     /// Experimental: when true, the words sharing their stem with a query word rank like the query word itself instead of like the words one typo away from it.
     #[request(
@@ -1075,8 +1096,26 @@ pub fn apply_settings_to_builder(
     }
 
     match stemming {
-        Setting::Set(stemming) => builder.set_stemming(stemming.clone()),
-        Setting::Reset => builder.reset_stemming(),
+        Setting::Set(value) => {
+            match value.enabled {
+                Setting::Set(val) => builder.set_stemming(val),
+                Setting::Reset => builder.reset_stemming(),
+                Setting::NotSet => (),
+            }
+
+            match value.disable_on_attributes {
+                Setting::Set(ref attributes) => {
+                    builder.set_stemming_disabled_attributes(attributes.clone())
+                }
+                Setting::Reset => builder.reset_stemming_disabled_attributes(),
+                Setting::NotSet => (),
+            }
+        }
+        Setting::Reset => {
+            // all stemming settings need to be reset here.
+            builder.reset_stemming();
+            builder.reset_stemming_disabled_attributes();
+        }
         Setting::NotSet => (),
     }
 
@@ -1211,7 +1250,8 @@ pub fn settings(
     let localized_attributes_rules = index.localized_attributes_rules(rtxn)?;
     let prefix_search = index.prefix_search(rtxn)?.map(PrefixSearchSettings::from);
     let facet_search = index.facet_search(rtxn)?;
-    let stemming = index.stemming_setting(rtxn)?;
+    let stemming = index.stemming(rtxn)?;
+    let stemming_disabled_attributes = index.stemming_disabled_attributes(rtxn)?;
     let stemming_rank_as_exact = index.stemming_rank_as_exact(rtxn)?;
     let stemming_max_variants = index.stemming_max_variants(rtxn)?;
     let chat = index.chat_config(rtxn).map(ChatSettings::from)?;
@@ -1258,7 +1298,14 @@ pub fn settings(
         prefix_search: Setting::Set(prefix_search.unwrap_or_default()),
         // Left out when disabled, so that the settings of an index without stemming
         // are the same as before the setting existed (dumps, snapshots, clients).
-        stemming: if stemming.is_enabled() { Setting::Set(stemming) } else { Setting::NotSet },
+        stemming: if stemming || !stemming_disabled_attributes.is_empty() {
+            Setting::Set(StemmingSettings {
+                enabled: Setting::Set(stemming),
+                disable_on_attributes: Setting::Set(stemming_disabled_attributes),
+            })
+        } else {
+            Setting::NotSet
+        },
         // Experimental settings are only shown once set.
         experimental_stemming_rank_as_exact: if stemming_rank_as_exact {
             Setting::Set(true)

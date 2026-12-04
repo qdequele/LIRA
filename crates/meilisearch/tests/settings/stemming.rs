@@ -35,7 +35,7 @@ async fn enable_then_disable() {
 
     let (response, code) = index
         .update_settings(json!({
-            "stemming": true,
+            "stemming": { "enabled": true },
             "localizedAttributes": [{ "attributePatterns": ["*"], "locales": ["en"] }],
         }))
         .await;
@@ -44,7 +44,12 @@ async fn enable_then_disable() {
 
     let (response, code) = index.settings().await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response["stemming"]), @"true");
+    snapshot!(json_string!(response["stemming"]), @r###"
+    {
+      "enabled": true,
+      "disableOnAttributes": []
+    }
+    "###);
 
     // The other forms of the word now match and are highlighted, the exact form comes first.
     index
@@ -117,7 +122,7 @@ async fn english_without_locales() {
     let (response, _code) = index.add_documents(DOCUMENTS.clone(), None).await;
     server.wait_task(response.uid()).await.succeeded();
 
-    let (response, code) = index.update_settings(json!({ "stemming": true })).await;
+    let (response, code) = index.update_settings(json!({ "stemming": { "enabled": true } })).await;
     assert_eq!("202", code.as_str(), "{response:?}");
     server.wait_task(response.uid()).await.succeeded();
 
@@ -150,11 +155,11 @@ async fn invalid_value() {
     let server = Server::new_shared();
     let index = server.unique_index_with_prefix("test");
 
-    let (response, code) = index.update_settings(json!({ "stemming": "eng" })).await;
+    let (response, code) = index.update_settings(json!({ "stemming": { "enabled": "eng" } })).await;
     snapshot!(code, @"400 Bad Request");
     snapshot!(json_string!(response), @r###"
     {
-      "message": "Invalid value type at `.stemming`: expected a boolean, but found a string: `\"eng\"`",
+      "message": "Invalid value type at `.stemming.enabled`: expected a boolean, but found a string: `\"eng\"`",
       "code": "invalid_settings_stemming",
       "type": "invalid_request",
       "link": "https://docs.meilisearch.com/errors#invalid_settings_stemming"
@@ -171,7 +176,7 @@ async fn experimental_settings() {
     server.wait_task(response.uid()).await.succeeded();
     let (response, code) = index
         .update_settings(json!({
-            "stemming": true,
+            "stemming": { "enabled": true },
             "experimentalStemmingRankAsExact": true,
             "experimentalStemmingMaxVariants": 1,
         }))
@@ -212,7 +217,7 @@ async fn experimental_settings() {
 }
 
 #[actix_rt::test]
-async fn only_in_some_attributes() {
+async fn disable_on_attributes() {
     let server = Server::new_shared();
     let index = server.unique_index_with_prefix("test");
 
@@ -228,19 +233,26 @@ async fn only_in_some_attributes() {
         .await;
     server.wait_task(response.uid()).await.succeeded();
 
-    let (response, code) = index.update_settings(json!({ "stemming": ["title"] })).await;
+    let (response, code) = index
+        .update_settings(json!({
+            "stemming": { "enabled": true, "disableOnAttributes": ["description"] }
+        }))
+        .await;
     assert_eq!("202", code.as_str(), "{response:?}");
     server.wait_task(response.uid()).await.succeeded();
 
     let (response, code) = index.settings().await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(response["stemming"]), @r###"
-    [
-      "title"
-    ]
+    {
+      "enabled": true,
+      "disableOnAttributes": [
+        "description"
+      ]
+    }
     "###);
 
-    // "runs" matches "running" in the title only.
+    // "runs" matches "running" in the title, but not in the description.
     index
         .search(json!({"q": "runs"}), |response, code| {
             snapshot!(code, @"200 OK");
@@ -248,8 +260,9 @@ async fn only_in_some_attributes() {
         })
         .await;
 
-    // The dedicated route accepts the same values.
-    let (response, code) = index.update_settings_stemming(json!(true)).await;
+    // Like the typo tolerance, the dedicated route patches the setting: `enabled` is kept.
+    let (response, code) =
+        index.update_settings_stemming(json!({ "disableOnAttributes": [] })).await;
     assert_eq!("202", code.as_str(), "{response:?}");
     server.wait_task(response.uid()).await.succeeded();
     index
@@ -259,8 +272,8 @@ async fn only_in_some_attributes() {
         })
         .await;
 
-    // An empty list disables stemming, like `false`.
-    let (response, code) = index.update_settings(json!({ "stemming": [] })).await;
+    // Resetting the setting disables stemming.
+    let (response, code) = index.update_settings(json!({ "stemming": null })).await;
     assert_eq!("202", code.as_str(), "{response:?}");
     server.wait_task(response.uid()).await.succeeded();
     let (response, _code) = index.settings().await;

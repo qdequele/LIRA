@@ -176,7 +176,7 @@ test_setting_routes!(
     },
     {
         setting: stemming,
-        update_verb: put,
+        update_verb: patch,
         default_value: null
     },
     {

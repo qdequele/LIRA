@@ -61,7 +61,7 @@ use crate::score_details::{ScoreDetails, ScoringStrategy};
 use crate::search::facet::IndexFilter;
 use crate::search::new::distinct::apply_distinct_rule;
 use crate::search::steps::RetrieveIndexDataStep;
-use crate::stemming::{Stemmers, StemmingSetting};
+use crate::stemming::Stemmers;
 use crate::vector::Embedder;
 use crate::word_position_enabled::WordPosition;
 use crate::{
@@ -113,8 +113,7 @@ impl<'ctx> SearchContext<'ctx> {
         let searchable_fids = index.searchable_fields_and_weights(txn, fields_ids_map)?;
         let exact_attributes_ids = index.exact_attributes_ids(txn, fields_ids_map)?;
 
-        let stemming = index.stemming_setting(txn)?;
-        let all_attributes_stemmed = matches!(stemming, StemmingSetting::Enabled(_));
+        let stemming_disabled_attributes = index.stemming_disabled_attributes(txn)?;
 
         let mut exact = Vec::new();
         let mut tolerant = Vec::new();
@@ -124,14 +123,15 @@ impl<'ctx> SearchContext<'ctx> {
                 exact.push((fid, weight));
             } else {
                 tolerant.push((fid, weight));
-                if stemming.stems_in(&name) {
+                if !stemming_disabled_attributes.contains(name.as_ref()) {
                     stemming_fids.push(fid);
                 }
             }
         }
         // Stem variants are derived words: like the words with typos, they never match
         // in the exact attributes.
-        let stemming_fids = if all_attributes_stemmed { None } else { Some(stemming_fids) };
+        let stemming_fids =
+            if stemming_disabled_attributes.is_empty() { None } else { Some(stemming_fids) };
 
         let prefix_search = index.prefix_search(txn)?.unwrap_or_default();
         let stemmers = Stemmers::new(&index.stemming_languages(txn)?);
@@ -275,8 +275,8 @@ impl AddAssign for VectorStoreStats {
 pub enum Word {
     Original(Interned<String>),
     Derived(Interned<String>),
-    /// A word sharing its stem with a query word: it only matches in the attributes
-    /// the `stemming` setting selects.
+    /// A word sharing its stem with a query word: it does not match in the attributes
+    /// listed in `stemming.disableOnAttributes`.
     Stem(Interned<String>),
 }
 
@@ -293,7 +293,8 @@ impl Word {
 impl SearchContext<'_> {
     /// Whether the given word can match in the given attribute.
     ///
-    /// Only the stem variants are restricted, to the attributes the `stemming` setting selects.
+    /// Only the stem variants are restricted: they never match in the attributes listed in
+    /// `stemming.disableOnAttributes`.
     pub fn word_matches_in(&self, word: Word, fid: FieldId) -> bool {
         match (word, &self.stemming_fids) {
             (Word::Stem(_), Some(fids)) => fids.contains(&fid),

@@ -241,7 +241,7 @@ impl<'a> Index<'a, Owned> {
 
     pub async fn update_settings_stemming(&self, settings: Value) -> (Value, StatusCode) {
         let url = format!("/indexes/{}/settings/stemming", urlencode(self.uid.as_ref()));
-        self.service.put_encoded(url, settings, self.encoder).await
+        self.service.patch_encoded(url, settings, self.encoder).await
     }
 
     pub async fn update_settings_synonyms(&self, settings: Value) -> (Value, StatusCode) {

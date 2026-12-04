@@ -32,7 +32,7 @@ pub struct DatabaseCache<'ctx> {
         FxHashMap<(u8, Interned<String>, Interned<String>), Option<Cow<'ctx, [u8]>>>,
     pub word_docids: FxHashMap<Interned<String>, Option<Cow<'ctx, [u8]>>>,
     pub exact_word_docids: FxHashMap<Interned<String>, Option<Cow<'ctx, [u8]>>>,
-    /// The documents containing a stem variant in the attributes the `stemming` setting selects.
+    /// The documents containing a stem variant outside of `stemming.disableOnAttributes`.
     pub stem_word_docids: FxHashMap<Interned<String>, Option<Cow<'ctx, [u8]>>>,
     pub word_prefix_docids: FxHashMap<Interned<String>, Option<Cow<'ctx, [u8]>>>,
     pub exact_word_prefix_docids: FxHashMap<Interned<String>, Option<Cow<'ctx, [u8]>>>,
@@ -208,7 +208,7 @@ impl<'ctx> SearchContext<'ctx> {
     }
 
     /// Retrieves the documents containing the given stem variant of a query word,
-    /// in the attributes the `stemming` setting selects.
+    /// outside of the attributes listed in `stemming.disableOnAttributes`.
     fn get_db_stem_word_docids(
         &mut self,
         universe: Option<&RoaringBitmap>,

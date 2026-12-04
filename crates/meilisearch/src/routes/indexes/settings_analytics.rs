@@ -11,7 +11,7 @@ use meilisearch_types::milli::update::Setting;
 use meilisearch_types::milli::{FilterableAttributesRule, ForeignKey};
 use meilisearch_types::settings::{
     ChatSettings, FacetingSettings, PaginationSettings, PrefixSearchSettings,
-    ProximityPrecisionView, RankingRuleView, SettingEmbeddingSettings, StemmingSetting,
+    ProximityPrecisionView, RankingRuleView, SettingEmbeddingSettings, StemmingSettings,
     TypoSettings, WordPositionSettings,
 };
 use serde::Serialize;
@@ -221,12 +221,11 @@ impl Aggregate for SettingsAnalytics {
                 value: new.prefix_search.value.or(self.prefix_search.value),
             },
             stemming: StemmingAnalytics {
-                set: new.stemming.set | self.stemming.set,
-                value: new.stemming.value.or(self.stemming.value),
-                attribute_patterns: new
+                enabled: new.stemming.enabled.or(self.stemming.enabled),
+                disable_on_attributes: new
                     .stemming
-                    .attribute_patterns
-                    .or(self.stemming.attribute_patterns),
+                    .disable_on_attributes
+                    .or(self.stemming.disable_on_attributes),
             },
             experimental_stemming_rank_as_exact: ExperimentalStemmingRankAsExactAnalytics {
                 set: new.experimental_stemming_rank_as_exact.set
@@ -768,22 +767,17 @@ impl PrefixSearchAnalytics {
 
 #[derive(Serialize, Default)]
 pub struct StemmingAnalytics {
-    pub set: bool,
-    /// Whether the query words are stemmed in at least one attribute.
-    pub value: Option<bool>,
-    /// The number of attribute patterns, when stemming is restricted to some attributes.
-    pub attribute_patterns: Option<usize>,
+    pub enabled: Option<bool>,
+    pub disable_on_attributes: Option<bool>,
 }
 
 impl StemmingAnalytics {
-    pub fn new(settings: Option<&StemmingSetting>) -> Self {
+    pub fn new(setting: Option<&StemmingSettings>) -> Self {
         Self {
-            set: settings.is_some(),
-            value: settings.map(StemmingSetting::is_enabled),
-            attribute_patterns: match settings {
-                Some(StemmingSetting::Attributes(attributes)) => Some(attributes.patterns.len()),
-                _ => None,
-            },
+            enabled: setting.as_ref().and_then(|s| s.enabled.as_ref().set().copied()),
+            disable_on_attributes: setting
+                .as_ref()
+                .and_then(|s| s.disable_on_attributes.as_ref().set().map(|m| !m.is_empty())),
         }
     }
 
