@@ -9,7 +9,6 @@ mod v1_45;
 mod v1_49;
 mod v1_59;
 
-use heed::RwTxn;
 use v1_12::{FixFieldDistribution, RecomputeStats};
 use v1_13::AddNewStats;
 use v1_14::UpgradeArroyVersion;
@@ -20,6 +19,7 @@ use v1_37::{AddShards, ConvertArroyToHannoy};
 use v1_45::FixVectorStoreConfig;
 use v1_49::MigrateSynonymsToDedicatedDatabase;
 use v1_59::MigrateEmbedderInfoFormat;
+use zerodb_typed::RwTxn;
 
 use crate::constants::{VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH};
 use crate::progress::{Progress, VariableNameStep};

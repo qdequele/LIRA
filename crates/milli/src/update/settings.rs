@@ -193,7 +193,7 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Setting<T> {
 }
 
 pub struct Settings<'a, 't, 'i> {
-    wtxn: &'t mut heed::RwTxn<'i>,
+    wtxn: &'t mut zerodb_typed::RwTxn<'i>,
     index: &'i Index,
 
     indexer_config: IndexerConfig<'a>,
@@ -233,7 +233,7 @@ pub struct Settings<'a, 't, 'i> {
 
 impl<'a, 't, 'i> Settings<'a, 't, 'i> {
     pub fn new(
-        wtxn: &'t mut heed::RwTxn<'i>,
+        wtxn: &'t mut zerodb_typed::RwTxn<'i>,
         index: &'i Index,
         indexer_config: IndexerConfig<'a>,
     ) -> Settings<'a, 't, 'i> {
@@ -2077,7 +2077,7 @@ pub struct InnerIndexSettings {
 impl InnerIndexSettings {
     pub fn from_index(
         index: &Index,
-        rtxn: &heed::RoTxn<'_>,
+        rtxn: &impl zerodb_typed::TxnRead,
         ip_policy: &http_client::policy::IpPolicy,
         runtime_embedders: Option<RuntimeEmbedders>,
     ) -> Result<Self> {
@@ -2089,7 +2089,7 @@ impl InnerIndexSettings {
     /// avoiding to fail the indexing because of settings that would have been replaced or removed.
     fn from_index_inner(
         index: &Index,
-        rtxn: &heed::RoTxn<'_>,
+        rtxn: &impl zerodb_typed::TxnRead,
         ip_policy: &http_client::policy::IpPolicy,
         runtime_embedders: Option<RuntimeEmbedders>,
         ignore_embedder_errors: bool,
@@ -2113,7 +2113,7 @@ impl InnerIndexSettings {
             .embedding_configs()
             .iter_embedder_id(rtxn)?
             .map(|r| r.map(|(k, v)| (k.to_string(), v)))
-            .collect::<heed::Result<_>>()?;
+            .collect::<zerodb_typed::Result<_>>()?;
         let prefix_search = index.prefix_search(rtxn)?.unwrap_or_default();
         let facet_search = index.facet_search(rtxn)?;
         let geo_fields_ids = match fields_ids_map.id(RESERVED_GEO_FIELD_NAME) {
@@ -2182,7 +2182,7 @@ impl InnerIndexSettings {
     // find and insert the new field ids
     pub fn recompute_searchables(
         &mut self,
-        wtxn: &mut heed::RwTxn<'_>,
+        wtxn: &mut zerodb_typed::RwTxn<'_>,
         index: &Index,
     ) -> Result<()> {
         let searchable_fields = self

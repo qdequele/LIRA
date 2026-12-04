@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU16;
+use zerodb_typed::TxnRead;
 
 use charabia::Language;
-use heed::RoTxn;
 
 use super::FieldsIdsMap;
 use crate::attribute_patterns::{
@@ -300,7 +300,7 @@ pub struct MetadataBuilder {
 }
 
 impl MetadataBuilder {
-    pub fn from_index(index: &Index, rtxn: &RoTxn) -> Result<Self> {
+    pub fn from_index(index: &Index, rtxn: &impl TxnRead) -> Result<Self> {
         let searchable_attributes = index
             .user_defined_searchable_fields(rtxn)?
             .map(|fields| fields.into_iter().map(String::from).collect());

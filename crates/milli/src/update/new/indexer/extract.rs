@@ -695,7 +695,7 @@ where
 
 fn primary_key_from_db<'indexer>(
     index: &'indexer Index,
-    rtxn: &'indexer heed::RoTxn<'_>,
+    rtxn: &'indexer zerodb_typed::RoTxn<'_>,
     fields: &'indexer impl FieldIdMapper,
 ) -> Result<PrimaryKey<'indexer>> {
     let Some(primary_key) = index.primary_key(rtxn)? else {

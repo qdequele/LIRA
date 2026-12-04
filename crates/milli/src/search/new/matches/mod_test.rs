@@ -8,7 +8,7 @@ use crate::search::ResolvedQuery;
 use crate::{filtered_universe, SearchContext};
 
 impl<'a> MatcherBuilder<'a> {
-    fn new_test(rtxn: &'a heed::RoTxn<'a>, index: &'a TempIndex, query: &str) -> Self {
+    fn new_test(rtxn: &'a zerodb_typed::RoTxn<'a>, index: &'a TempIndex, query: &str) -> Self {
         let progress = Progress::quiet();
 
         let fields_ids_map = index.fields_ids_map(rtxn).unwrap();

@@ -3,8 +3,8 @@ use std::ops::Bound;
 use filter_parser::{Condition, TokenLike as _};
 use roaring::RoaringBitmap;
 
+use crate::codec::facet::{FacetGroupKey, FacetGroupKeyCodec, FacetGroupValueCodec};
 use crate::error::Error;
-use crate::heed_codec::facet::{FacetGroupKey, FacetGroupKeyCodec, FacetGroupValueCodec};
 
 pub enum ValueBounds {
     Range { normalized: (Bound<String>, Bound<String>), number: Option<(Bound<f64>, Bound<f64>)> },
@@ -91,14 +91,14 @@ pub fn to_str_bounds(bounds: &(Bound<String>, Bound<String>)) -> (Bound<&str>, B
 }
 
 pub fn evaluate_equal(
-    rtxn: &heed::RoTxn<'_>,
+    rtxn: &impl zerodb_typed::TxnRead,
     field_id: u16,
-    numbers_db: heed::Database<
-        FacetGroupKeyCodec<crate::heed_codec::facet::OrderedF64Codec>,
+    numbers_db: zerodb_typed::Database<
+        FacetGroupKeyCodec<crate::codec::facet::OrderedF64Codec>,
         FacetGroupValueCodec,
     >,
-    strings_db: heed::Database<
-        FacetGroupKeyCodec<crate::heed_codec::StrRefCodec>,
+    strings_db: zerodb_typed::Database<
+        FacetGroupKeyCodec<crate::codec::StrRefCodec>,
         FacetGroupValueCodec,
     >,
     normalized: String,

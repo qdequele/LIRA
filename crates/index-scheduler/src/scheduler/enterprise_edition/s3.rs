@@ -3,11 +3,11 @@
 // Use of this source code is governed by the Business Source License 1.1,
 // as found in the LICENSE-EE file or at <https://mariadb.com/bsl11>
 
-use meilisearch_types::heed::Env;
 use meilisearch_types::index_uid::AnyIndex;
 use meilisearch_types::milli;
 use meilisearch_types::milli::progress::Progress;
 use meilisearch_types::tasks::{Status, Task};
+use meilisearch_types::zerodb_typed::{CopyToFile, Env};
 
 use crate::{Error, IndexScheduler, Result};
 
@@ -235,7 +235,7 @@ fn stream_tarball_into_pipe(
 
     // 2. Snapshot the index scheduler LMDB env
     progress.update_progress(SnapshotCreationProgress::SnapshotTheIndexScheduler);
-    let path = Path::new("tasks").join("data.mdb");
+    let path = Path::new("tasks").join(milli::constants::DATA_FILE_NAME);
     append_env_copy_to_tarball(&mut tarball, path, &index_scheduler.env)?;
 
     // 2.3 Create a read transaction on the index-scheduler
@@ -303,7 +303,7 @@ fn stream_tarball_into_pipe(
             )
         })?;
 
-        let path = indexes_dir.join(uuid.to_string()).join("data.mdb");
+        let path = indexes_dir.join(uuid.to_string()).join(milli::constants::DATA_FILE_NAME);
         let index = index_scheduler.index_mapper.index(&rtxn, name)?;
         tracing::trace!("Appending index file for {name} in {}", path.display(), name = name.uid(),);
         append_index_to_tarball(&mut tarball, path, &index)?;
@@ -313,7 +313,7 @@ fn stream_tarball_into_pipe(
 
     // 4. Snapshot the auth LMDB env
     progress.update_progress(SnapshotCreationProgress::SnapshotTheApiKeys);
-    let path = Path::new("auth").join("data.mdb");
+    let path = Path::new("auth").join(milli::constants::DATA_FILE_NAME);
     append_env_copy_to_tarball(&mut tarball, path, &index_scheduler.scheduler.auth_env)?;
 
     let mut gzencoder = tarball.into_inner()?;
@@ -359,10 +359,10 @@ where
     Ok(())
 }
 
-fn append_env_copy_to_tarball<W, P, T: 'static>(
+fn append_env_copy_to_tarball<W, P>(
     tarball: &mut tar::Builder<W>,
     path: P,
-    env: &Env<T>,
+    env: &Env,
 ) -> Result<(), Error>
 where
     W: std::io::Write,
@@ -372,7 +372,10 @@ where
 
     let mut temp_file = tempfile::tempfile()?;
 
-    env.copy_to_file(&mut temp_file, meilisearch_types::heed::CompactionOption::Disabled)?;
+    env.copy_to_open_file(
+        &mut temp_file,
+        meilisearch_types::zerodb_typed::CompactionOption::Disabled,
+    )?;
 
     temp_file.flush()?;
     temp_file.seek(std::io::SeekFrom::Start(0))?;

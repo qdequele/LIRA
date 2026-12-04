@@ -26,11 +26,11 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use meilisearch_types::error::ResponseError;
-use meilisearch_types::heed::{Env, WithoutTls};
 use meilisearch_types::index_uid::AnyIndex;
 use meilisearch_types::milli::update::S3SnapshotOptions;
 use meilisearch_types::milli::{self, MustStopProcessing};
 use meilisearch_types::tasks::Status;
+use meilisearch_types::zerodb_typed::Env;
 use process_batch::ProcessBatchInfo;
 use rayon::current_num_threads;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
@@ -65,7 +65,7 @@ pub struct Scheduler {
     pub(crate) snapshots_path: PathBuf,
 
     /// The path to the folder containing the auth LMDB env.
-    pub(crate) auth_env: Env<WithoutTls>,
+    pub(crate) auth_env: Env,
 
     /// The path to the version file of Meilisearch.
     pub(crate) version_file_path: PathBuf,
@@ -101,7 +101,7 @@ impl Scheduler {
         }
     }
 
-    pub fn new(options: &IndexSchedulerOptions, auth_env: Env<WithoutTls>) -> Scheduler {
+    pub fn new(options: &IndexSchedulerOptions, auth_env: Env) -> Scheduler {
         let IndexSchedulerOptions {
             version_file_path,
             auth_path: _,
@@ -178,7 +178,7 @@ impl IndexScheduler {
         self.queue.cleanup_task_queue(&mut wtxn)?;
         wtxn.commit()?;
 
-        let rtxn = self.env.read_txn().map_err(Error::HeedTransaction)?;
+        let rtxn = self.env.read_txn().map_err(Error::StoreTransaction)?;
         let (batch, mut processing_batch) = match self
             .create_next_batch(&rtxn, &previous_processing_batch.processing)
             .map_err(|e| Error::CreateBatch(Box::new(e)))?
@@ -276,7 +276,7 @@ impl IndexScheduler {
         // and so we must wait for new tasks. Such a batch is not persisted to DB, and is resumed on the next tick.
         let mut batch_made_progress = false;
         let mut stop_scheduler_forever = false;
-        let mut wtxn = self.env.write_txn().map_err(Error::HeedTransaction)?;
+        let mut wtxn = self.env.write_txn().map_err(Error::StoreTransaction)?;
         let mut canceled = RoaringBitmap::new();
         let mut process_batch_info = ProcessBatchInfo::default();
 
@@ -449,7 +449,7 @@ impl IndexScheduler {
         #[cfg(test)]
         self.maybe_fail(crate::test_utils::FailureLocation::CommittingWtxn)?;
 
-        wtxn.commit().map_err(Error::HeedTransaction)?;
+        wtxn.commit().map_err(Error::StoreTransaction)?;
 
         self.scheduler.waker.send(ModifiedTasks::Some { ids: ids.clone() }).unwrap();
 

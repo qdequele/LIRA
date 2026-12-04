@@ -1,5 +1,5 @@
-use heed::types::Bytes;
 use roaring::{MultiOps, RoaringBitmap};
+use zerodb_typed::types::Bytes;
 
 use super::query_graph::QueryGraph;
 use super::ranking_rules::{RankingRule, RankingRuleOutput};

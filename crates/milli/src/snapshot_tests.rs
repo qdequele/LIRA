@@ -5,7 +5,7 @@ use std::path::Path;
 use charabia::TokenizerBuilder;
 use roaring::RoaringBitmap;
 
-use crate::heed_codec::facet::{FacetGroupKey, FacetGroupValue};
+use crate::codec::facet::{FacetGroupKey, FacetGroupValue};
 use crate::{make_db_snap_from_iter, obkv_to_json, Index};
 
 #[track_caller]

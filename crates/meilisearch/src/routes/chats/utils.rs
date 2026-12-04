@@ -10,13 +10,13 @@ use async_openai::types::{
 };
 use bumpalo::Bump;
 use meilisearch_types::error::{Code, ResponseError};
-use meilisearch_types::heed::RoTxn;
 use meilisearch_types::milli::index::ChatConfig;
 use meilisearch_types::milli::prompt::{Prompt, PromptData};
 use meilisearch_types::milli::update::new::document::DocumentFromDb;
 use meilisearch_types::milli::{
     DocumentId, FieldIdMapWithMetadata, FieldsIdsMap, GlobalFieldsIdsMap, MetadataBuilder,
 };
+use meilisearch_types::zerodb_typed::RoTxn;
 use meilisearch_types::{Document, Index};
 use serde::Serialize;
 use tokio::sync::mpsc::error::SendError;

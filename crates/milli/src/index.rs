@@ -7,27 +7,27 @@ use std::path::Path;
 
 use cellulite::Cellulite;
 use charabia::Tokenizer;
-use heed::types::{SerdeJson, *};
-use heed::{
-    CommitOrAbort, CompactionOption, Database, DatabaseStat, RoTxn, RwTxn, Unspecified, WithoutTls,
-};
 use indexmap::IndexMap;
 use roaring::RoaringBitmap;
 use rstar::RTree;
 use serde::{Deserialize, Serialize};
+use zerodb_typed::types::{SerdeJson, *};
+use zerodb_typed::{
+    CompactionOption, CopyToFile, Database, DatabaseStat, RoTxn, RwTxn, TxnRead, Unspecified,
+};
 
+use crate::codec::facet::{
+    FacetGroupKeyCodec, FacetGroupValueCodec, FieldDocIdFacetF64Codec, FieldDocIdFacetStringCodec,
+    FieldIdCodec, OrderedF64Codec,
+};
+use crate::codec::version::VersionCodec;
+use crate::codec::{BEU16StrCodec, FstSetCodec, StrBEU16Codec, StrRefCodec, SynonymsKeyCodec};
 use crate::constants::{self, RESERVED_GEO_FIELD_NAME, RESERVED_VECTORS_FIELD_NAME};
 use crate::database_stats::DatabaseStats;
 use crate::documents::PrimaryKey;
 use crate::error::{InternalError, UserError};
 use crate::fields_ids_map::metadata::{FieldIdMapWithMetadata, MetadataBuilder};
 use crate::fields_ids_map::FieldsIdsMap;
-use crate::heed_codec::facet::{
-    FacetGroupKeyCodec, FacetGroupValueCodec, FieldDocIdFacetF64Codec, FieldDocIdFacetStringCodec,
-    FieldIdCodec, OrderedF64Codec,
-};
-use crate::heed_codec::version::VersionCodec;
-use crate::heed_codec::{BEU16StrCodec, FstSetCodec, StrBEU16Codec, StrRefCodec, SynonymsKeyCodec};
 use crate::order_by_map::OrderByMap;
 use crate::progress::Progress;
 use crate::prompt::PromptData;
@@ -131,81 +131,78 @@ const NUMBER_OF_DBS: u32 = 27 + Cellulite::nb_dbs();
 #[derive(Clone)]
 pub struct Index {
     /// The LMDB environment which this index is associated with.
-    pub(crate) env: heed::Env<WithoutTls>,
+    pub(crate) env: zerodb_typed::Env,
 
     /// Contains many different types (e.g. the fields ids map).
-    pub(crate) main: Database<'static, Unspecified, Unspecified>,
+    pub(crate) main: Database<Unspecified, Unspecified>,
 
     /// Maps the external documents ids with the internal document id.
-    pub external_documents_ids: Database<'static, Str, BEU32>,
+    pub external_documents_ids: Database<Str, BEU32>,
 
     /// A word and all the documents ids containing the word.
-    pub word_docids: Database<'static, Str, CboRoaringBitmapCodec>,
+    pub word_docids: Database<Str, CboRoaringBitmapCodec>,
 
     /// A word and all the documents ids containing the word, from attributes for which typos are not allowed.
-    pub exact_word_docids: Database<'static, Str, CboRoaringBitmapCodec>,
+    pub exact_word_docids: Database<Str, CboRoaringBitmapCodec>,
 
     /// A list of words and the list of synonyms associated to it.
-    pub synonyms: heed::Database<'static, SynonymsKeyCodec<String>, SerdeJson<AssociatedSynonyms>>,
+    pub synonyms: zerodb_typed::Database<SynonymsKeyCodec<String>, SerdeJson<AssociatedSynonyms>>,
 
     /// A prefix of word and all the documents ids containing this prefix.
-    pub word_prefix_docids: Database<'static, Str, CboRoaringBitmapCodec>,
+    pub word_prefix_docids: Database<Str, CboRoaringBitmapCodec>,
 
     /// A prefix of word and all the documents ids containing this prefix, from attributes for which typos are not allowed.
-    pub exact_word_prefix_docids: Database<'static, Str, CboRoaringBitmapCodec>,
+    pub exact_word_prefix_docids: Database<Str, CboRoaringBitmapCodec>,
 
     /// Maps the proximity between a pair of words with all the docids where this relation appears.
-    pub word_pair_proximity_docids: Database<'static, U8StrStrCodec, CboRoaringBitmapCodec>,
+    pub word_pair_proximity_docids: Database<U8StrStrCodec, CboRoaringBitmapCodec>,
 
     /// Maps the word and the position with the docids that corresponds to it.
-    pub word_position_docids: Database<'static, StrBEU16Codec, CboRoaringBitmapCodec>,
+    pub word_position_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
     /// Maps the word and the field id with the docids that corresponds to it.
-    pub word_fid_docids: Database<'static, StrBEU16Codec, CboRoaringBitmapCodec>,
+    pub word_fid_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
 
     /// Maps the field id and the word count with the docids that corresponds to it.
-    pub field_id_word_count_docids: Database<'static, FieldIdWordCountCodec, CboRoaringBitmapCodec>,
+    pub field_id_word_count_docids: Database<FieldIdWordCountCodec, CboRoaringBitmapCodec>,
     /// Maps the word prefix and a position with all the docids where the prefix appears at the position.
-    pub word_prefix_position_docids: Database<'static, StrBEU16Codec, CboRoaringBitmapCodec>,
+    pub word_prefix_position_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
     /// Maps the word prefix and a field id with all the docids where the prefix appears inside the field
-    pub word_prefix_fid_docids: Database<'static, StrBEU16Codec, CboRoaringBitmapCodec>,
+    pub word_prefix_fid_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
 
     /// Maps the facet field id and the docids for which this field exists
-    pub facet_id_exists_docids: Database<'static, FieldIdCodec, CboRoaringBitmapCodec>,
+    pub facet_id_exists_docids: Database<FieldIdCodec, CboRoaringBitmapCodec>,
     /// Maps the facet field id and the docids for which this field is set as null
-    pub facet_id_is_null_docids: Database<'static, FieldIdCodec, CboRoaringBitmapCodec>,
+    pub facet_id_is_null_docids: Database<FieldIdCodec, CboRoaringBitmapCodec>,
     /// Maps the facet field id and the docids for which this field is considered empty
-    pub facet_id_is_empty_docids: Database<'static, FieldIdCodec, CboRoaringBitmapCodec>,
+    pub facet_id_is_empty_docids: Database<FieldIdCodec, CboRoaringBitmapCodec>,
 
     /// Maps the facet field id and ranges of numbers with the docids that corresponds to them.
-    pub facet_id_f64_docids:
-        Database<'static, FacetGroupKeyCodec<OrderedF64Codec>, FacetGroupValueCodec>,
+    pub facet_id_f64_docids: Database<FacetGroupKeyCodec<OrderedF64Codec>, FacetGroupValueCodec>,
     /// Maps the facet field id and ranges of strings with the docids that corresponds to them.
-    pub facet_id_string_docids:
-        Database<'static, FacetGroupKeyCodec<StrRefCodec>, FacetGroupValueCodec>,
+    pub facet_id_string_docids: Database<FacetGroupKeyCodec<StrRefCodec>, FacetGroupValueCodec>,
     /// Maps the facet field id of the normalized-for-search string facets with their original versions.
-    pub facet_id_normalized_string_strings:
-        Database<'static, BEU16StrCodec, SerdeJson<BTreeSet<String>>>,
+    pub facet_id_normalized_string_strings: Database<BEU16StrCodec, SerdeJson<BTreeSet<String>>>,
     /// Maps the facet field id of the string facets with an FST containing all the facets values.
-    pub facet_id_string_fst: Database<'static, BEU16, FstSetCodec>,
+    pub facet_id_string_fst: Database<BEU16, FstSetCodec>,
 
     /// Maps the document id, the facet field id and the numbers.
-    pub field_id_docid_facet_f64s: Database<'static, FieldDocIdFacetF64Codec, Unit>,
+    pub field_id_docid_facet_f64s: Database<FieldDocIdFacetF64Codec, Unit>,
     /// Maps the document id, the facet field id and the strings.
-    pub field_id_docid_facet_strings: Database<'static, FieldDocIdFacetStringCodec, Str>,
+    pub field_id_docid_facet_strings: Database<FieldDocIdFacetStringCodec, Str>,
 
     /// Maps an embedder name to its id in the vector store.
-    pub(crate) embedder_category_id: Database<'static, Unspecified, Unspecified>,
+    pub(crate) embedder_category_id: Database<Unspecified, Unspecified>,
     /// Vector store based on hannoy™.
     pub vector_store: hannoy::Database<'static, Unspecified>,
 
     /// Maps a shard name to the docids belonging to this shard
-    pub shard_docids: Database<'static, Str, CboRoaringBitmapCodec>,
+    pub shard_docids: Database<Str, CboRoaringBitmapCodec>,
 
     /// Geo store based on cellulite™.
-    pub cellulite: Cellulite<'static>,
+    pub cellulite: Cellulite,
 
     /// Maps the document id to the document as an obkv store.
-    pub(crate) documents: Database<'static, BEU32, ObkvCodec>,
+    pub(crate) documents: Database<BEU32, ObkvCodec>,
 }
 
 pub enum CreateOrOpen {
@@ -221,7 +218,7 @@ impl CreateOrOpen {
 
 impl Index {
     pub fn new_with_creation_dates<P: AsRef<Path>>(
-        mut options: heed::EnvOpenOptions<WithoutTls>,
+        mut options: zerodb_typed::EnvOpenOptions,
         path: P,
         created_at: time::OffsetDateTime,
         updated_at: time::OffsetDateTime,
@@ -231,46 +228,45 @@ impl Index {
 
         options.max_dbs(NUMBER_OF_DBS);
 
-        struct Databases<'t> {
-            main: Database<'t, Unspecified, Unspecified>,
-            external_documents_ids: Database<'t, Str, BEU32>,
-            word_docids: Database<'t, Str, CboRoaringBitmapCodec>,
-            exact_word_docids: Database<'t, Str, CboRoaringBitmapCodec>,
-            synonyms: Database<'t, SynonymsKeyCodec<String>, SerdeJson<AssociatedSynonyms>>,
-            word_prefix_docids: Database<'t, Str, CboRoaringBitmapCodec>,
-            exact_word_prefix_docids: Database<'t, Str, CboRoaringBitmapCodec>,
-            word_pair_proximity_docids: Database<'t, U8StrStrCodec, CboRoaringBitmapCodec>,
-            word_position_docids: Database<'t, StrBEU16Codec, CboRoaringBitmapCodec>,
-            word_fid_docids: Database<'t, StrBEU16Codec, CboRoaringBitmapCodec>,
-            field_id_word_count_docids: Database<'t, FieldIdWordCountCodec, CboRoaringBitmapCodec>,
-            word_prefix_position_docids: Database<'t, StrBEU16Codec, CboRoaringBitmapCodec>,
-            word_prefix_fid_docids: Database<'t, StrBEU16Codec, CboRoaringBitmapCodec>,
-            facet_id_exists_docids: Database<'t, FieldIdCodec, CboRoaringBitmapCodec>,
-            facet_id_is_null_docids: Database<'t, FieldIdCodec, CboRoaringBitmapCodec>,
-            facet_id_is_empty_docids: Database<'t, FieldIdCodec, CboRoaringBitmapCodec>,
+        struct Databases {
+            main: Database<Unspecified, Unspecified>,
+            external_documents_ids: Database<Str, BEU32>,
+            word_docids: Database<Str, CboRoaringBitmapCodec>,
+            exact_word_docids: Database<Str, CboRoaringBitmapCodec>,
+            synonyms: Database<SynonymsKeyCodec<String>, SerdeJson<AssociatedSynonyms>>,
+            word_prefix_docids: Database<Str, CboRoaringBitmapCodec>,
+            exact_word_prefix_docids: Database<Str, CboRoaringBitmapCodec>,
+            word_pair_proximity_docids: Database<U8StrStrCodec, CboRoaringBitmapCodec>,
+            word_position_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
+            word_fid_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
+            field_id_word_count_docids: Database<FieldIdWordCountCodec, CboRoaringBitmapCodec>,
+            word_prefix_position_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
+            word_prefix_fid_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
+            facet_id_exists_docids: Database<FieldIdCodec, CboRoaringBitmapCodec>,
+            facet_id_is_null_docids: Database<FieldIdCodec, CboRoaringBitmapCodec>,
+            facet_id_is_empty_docids: Database<FieldIdCodec, CboRoaringBitmapCodec>,
             facet_id_f64_docids:
-                Database<'t, FacetGroupKeyCodec<OrderedF64Codec>, FacetGroupValueCodec>,
-            facet_id_string_docids:
-                Database<'t, FacetGroupKeyCodec<StrRefCodec>, FacetGroupValueCodec>,
+                Database<FacetGroupKeyCodec<OrderedF64Codec>, FacetGroupValueCodec>,
+            facet_id_string_docids: Database<FacetGroupKeyCodec<StrRefCodec>, FacetGroupValueCodec>,
             facet_id_normalized_string_strings:
-                Database<'t, BEU16StrCodec, SerdeJson<BTreeSet<String>>>,
-            facet_id_string_fst: Database<'t, BEU16, FstSetCodec>,
-            field_id_docid_facet_f64s: Database<'t, FieldDocIdFacetF64Codec, Unit>,
-            field_id_docid_facet_strings: Database<'t, FieldDocIdFacetStringCodec, Str>,
-            embedder_category_id: Database<'t, Unspecified, Unspecified>,
-            vector_store: hannoy::Database<'t, Unspecified>,
-            shard_docids: Database<'t, Str, CboRoaringBitmapCodec>,
-            cellulite: Cellulite<'t>,
-            documents: Database<'t, BEU32, ObkvCodec>,
+                Database<BEU16StrCodec, SerdeJson<BTreeSet<String>>>,
+            facet_id_string_fst: Database<BEU16, FstSetCodec>,
+            field_id_docid_facet_f64s: Database<FieldDocIdFacetF64Codec, Unit>,
+            field_id_docid_facet_strings: Database<FieldDocIdFacetStringCodec, Str>,
+            embedder_category_id: Database<Unspecified, Unspecified>,
+            vector_store: hannoy::Database<'static, Unspecified>,
+            shard_docids: Database<Str, CboRoaringBitmapCodec>,
+            cellulite: Cellulite,
+            documents: Database<BEU32, ObkvCodec>,
         }
 
-        impl<'e> Databases<'e> {
+        impl Databases {
             /// Writes the version of the database.
             fn put_version(
                 &self,
                 wtxn: &mut RwTxn<'_>,
                 (major, minor, patch): (u32, u32, u32),
-            ) -> heed::Result<()> {
+            ) -> zerodb_typed::Result<()> {
                 self.main.remap_types::<Str, VersionCodec>().put(
                     wtxn,
                     main_key::VERSION_KEY,
@@ -279,7 +275,10 @@ impl Index {
             }
 
             /// Get the version of the database. `None` if it was never set.
-            fn get_version(&self, rtxn: &RoTxn<'_>) -> heed::Result<Option<(u32, u32, u32)>> {
+            fn get_version(
+                &self,
+                rtxn: &impl TxnRead,
+            ) -> zerodb_typed::Result<Option<(u32, u32, u32)>> {
                 self.main.remap_types::<Str, VersionCodec>().get(rtxn, main_key::VERSION_KEY)
             }
 
@@ -298,124 +297,100 @@ impl Index {
             }
 
             /// A view of the list of docids per shard.
-            pub fn shard_docids(&self) -> DbShardDocids<'e> {
+            pub fn shard_docids(&self) -> DbShardDocids {
                 DbShardDocids::from_database(self.shard_docids)
             }
         }
 
-        impl heed::OnCommit for Databases<'_> {
-            type Committed = Databases<'static>;
-
-            fn on_commit(self, token: &heed::CommitToken) -> Self::Committed {
-                let Databases {
-                    main,
-                    external_documents_ids,
-                    word_docids,
-                    exact_word_docids,
-                    synonyms,
-                    word_prefix_docids,
-                    exact_word_prefix_docids,
-                    word_pair_proximity_docids,
-                    word_position_docids,
-                    word_fid_docids,
-                    field_id_word_count_docids,
-                    word_prefix_position_docids,
-                    word_prefix_fid_docids,
-                    facet_id_exists_docids,
-                    facet_id_is_null_docids,
-                    facet_id_is_empty_docids,
-                    facet_id_f64_docids,
-                    facet_id_string_docids,
-                    facet_id_normalized_string_strings,
-                    facet_id_string_fst,
-                    field_id_docid_facet_f64s,
-                    field_id_docid_facet_strings,
-                    embedder_category_id,
-                    vector_store,
-                    shard_docids,
-                    cellulite,
-                    documents,
-                } = self;
-
-                Databases {
-                    main: main.on_commit(token),
-                    external_documents_ids: external_documents_ids.on_commit(token),
-                    word_docids: word_docids.on_commit(token),
-                    exact_word_docids: exact_word_docids.on_commit(token),
-                    synonyms: synonyms.on_commit(token),
-                    word_prefix_docids: word_prefix_docids.on_commit(token),
-                    exact_word_prefix_docids: exact_word_prefix_docids.on_commit(token),
-                    word_pair_proximity_docids: word_pair_proximity_docids.on_commit(token),
-                    word_position_docids: word_position_docids.on_commit(token),
-                    word_fid_docids: word_fid_docids.on_commit(token),
-                    field_id_word_count_docids: field_id_word_count_docids.on_commit(token),
-                    word_prefix_position_docids: word_prefix_position_docids.on_commit(token),
-                    word_prefix_fid_docids: word_prefix_fid_docids.on_commit(token),
-                    facet_id_exists_docids: facet_id_exists_docids.on_commit(token),
-                    facet_id_is_null_docids: facet_id_is_null_docids.on_commit(token),
-                    facet_id_is_empty_docids: facet_id_is_empty_docids.on_commit(token),
-                    facet_id_f64_docids: facet_id_f64_docids.on_commit(token),
-                    facet_id_string_docids: facet_id_string_docids.on_commit(token),
-                    facet_id_normalized_string_strings: facet_id_normalized_string_strings
-                        .on_commit(token),
-                    facet_id_string_fst: facet_id_string_fst.on_commit(token),
-                    field_id_docid_facet_f64s: field_id_docid_facet_f64s.on_commit(token),
-                    field_id_docid_facet_strings: field_id_docid_facet_strings.on_commit(token),
-                    embedder_category_id: embedder_category_id.on_commit(token),
-                    vector_store: vector_store.on_commit(token),
-                    shard_docids: shard_docids.on_commit(token),
-                    cellulite: cellulite.on_commit(token),
-                    documents: documents.on_commit(token),
-                }
-            }
-        }
-
         let env = unsafe { options.open(path) }?;
-        let wtxn = env.write_txn()?;
-        let databases = env
-            .create_databases_and_commit(wtxn, |dbo, wtxn| -> Result<_> {
+        let mut wtxn = env.write_txn()?;
+        let databases = {
+            let wtxn = &mut wtxn;
+            {
                 let databases = Databases {
-                    main: dbo.database_options().name(MAIN).create(wtxn)?,
-                    word_docids: dbo.create_database(wtxn, Some(WORD_DOCIDS))?,
-                    external_documents_ids: dbo
-                        .create_database(wtxn, Some(EXTERNAL_DOCUMENTS_IDS))?,
-                    exact_word_docids: dbo.create_database(wtxn, Some(EXACT_WORD_DOCIDS))?,
-                    word_prefix_docids: dbo.create_database(wtxn, Some(WORD_PREFIX_DOCIDS))?,
-                    synonyms: dbo.create_database(wtxn, Some(SYNONYMS))?,
-                    exact_word_prefix_docids: dbo
-                        .create_database(wtxn, Some(EXACT_WORD_PREFIX_DOCIDS))?,
-                    word_pair_proximity_docids: dbo
-                        .create_database(wtxn, Some(WORD_PAIR_PROXIMITY_DOCIDS))?,
-                    word_position_docids: dbo.create_database(wtxn, Some(WORD_POSITION_DOCIDS))?,
-                    word_fid_docids: dbo.create_database(wtxn, Some(WORD_FIELD_ID_DOCIDS))?,
-                    field_id_word_count_docids: dbo
-                        .create_database(wtxn, Some(FIELD_ID_WORD_COUNT_DOCIDS))?,
-                    word_prefix_position_docids: dbo
-                        .create_database(wtxn, Some(WORD_PREFIX_POSITION_DOCIDS))?,
-                    word_prefix_fid_docids: dbo
-                        .create_database(wtxn, Some(WORD_PREFIX_FIELD_ID_DOCIDS))?,
-                    facet_id_f64_docids: dbo.create_database(wtxn, Some(FACET_ID_F64_DOCIDS))?,
-                    facet_id_string_docids: dbo
-                        .create_database(wtxn, Some(FACET_ID_STRING_DOCIDS))?,
-                    facet_id_normalized_string_strings: dbo
-                        .create_database(wtxn, Some(FACET_ID_NORMALIZED_STRING_STRINGS))?,
-                    facet_id_string_fst: dbo.create_database(wtxn, Some(FACET_ID_STRING_FST))?,
-                    facet_id_exists_docids: dbo
-                        .create_database(wtxn, Some(FACET_ID_EXISTS_DOCIDS))?,
-                    facet_id_is_null_docids: dbo
-                        .create_database(wtxn, Some(FACET_ID_IS_NULL_DOCIDS))?,
-                    facet_id_is_empty_docids: dbo
-                        .create_database(wtxn, Some(FACET_ID_IS_EMPTY_DOCIDS))?,
-                    field_id_docid_facet_f64s: dbo
-                        .create_database(wtxn, Some(FIELD_ID_DOCID_FACET_F64S))?,
-                    field_id_docid_facet_strings: dbo
-                        .create_database(wtxn, Some(FIELD_ID_DOCID_FACET_STRINGS))?,
-                    embedder_category_id: dbo
-                        .create_database(wtxn, Some(VECTOR_EMBEDDER_CATEGORY_ID))?,
-                    vector_store: dbo.create_database(wtxn, Some(VECTOR_STORE))?,
-                    shard_docids: dbo.create_database(wtxn, Some(SHARD_DOCIDS))?,
-                    cellulite: cellulite::Cellulite::create_from_dbo(dbo, wtxn, CELLULITE)?,
-                    documents: dbo.create_database(wtxn, Some(DOCUMENTS))?,
+                    main: Database::create(&env, wtxn, Some(MAIN))?,
+                    word_docids: Database::create(&env, wtxn, Some(WORD_DOCIDS))?,
+                    external_documents_ids: Database::create(
+                        &env,
+                        wtxn,
+                        Some(EXTERNAL_DOCUMENTS_IDS),
+                    )?,
+                    exact_word_docids: Database::create(&env, wtxn, Some(EXACT_WORD_DOCIDS))?,
+                    word_prefix_docids: Database::create(&env, wtxn, Some(WORD_PREFIX_DOCIDS))?,
+                    synonyms: Database::create(&env, wtxn, Some(SYNONYMS))?,
+                    exact_word_prefix_docids: Database::create(
+                        &env,
+                        wtxn,
+                        Some(EXACT_WORD_PREFIX_DOCIDS),
+                    )?,
+                    word_pair_proximity_docids: Database::create(
+                        &env,
+                        wtxn,
+                        Some(WORD_PAIR_PROXIMITY_DOCIDS),
+                    )?,
+                    word_position_docids: Database::create(&env, wtxn, Some(WORD_POSITION_DOCIDS))?,
+                    word_fid_docids: Database::create(&env, wtxn, Some(WORD_FIELD_ID_DOCIDS))?,
+                    field_id_word_count_docids: Database::create(
+                        &env,
+                        wtxn,
+                        Some(FIELD_ID_WORD_COUNT_DOCIDS),
+                    )?,
+                    word_prefix_position_docids: Database::create(
+                        &env,
+                        wtxn,
+                        Some(WORD_PREFIX_POSITION_DOCIDS),
+                    )?,
+                    word_prefix_fid_docids: Database::create(
+                        &env,
+                        wtxn,
+                        Some(WORD_PREFIX_FIELD_ID_DOCIDS),
+                    )?,
+                    facet_id_f64_docids: Database::create(&env, wtxn, Some(FACET_ID_F64_DOCIDS))?,
+                    facet_id_string_docids: Database::create(
+                        &env,
+                        wtxn,
+                        Some(FACET_ID_STRING_DOCIDS),
+                    )?,
+                    facet_id_normalized_string_strings: Database::create(
+                        &env,
+                        wtxn,
+                        Some(FACET_ID_NORMALIZED_STRING_STRINGS),
+                    )?,
+                    facet_id_string_fst: Database::create(&env, wtxn, Some(FACET_ID_STRING_FST))?,
+                    facet_id_exists_docids: Database::create(
+                        &env,
+                        wtxn,
+                        Some(FACET_ID_EXISTS_DOCIDS),
+                    )?,
+                    facet_id_is_null_docids: Database::create(
+                        &env,
+                        wtxn,
+                        Some(FACET_ID_IS_NULL_DOCIDS),
+                    )?,
+                    facet_id_is_empty_docids: Database::create(
+                        &env,
+                        wtxn,
+                        Some(FACET_ID_IS_EMPTY_DOCIDS),
+                    )?,
+                    field_id_docid_facet_f64s: Database::create(
+                        &env,
+                        wtxn,
+                        Some(FIELD_ID_DOCID_FACET_F64S),
+                    )?,
+                    field_id_docid_facet_strings: Database::create(
+                        &env,
+                        wtxn,
+                        Some(FIELD_ID_DOCID_FACET_STRINGS),
+                    )?,
+                    embedder_category_id: Database::create(
+                        &env,
+                        wtxn,
+                        Some(VECTOR_EMBEDDER_CATEGORY_ID),
+                    )?,
+                    vector_store: Database::create(&env, wtxn, Some(VECTOR_STORE))?,
+                    shard_docids: Database::create(&env, wtxn, Some(SHARD_DOCIDS))?,
+                    cellulite: cellulite::Cellulite::create_from_dbo(&env, wtxn, CELLULITE)?,
+                    documents: Database::create(&env, wtxn, Some(DOCUMENTS))?,
                 };
 
                 if let CreateOrOpen::Create { shards } = create_or_open {
@@ -441,9 +416,10 @@ impl Index {
                     }
                 }
 
-                Ok(CommitOrAbort::<_, ()>::Commit(databases))
-            })?
-            .unwrap_commit();
+                databases
+            }
+        };
+        wtxn.commit()?;
 
         let Databases {
             main,
@@ -512,7 +488,7 @@ impl Index {
     }
 
     pub fn new<P: AsRef<Path>>(
-        options: heed::EnvOpenOptions<WithoutTls>,
+        options: zerodb_typed::EnvOpenOptions,
         path: P,
         create_or_open: CreateOrOpen,
     ) -> Result<Index> {
@@ -522,7 +498,7 @@ impl Index {
 
     /// Attempts to rollback the index at `path` to the version specified by `requested_version`.
     pub fn rollback<P: AsRef<Path>>(
-        mut options: heed::EnvOpenOptions<WithoutTls>,
+        mut options: zerodb_typed::EnvOpenOptions,
         path: P,
         requested_version: (u32, u32, u32),
     ) -> Result<RollbackOutcome> {
@@ -531,8 +507,10 @@ impl Index {
         // optimistically check if the index is already at the requested version.
         let env = unsafe { options.open(path.as_ref()) }?;
         let rtxn = env.read_txn()?;
-        let coa = env.open_databases_and_commit(rtxn, |dbo, rtxn| {
-            let Some(main) = dbo.database_options().name(db_name::MAIN).open(rtxn)? else {
+        let outcome = (|| -> Result<Option<RollbackOutcome>> {
+            let Some(main) =
+                Database::<Unspecified, Unspecified>::open(&env, &rtxn, Some(db_name::MAIN))?
+            else {
                 return Err(crate::Error::InternalError(
                     crate::InternalError::DatabaseMissingEntry {
                         db_name: db_name::MAIN,
@@ -541,28 +519,30 @@ impl Index {
                 ));
             };
             let rollback_version =
-                main.remap_types::<Str, VersionCodec>().get(rtxn, main_key::VERSION_KEY)?;
+                main.remap_types::<Str, VersionCodec>().get(&rtxn, main_key::VERSION_KEY)?;
             if rollback_version == Some(requested_version) {
-                return Ok(CommitOrAbort::Abort(Some(RollbackOutcome::NoRollback)));
+                return Ok(Some(RollbackOutcome::NoRollback));
             }
+            Ok(None)
+        })()?;
+        drop(rtxn);
 
-            // explicitly drop the environment before reopening it.
-            Ok(CommitOrAbort::<(), _>::Abort(None))
-        })?;
-
-        match coa {
-            CommitOrAbort::Commit(()) | CommitOrAbort::Abort(None) => (),
-            CommitOrAbort::Abort(Some(outcome)) => return Ok(outcome),
+        if let Some(outcome) = outcome {
+            return Ok(outcome);
         }
 
+        // explicitly drop the environment before reopening it.
         drop(env);
 
         // really need to rollback then...
-        unsafe { options.flags(heed::EnvFlags::PREV_SNAPSHOT) };
+        options.flags(zerodb_typed::EnvFlags::PREV_SNAPSHOT);
         let env = unsafe { options.open(path) }?;
-        let wtxn = env.write_txn()?;
-        let coa = env.create_databases_and_commit(wtxn, |dbo, wtxn| {
-            let Some(main) = dbo.database_options().name(db_name::MAIN).open(wtxn)? else {
+        let mut wtxn = env.write_txn()?;
+        let outcome = (|| -> Result<Option<RollbackOutcome>> {
+            let wtxn = &mut wtxn;
+            let Some(main) =
+                Database::<Unspecified, Unspecified>::open(&env, &*wtxn, Some(db_name::MAIN))?
+            else {
                 return Err(crate::Error::InternalError(
                     crate::InternalError::DatabaseMissingEntry {
                         db_name: db_name::MAIN,
@@ -574,16 +554,16 @@ impl Index {
             let main = main.remap_key_type::<Str>();
 
             let Some(rollback_version) =
-                main.remap_data_type::<VersionCodec>().get(wtxn, main_key::VERSION_KEY)?
+                main.remap_data_type::<VersionCodec>().get(&*wtxn, main_key::VERSION_KEY)?
             else {
-                return Ok(CommitOrAbort::Abort(RollbackOutcome::VersionMismatch {
+                return Ok(Some(RollbackOutcome::VersionMismatch {
                     requested_version,
                     rollback_version: None,
                 }));
             };
 
             if requested_version != rollback_version {
-                return Ok(CommitOrAbort::Abort(RollbackOutcome::VersionMismatch {
+                return Ok(Some(RollbackOutcome::VersionMismatch {
                     requested_version,
                     rollback_version: Some(rollback_version),
                 }));
@@ -598,21 +578,27 @@ impl Index {
                 &OffsetDateTime(now),
             )?;
 
-            Ok(CommitOrAbort::Commit(()))
-        })?;
+            Ok(None)
+        })()?;
 
-        match coa {
-            CommitOrAbort::Commit(()) => Ok(RollbackOutcome::Rollback),
-            CommitOrAbort::Abort(result) => Ok(result),
+        match outcome {
+            None => {
+                wtxn.commit()?;
+                Ok(RollbackOutcome::Rollback)
+            }
+            Some(outcome) => {
+                wtxn.abort();
+                Ok(outcome)
+            }
         }
     }
 
     fn set_creation_dates(
-        env: &heed::Env<WithoutTls>,
+        env: &zerodb_typed::Env,
         main: Database<Unspecified, Unspecified>,
         created_at: time::OffsetDateTime,
         updated_at: time::OffsetDateTime,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         let mut txn = env.write_txn()?;
         // The db was just created, we update its metadata with the relevant information.
         let main = main.remap_types::<Str, SerdeJson<OffsetDateTime>>();
@@ -625,27 +611,27 @@ impl Index {
     }
 
     /// Create a write transaction to be able to write into the index.
-    pub fn write_txn(&self) -> heed::Result<RwTxn<'_>> {
+    pub fn write_txn(&self) -> zerodb_typed::Result<RwTxn<'_>> {
         self.env.write_txn()
     }
 
     /// Create a read transaction to be able to read the index.
-    pub fn read_txn(&self) -> heed::Result<RoTxn<'_, WithoutTls>> {
+    pub fn read_txn(&self) -> zerodb_typed::Result<RoTxn<'_>> {
         self.env.read_txn()
     }
 
     /// Create a static read transaction to be able to read the index without keeping a reference to it.
-    pub fn static_read_txn(&self) -> heed::Result<RoTxn<'static, WithoutTls>> {
+    pub fn static_read_txn(&self) -> zerodb_typed::Result<RoTxn<'static>> {
         self.env.clone().static_read_txn()
     }
 
-    /// Returns the canonicalized path where the heed `Env` of this `Index` lives.
+    /// Returns the canonicalized path where the `Env` of this `Index` lives.
     pub fn path(&self) -> &Path {
         self.env.path()
     }
 
     /// Returns the size used by the index without the cached pages.
-    pub fn used_size(&self, rtxn: &RoTxn) -> Result<u64> {
+    pub fn used_size(&self, rtxn: &impl TxnRead) -> Result<u64> {
         let Index {
             env: _,
             main,
@@ -727,19 +713,24 @@ impl Index {
     /// This value is the maximum between the map size passed during the opening of the index
     /// and the on-disk size of the index at the time of opening.
     pub fn map_size(&self) -> usize {
-        self.env.info().map_size
+        self.env.info().map_size as usize
     }
 
-    pub fn try_clone_inner_file(&self) -> heed::Result<File> {
+    pub fn try_clone_inner_file(&self) -> zerodb_typed::Result<File> {
         self.env.try_clone_inner_file()
     }
 
     pub fn copy_to_file(&self, file: &mut File, option: CompactionOption) -> Result<()> {
-        self.env.copy_to_file(file, option).map_err(Into::into)
+        self.env.copy_to_open_file(file, option).map_err(Into::into)
     }
 
+    /// Copies the environment to a new file at `path` and returns it open.
+    ///
+    /// The copy writes the file and closes it, so it is reopened here.
     pub fn copy_to_path<P: AsRef<Path>>(&self, path: P, option: CompactionOption) -> Result<File> {
-        self.env.copy_to_path(path, option).map_err(Into::into)
+        let path = path.as_ref();
+        self.env.copy_to_file(path, option)?;
+        Ok(File::options().read(true).write(true).open(path)?)
     }
 
     /// Returns an `EnvClosingEvent` that can be used to wait for the closing event,
@@ -747,7 +738,7 @@ impl Index {
     ///
     /// Make sure that you drop all the copies of `Index`es you have, env closing are triggered
     /// when all references are dropped, the last one will eventually close the environment.
-    pub fn prepare_for_closing(self) -> heed::EnvClosingEvent {
+    pub fn prepare_for_closing(self) -> zerodb_typed::EnvClosingEvent {
         self.env.prepare_for_closing()
     }
 
@@ -758,7 +749,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         (major, minor, patch): (u32, u32, u32),
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, VersionCodec>().put(
             wtxn,
             main_key::VERSION_KEY,
@@ -767,7 +758,10 @@ impl Index {
     }
 
     /// Get the version of the database. `None` if it was never set.
-    pub fn get_version(&self, rtxn: &RoTxn<'_>) -> heed::Result<Option<(u32, u32, u32)>> {
+    pub fn get_version(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Option<(u32, u32, u32)>> {
         self.main.remap_types::<Str, VersionCodec>().get(rtxn, main_key::VERSION_KEY)
     }
 
@@ -785,7 +779,7 @@ impl Index {
         )?)
     }
 
-    pub fn get_vector_store(&self, rtxn: &RoTxn<'_>) -> Result<Option<VectorStoreBackend>> {
+    pub fn get_vector_store(&self, rtxn: &impl TxnRead) -> Result<Option<VectorStoreBackend>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<VectorStoreBackend>>()
@@ -799,7 +793,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         docids: &RoaringBitmap,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, RoaringBitmapCodec>().put(
             wtxn,
             main_key::DOCUMENTS_IDS_KEY,
@@ -808,7 +802,7 @@ impl Index {
     }
 
     /// Returns the internal documents ids.
-    pub fn documents_ids(&self, rtxn: &RoTxn<'_>) -> heed::Result<RoaringBitmap> {
+    pub fn documents_ids(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<RoaringBitmap> {
         Ok(self
             .main
             .remap_types::<Str, RoaringBitmapCodec>()
@@ -817,7 +811,7 @@ impl Index {
     }
 
     /// Returns the number of documents indexed in the database.
-    pub fn number_of_documents(&self, rtxn: &RoTxn<'_>) -> Result<u64> {
+    pub fn number_of_documents(&self, rtxn: &impl TxnRead) -> Result<u64> {
         let count = self
             .main
             .remap_types::<Str, RoaringBitmapLenCodec>()
@@ -830,7 +824,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         stats: DatabaseStats,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<DatabaseStats>>().put(
             wtxn,
             main_key::DOCUMENTS_STATS,
@@ -839,7 +833,10 @@ impl Index {
     }
 
     /// Returns the stats of the documents database.
-    pub fn documents_stats(&self, rtxn: &RoTxn<'_>) -> heed::Result<Option<DatabaseStats>> {
+    pub fn documents_stats(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Option<DatabaseStats>> {
         self.main
             .remap_types::<Str, SerdeJson<DatabaseStats>>()
             .get(rtxn, main_key::DOCUMENTS_STATS)
@@ -852,18 +849,18 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         primary_key: &str,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.set_updated_at(wtxn, &time::OffsetDateTime::now_utc())?;
         self.main.remap_types::<Str, Str>().put(wtxn, main_key::PRIMARY_KEY_KEY, primary_key)
     }
 
     /// Deletes the primary key of the documents, this can be done to reset indexes settings.
-    pub(crate) fn delete_primary_key(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_primary_key(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::PRIMARY_KEY_KEY)
     }
 
     /// Returns the documents primary key, `None` if it hasn't been defined.
-    pub fn primary_key<'t>(&self, rtxn: &'t RoTxn<'_>) -> heed::Result<Option<&'t str>> {
+    pub fn primary_key<'t>(&self, rtxn: &'t impl TxnRead) -> zerodb_typed::Result<Option<&'t str>> {
         self.main.remap_types::<Str, Str>().get(rtxn, main_key::PRIMARY_KEY_KEY)
     }
 
@@ -883,7 +880,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         map: &FieldsIdsMap,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<FieldsIdsMap>>().put(
             wtxn,
             main_key::FIELDS_IDS_MAP_KEY,
@@ -893,7 +890,7 @@ impl Index {
 
     /// Returns the fields ids map which associate the documents keys with an internal field id
     /// (i.e. `u8`), this field id is used to identify fields in the obkv documents.
-    pub fn fields_ids_map(&self, rtxn: &RoTxn<'_>) -> heed::Result<FieldsIdsMap> {
+    pub fn fields_ids_map(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<FieldsIdsMap> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<FieldsIdsMap>>()
@@ -904,7 +901,10 @@ impl Index {
     /// Returns the fields ids map with metadata.
     ///
     /// This structure is not yet stored in the index, and is generated on the fly, which can be costly.
-    pub fn fields_ids_map_with_metadata(&self, rtxn: &RoTxn<'_>) -> Result<FieldIdMapWithMetadata> {
+    pub fn fields_ids_map_with_metadata(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> Result<FieldIdMapWithMetadata> {
         Ok(FieldIdMapWithMetadata::new(
             self.fields_ids_map(rtxn)?,
             MetadataBuilder::from_index(self, rtxn)?,
@@ -920,7 +920,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         map: &FieldidsWeightsMap,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(
             wtxn,
             main_key::FIELDIDS_WEIGHTS_MAP_KEY,
@@ -933,7 +933,7 @@ impl Index {
         &self,
         rtxn: &RoTxn<'_>,
         fields_ids_map: &FieldsIdsMap,
-    ) -> heed::Result<FieldidsWeightsMap> {
+    ) -> zerodb_typed::Result<FieldidsWeightsMap> {
         self.main
             .remap_types::<Str, SerdeJson<_>>()
             .get(rtxn, main_key::FIELDIDS_WEIGHTS_MAP_KEY)?
@@ -944,7 +944,7 @@ impl Index {
     }
 
     /// Delete the fieldsids weights map
-    pub fn delete_fieldids_weights_map(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub fn delete_fieldids_weights_map(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::FIELDIDS_WEIGHTS_MAP_KEY)
     }
 
@@ -991,7 +991,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         rtree: &RTree<GeoPoint>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<RTree<GeoPoint>>>().put(
             wtxn,
             main_key::GEO_RTREE_KEY,
@@ -1000,12 +1000,12 @@ impl Index {
     }
 
     /// Delete the `rtree` which associates coordinates to documents ids.
-    pub(crate) fn delete_geo_rtree(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_geo_rtree(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::GEO_RTREE_KEY)
     }
 
     /// Returns the `rtree` which associates coordinates to documents ids.
-    pub fn geo_rtree(&self, rtxn: &RoTxn<'_>) -> Result<Option<RTree<GeoPoint>>> {
+    pub fn geo_rtree(&self, rtxn: &impl TxnRead) -> Result<Option<RTree<GeoPoint>>> {
         match self
             .main
             .remap_types::<Str, SerdeBincode<RTree<GeoPoint>>>()
@@ -1023,7 +1023,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         docids: &RoaringBitmap,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, RoaringBitmapCodec>().put(
             wtxn,
             main_key::GEO_FACETED_DOCUMENTS_IDS_KEY,
@@ -1035,12 +1035,15 @@ impl Index {
     pub(crate) fn delete_geo_faceted_documents_ids(
         &self,
         wtxn: &mut RwTxn<'_>,
-    ) -> heed::Result<bool> {
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::GEO_FACETED_DOCUMENTS_IDS_KEY)
     }
 
     /// Retrieve all the documents ids that are faceted with a _geo field.
-    pub fn geo_faceted_documents_ids(&self, rtxn: &RoTxn<'_>) -> heed::Result<RoaringBitmap> {
+    pub fn geo_faceted_documents_ids(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<RoaringBitmap> {
         match self
             .main
             .remap_types::<Str, RoaringBitmapCodec>()
@@ -1058,7 +1061,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         distribution: &FieldDistribution,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<FieldDistribution>>().put(
             wtxn,
             main_key::FIELD_DISTRIBUTION_KEY,
@@ -1068,7 +1071,10 @@ impl Index {
 
     /// Returns the field distribution which associates every field name with
     /// the number of times it occurs in the documents.
-    pub fn field_distribution(&self, rtxn: &RoTxn<'_>) -> heed::Result<FieldDistribution> {
+    pub fn field_distribution(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<FieldDistribution> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<FieldDistribution>>()
@@ -1084,7 +1090,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fields: &[&str],
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<&[&str]>>().put(
             wtxn,
             main_key::DISPLAYED_FIELDS_KEY,
@@ -1094,13 +1100,19 @@ impl Index {
 
     /// Deletes the displayed fields ids, this will make the engine to display
     /// all the documents attributes in the order of the `FieldsIdsMap`.
-    pub(crate) fn delete_displayed_fields(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_displayed_fields(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::DISPLAYED_FIELDS_KEY)
     }
 
     /// Returns the displayed fields in the order they were set by the user. If it returns
     /// `None` it means that all the attributes are set as displayed in the order of the `FieldsIdsMap`.
-    pub fn displayed_fields<'t>(&self, rtxn: &'t RoTxn<'_>) -> heed::Result<Option<Vec<&'t str>>> {
+    pub fn displayed_fields<'t>(
+        &self,
+        rtxn: &'t impl TxnRead,
+    ) -> zerodb_typed::Result<Option<Vec<&'t str>>> {
         self.main
             .remap_types::<Str, SerdeBincode<Vec<&'t str>>>()
             .get(rtxn, main_key::DISPLAYED_FIELDS_KEY)
@@ -1175,7 +1187,10 @@ impl Index {
         Ok(())
     }
 
-    pub(crate) fn delete_all_searchable_fields(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_all_searchable_fields(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         let did_delete_searchable = self.delete_searchable_fields(wtxn)?;
         let did_delete_user_defined = self.delete_user_defined_searchable_fields(wtxn)?;
         self.delete_fieldids_weights_map(wtxn)?;
@@ -1183,7 +1198,11 @@ impl Index {
     }
 
     /// Writes the searchable fields, when this list is specified, only these are indexed.
-    fn put_searchable_fields(&self, wtxn: &mut RwTxn<'_>, fields: &[&str]) -> heed::Result<()> {
+    fn put_searchable_fields(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        fields: &[&str],
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<&[&str]>>().put(
             wtxn,
             main_key::SEARCHABLE_FIELDS_KEY,
@@ -1192,7 +1211,7 @@ impl Index {
     }
 
     /// Deletes the searchable fields, when no fields are specified, all fields are indexed.
-    fn delete_searchable_fields(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    fn delete_searchable_fields(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::SEARCHABLE_FIELDS_KEY)
     }
 
@@ -1201,7 +1220,7 @@ impl Index {
         &self,
         rtxn: &'t RoTxn<'_>,
         fields_ids_map: &FieldsIdsMap,
-    ) -> heed::Result<Vec<Cow<'t, str>>> {
+    ) -> zerodb_typed::Result<Vec<Cow<'t, str>>> {
         self.main
             .remap_types::<Str, SerdeBincode<Vec<&'t str>>>()
             .get(rtxn, main_key::SEARCHABLE_FIELDS_KEY)?
@@ -1236,7 +1255,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fields: &[&str],
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<_>>().put(
             wtxn,
             main_key::USER_DEFINED_SEARCHABLE_FIELDS_KEY,
@@ -1248,15 +1267,15 @@ impl Index {
     pub(crate) fn delete_user_defined_searchable_fields(
         &self,
         wtxn: &mut RwTxn<'_>,
-    ) -> heed::Result<bool> {
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::USER_DEFINED_SEARCHABLE_FIELDS_KEY)
     }
 
     /// Returns the user defined searchable fields.
     pub fn user_defined_searchable_fields<'t>(
         &self,
-        rtxn: &'t RoTxn<'t>,
-    ) -> heed::Result<Option<Vec<&'t str>>> {
+        rtxn: &'t impl TxnRead,
+    ) -> zerodb_typed::Result<Option<Vec<&'t str>>> {
         self.main
             .remap_types::<Str, SerdeBincode<Vec<_>>>()
             .get(rtxn, main_key::USER_DEFINED_SEARCHABLE_FIELDS_KEY)
@@ -1289,7 +1308,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fields: &[FilterableAttributesRule],
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(
             wtxn,
             main_key::FILTERABLE_FIELDS_KEY,
@@ -1301,15 +1320,15 @@ impl Index {
     pub(crate) fn delete_filterable_attributes_rules(
         &self,
         wtxn: &mut RwTxn<'_>,
-    ) -> heed::Result<bool> {
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::FILTERABLE_FIELDS_KEY)
     }
 
     /// Returns the filterable attributes rules.
     pub fn filterable_attributes_rules(
         &self,
-        rtxn: &RoTxn<'_>,
-    ) -> heed::Result<Vec<FilterableAttributesRule>> {
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Vec<FilterableAttributesRule>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<_>>()
@@ -1324,7 +1343,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fields: &HashSet<String>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(
             wtxn,
             main_key::SORTABLE_FIELDS_KEY,
@@ -1333,12 +1352,15 @@ impl Index {
     }
 
     /// Deletes the sortable fields ids in the database.
-    pub(crate) fn delete_sortable_fields(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_sortable_fields(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::SORTABLE_FIELDS_KEY)
     }
 
     /// Returns the sortable fields names.
-    pub fn sortable_fields(&self, rtxn: &RoTxn<'_>) -> heed::Result<HashSet<String>> {
+    pub fn sortable_fields(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<HashSet<String>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<_>>()
@@ -1357,33 +1379,33 @@ impl Index {
     }
 
     /// Returns true if the geo feature is enabled.
-    pub fn is_geo_enabled(&self, rtxn: &RoTxn<'_>) -> Result<bool> {
+    pub fn is_geo_enabled(&self, rtxn: &impl TxnRead) -> Result<bool> {
         let geo_filter = self.is_geo_filtering_enabled(rtxn)?;
         let geo_sortable = self.is_geo_sorting_enabled(rtxn)?;
         Ok(geo_filter || geo_sortable)
     }
 
     /// Returns true if the geo sorting feature is enabled.
-    pub fn is_geo_sorting_enabled(&self, rtxn: &RoTxn<'_>) -> Result<bool> {
+    pub fn is_geo_sorting_enabled(&self, rtxn: &impl TxnRead) -> Result<bool> {
         let geo_sortable = self.sortable_fields(rtxn)?.contains(RESERVED_GEO_FIELD_NAME);
         Ok(geo_sortable)
     }
 
     /// Returns true if the geo filtering feature is enabled.
-    pub fn is_geo_filtering_enabled(&self, rtxn: &RoTxn<'_>) -> Result<bool> {
+    pub fn is_geo_filtering_enabled(&self, rtxn: &impl TxnRead) -> Result<bool> {
         let geo_filter =
             self.filterable_attributes_rules(rtxn)?.iter().any(|field| field.has_geo());
         Ok(geo_filter)
     }
 
     /// Returns true if the geo sorting feature is enabled.
-    pub fn is_geojson_filtering_enabled(&self, rtxn: &RoTxn<'_>) -> Result<bool> {
+    pub fn is_geojson_filtering_enabled(&self, rtxn: &impl TxnRead) -> Result<bool> {
         let geojson_filter =
             self.filterable_attributes_rules(rtxn)?.iter().any(|field| field.has_geojson());
         Ok(geojson_filter)
     }
 
-    pub fn asc_desc_fields(&self, rtxn: &RoTxn<'_>) -> Result<HashSet<String>> {
+    pub fn asc_desc_fields(&self, rtxn: &impl TxnRead) -> Result<HashSet<String>> {
         let asc_desc_fields = self
             .criteria(rtxn)?
             .into_iter()
@@ -1401,9 +1423,9 @@ impl Index {
     /// Retrieve all the documents which contain this field id set as null
     pub fn null_faceted_documents_ids(
         &self,
-        rtxn: &RoTxn<'_>,
+        rtxn: &impl TxnRead,
         field_id: FieldId,
-    ) -> heed::Result<RoaringBitmap> {
+    ) -> zerodb_typed::Result<RoaringBitmap> {
         match self.facet_id_is_null_docids.get(rtxn, &field_id)? {
             Some(docids) => Ok(docids),
             None => Ok(RoaringBitmap::new()),
@@ -1413,9 +1435,9 @@ impl Index {
     /// Retrieve all the documents which contain this field id and that is considered empty
     pub fn empty_faceted_documents_ids(
         &self,
-        rtxn: &RoTxn<'_>,
+        rtxn: &impl TxnRead,
         field_id: FieldId,
-    ) -> heed::Result<RoaringBitmap> {
+    ) -> zerodb_typed::Result<RoaringBitmap> {
         match self.facet_id_is_empty_docids.get(rtxn, &field_id)? {
             Some(docids) => Ok(docids),
             None => Ok(RoaringBitmap::new()),
@@ -1425,9 +1447,9 @@ impl Index {
     /// Retrieve all the documents which contain this field id
     pub fn exists_faceted_documents_ids(
         &self,
-        rtxn: &RoTxn<'_>,
+        rtxn: &impl TxnRead,
         field_id: FieldId,
-    ) -> heed::Result<RoaringBitmap> {
+    ) -> zerodb_typed::Result<RoaringBitmap> {
         match self.facet_id_exists_docids.get(rtxn, &field_id)? {
             Some(docids) => Ok(docids),
             None => Ok(RoaringBitmap::new()),
@@ -1440,15 +1462,18 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         distinct_field: &str,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, Str>().put(wtxn, main_key::DISTINCT_FIELD_KEY, distinct_field)
     }
 
-    pub fn distinct_field<'a>(&self, rtxn: &'a RoTxn<'_>) -> heed::Result<Option<&'a str>> {
+    pub fn distinct_field<'a>(
+        &self,
+        rtxn: &'a impl TxnRead,
+    ) -> zerodb_typed::Result<Option<&'a str>> {
         self.main.remap_types::<Str, Str>().get(rtxn, main_key::DISTINCT_FIELD_KEY)
     }
 
-    pub(crate) fn delete_distinct_field(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_distinct_field(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::DISTINCT_FIELD_KEY)
     }
 
@@ -1458,7 +1483,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         criteria: &[Criterion],
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<&[Criterion]>>().put(
             wtxn,
             main_key::CRITERIA_KEY,
@@ -1466,11 +1491,11 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_criteria(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_criteria(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::CRITERIA_KEY)
     }
 
-    pub fn criteria(&self, rtxn: &RoTxn<'_>) -> heed::Result<Vec<Criterion>> {
+    pub fn criteria(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<Vec<Criterion>> {
         match self
             .main
             .remap_types::<Str, SerdeJson<Vec<Criterion>>>()
@@ -1488,7 +1513,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fst: &fst::Set<A>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, Bytes>().put(
             wtxn,
             main_key::WORDS_FST_KEY,
@@ -1497,7 +1522,7 @@ impl Index {
     }
 
     /// Returns the FST which is the words dictionary of the engine.
-    pub fn words_fst<'t>(&self, rtxn: &'t RoTxn<'_>) -> Result<fst::Set<Cow<'t, [u8]>>> {
+    pub fn words_fst<'t>(&self, rtxn: &'t impl TxnRead) -> Result<fst::Set<Cow<'t, [u8]>>> {
         match self.main.remap_types::<Str, Bytes>().get(rtxn, main_key::WORDS_FST_KEY)? {
             Some(bytes) => Ok(fst::Set::new(bytes)?.map_data(Cow::Borrowed)?),
             None => Ok(fst::Set::default().map_data(Cow::Owned)?),
@@ -1510,7 +1535,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fst: &fst::Set<A>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, Bytes>().put(
             wtxn,
             main_key::STOP_WORDS_KEY,
@@ -1518,11 +1543,11 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_stop_words(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_stop_words(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::STOP_WORDS_KEY)
     }
 
-    pub fn stop_words<'t>(&self, rtxn: &'t RoTxn<'t>) -> Result<Option<fst::Set<&'t [u8]>>> {
+    pub fn stop_words<'t>(&self, rtxn: &'t impl TxnRead) -> Result<Option<fst::Set<&'t [u8]>>> {
         match self.main.remap_types::<Str, Bytes>().get(rtxn, main_key::STOP_WORDS_KEY)? {
             Some(bytes) => Ok(Some(fst::Set::new(bytes)?)),
             None => Ok(None),
@@ -1535,7 +1560,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         set: &BTreeSet<String>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<_>>().put(
             wtxn,
             main_key::NON_SEPARATOR_TOKENS_KEY,
@@ -1543,11 +1568,14 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_non_separator_tokens(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_non_separator_tokens(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::NON_SEPARATOR_TOKENS_KEY)
     }
 
-    pub fn non_separator_tokens(&self, rtxn: &RoTxn<'_>) -> Result<Option<BTreeSet<String>>> {
+    pub fn non_separator_tokens(&self, rtxn: &impl TxnRead) -> Result<Option<BTreeSet<String>>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeBincode<BTreeSet<String>>>()
@@ -1560,7 +1588,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         set: &BTreeSet<String>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<_>>().put(
             wtxn,
             main_key::SEPARATOR_TOKENS_KEY,
@@ -1568,11 +1596,14 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_separator_tokens(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_separator_tokens(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::SEPARATOR_TOKENS_KEY)
     }
 
-    pub fn separator_tokens(&self, rtxn: &RoTxn<'_>) -> Result<Option<BTreeSet<String>>> {
+    pub fn separator_tokens(&self, rtxn: &impl TxnRead) -> Result<Option<BTreeSet<String>>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeBincode<BTreeSet<String>>>()
@@ -1581,7 +1612,7 @@ impl Index {
 
     /* separators easing method */
 
-    pub fn allowed_separators(&self, rtxn: &RoTxn<'_>) -> Result<Option<BTreeSet<String>>> {
+    pub fn allowed_separators(&self, rtxn: &impl TxnRead) -> Result<Option<BTreeSet<String>>> {
         let default_separators =
             charabia::separators::DEFAULT_SEPARATORS.iter().map(|s| s.to_string());
         let mut separators: Option<BTreeSet<_>> = None;
@@ -1605,15 +1636,15 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         set: &BTreeSet<String>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<_>>().put(wtxn, main_key::DICTIONARY_KEY, set)
     }
 
-    pub(crate) fn delete_dictionary(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_dictionary(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::DICTIONARY_KEY)
     }
 
-    pub fn dictionary(&self, rtxn: &RoTxn<'_>) -> Result<Option<BTreeSet<String>>> {
+    pub fn dictionary(&self, rtxn: &impl TxnRead) -> Result<Option<BTreeSet<String>>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeBincode<BTreeSet<String>>>()
@@ -1624,8 +1655,8 @@ impl Index {
 
     pub fn user_defined_synonyms(
         &self,
-        rtxn: &RoTxn<'_>,
-    ) -> heed::Result<BTreeMap<String, Vec<String>>> {
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<BTreeMap<String, Vec<String>>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeBincode<_>>()
@@ -1637,7 +1668,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         user_defined_synonyms: &BTreeMap<String, Vec<String>>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<_>>().put(
             wtxn,
             main_key::USER_DEFINED_SYNONYMS_KEY,
@@ -1645,7 +1676,7 @@ impl Index {
         )
     }
 
-    pub fn delete_user_defined_synonyms(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub fn delete_user_defined_synonyms(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::USER_DEFINED_SYNONYMS_KEY)
     }
 
@@ -1656,7 +1687,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fst: &fst::Set<A>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, Bytes>().put(
             wtxn,
             main_key::WORDS_PREFIXES_FST_KEY,
@@ -1664,12 +1695,18 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_words_prefixes_fst(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_words_prefixes_fst(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::WORDS_PREFIXES_FST_KEY)
     }
 
     /// Returns the FST which is the words prefixes dictionary of the engine.
-    pub fn words_prefixes_fst<'t>(&self, rtxn: &'t RoTxn<'t>) -> Result<fst::Set<Cow<'t, [u8]>>> {
+    pub fn words_prefixes_fst<'t>(
+        &self,
+        rtxn: &'t impl TxnRead,
+    ) -> Result<fst::Set<Cow<'t, [u8]>>> {
         match self.main.remap_types::<Str, Bytes>().get(rtxn, main_key::WORDS_PREFIXES_FST_KEY)? {
             Some(bytes) => Ok(fst::Set::new(bytes)?.map_data(Cow::Borrowed)?),
             None => Ok(fst::Set::default().map_data(Cow::Owned)?),
@@ -1680,7 +1717,11 @@ impl Index {
 
     /// Returns the number of documents ids associated with the given word,
     /// it is much faster than deserializing the bitmap and getting the length of it.
-    pub fn word_documents_count(&self, rtxn: &RoTxn<'_>, word: &str) -> heed::Result<Option<u64>> {
+    pub fn word_documents_count(
+        &self,
+        rtxn: &RoTxn<'_>,
+        word: &str,
+    ) -> zerodb_typed::Result<Option<u64>> {
         self.word_docids.remap_data_type::<RoaringBitmapLenCodec>().get(rtxn, word)
     }
 
@@ -1697,7 +1738,7 @@ impl Index {
     /// Returns an iterator over the requested documents. The next item will be an error if a document is missing.
     pub fn iter_documents<'a, 't: 'a>(
         &'a self,
-        rtxn: &'t RoTxn<'t>,
+        rtxn: &'t impl TxnRead,
         ids: impl IntoIterator<Item = DocumentId> + 'a,
     ) -> Result<impl Iterator<Item = Result<(DocumentId, &'t obkv::KvReaderU16)>> + 'a> {
         Ok(ids.into_iter().map(move |id| {
@@ -1712,7 +1753,7 @@ impl Index {
     /// Returns a [`Vec`] of the requested documents. Returns an error if a document is missing.
     pub fn documents<'t>(
         &self,
-        rtxn: &'t RoTxn<'t>,
+        rtxn: &'t impl TxnRead,
         ids: impl IntoIterator<Item = DocumentId>,
     ) -> Result<Vec<(DocumentId, &'t obkv::KvReaderU16)>> {
         self.iter_documents(rtxn, ids)?.collect()
@@ -1721,14 +1762,14 @@ impl Index {
     /// Returns an iterator over all the documents in the index.
     pub fn all_documents<'a, 't: 'a>(
         &'a self,
-        rtxn: &'t RoTxn<'t>,
+        rtxn: &'t impl TxnRead,
     ) -> Result<impl Iterator<Item = Result<(DocumentId, &'t obkv::KvReaderU16)>> + 'a> {
         self.iter_documents(rtxn, self.documents_ids(rtxn)?)
     }
 
     pub fn external_id_of<'a, 't: 'a>(
         &'a self,
-        rtxn: &'t RoTxn<'t>,
+        rtxn: &'t impl TxnRead,
         fields_ids_map: &'a FieldsIdsMap,
         ids: impl IntoIterator<Item = DocumentId> + 'a,
     ) -> Result<impl IntoIterator<Item = Result<String>> + 'a> {
@@ -1775,7 +1816,7 @@ impl Index {
     }
 
     /// Returns the index creation time.
-    pub fn created_at(&self, rtxn: &RoTxn<'_>) -> Result<time::OffsetDateTime> {
+    pub fn created_at(&self, rtxn: &impl TxnRead) -> Result<time::OffsetDateTime> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<OffsetDateTime>>()
@@ -1788,7 +1829,7 @@ impl Index {
     }
 
     /// Returns the index last updated time.
-    pub fn updated_at(&self, rtxn: &RoTxn<'_>) -> Result<time::OffsetDateTime> {
+    pub fn updated_at(&self, rtxn: &impl TxnRead) -> Result<time::OffsetDateTime> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<OffsetDateTime>>()
@@ -1804,7 +1845,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         time: &time::OffsetDateTime,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<OffsetDateTime>>().put(
             wtxn,
             main_key::UPDATED_AT_KEY,
@@ -1812,8 +1853,8 @@ impl Index {
         )
     }
 
-    pub fn authorize_typos(&self, txn: &RoTxn<'_>) -> heed::Result<bool> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+    pub fn authorize_typos(&self, txn: &impl TxnRead) -> zerodb_typed::Result<bool> {
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         match self.main.remap_types::<Str, U8>().get(txn, main_key::AUTHORIZE_TYPOS)? {
@@ -1822,8 +1863,12 @@ impl Index {
         }
     }
 
-    pub(crate) fn put_authorize_typos(&self, txn: &mut RwTxn<'_>, flag: bool) -> heed::Result<()> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+    pub(crate) fn put_authorize_typos(
+        &self,
+        txn: &mut RwTxn<'_>,
+        flag: bool,
+    ) -> zerodb_typed::Result<()> {
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         self.main.remap_types::<Str, U8>().put(txn, main_key::AUTHORIZE_TYPOS, &(flag as u8))?;
@@ -1831,8 +1876,8 @@ impl Index {
         Ok(())
     }
 
-    pub fn min_word_len_one_typo(&self, txn: &RoTxn<'_>) -> heed::Result<u8> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+    pub fn min_word_len_one_typo(&self, txn: &impl TxnRead) -> zerodb_typed::Result<u8> {
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         Ok(self
@@ -1846,16 +1891,16 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: u8,
-    ) -> heed::Result<()> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+    ) -> zerodb_typed::Result<()> {
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         self.main.remap_types::<Str, U8>().put(txn, main_key::ONE_TYPO_WORD_LEN, &val)?;
         Ok(())
     }
 
-    pub fn min_word_len_two_typos(&self, txn: &RoTxn<'_>) -> heed::Result<u8> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+    pub fn min_word_len_two_typos(&self, txn: &impl TxnRead) -> zerodb_typed::Result<u8> {
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         Ok(self
@@ -1869,8 +1914,8 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: u8,
-    ) -> heed::Result<()> {
-        // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
+    ) -> zerodb_typed::Result<()> {
+        // There is no bool codec, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
         self.main.remap_types::<Str, U8>().put(txn, main_key::TWO_TYPOS_WORD_LEN, &val)?;
@@ -1878,7 +1923,10 @@ impl Index {
     }
 
     /// List the words on which typo are not allowed
-    pub fn exact_words<'t>(&self, txn: &'t RoTxn<'t>) -> Result<Option<fst::Set<Cow<'t, [u8]>>>> {
+    pub fn exact_words<'t>(
+        &self,
+        txn: &'t impl TxnRead,
+    ) -> Result<Option<fst::Set<Cow<'t, [u8]>>>> {
         match self.main.remap_types::<Str, Bytes>().get(txn, main_key::EXACT_WORDS)? {
             Some(bytes) => Ok(Some(fst::Set::new(bytes)?.map_data(Cow::Borrowed)?)),
             None => Ok(None),
@@ -1899,7 +1947,7 @@ impl Index {
     }
 
     /// Returns the exact attributes: attributes for which typo is disallowed.
-    pub fn exact_attributes<'t>(&self, txn: &'t RoTxn<'t>) -> Result<Vec<&'t str>> {
+    pub fn exact_attributes<'t>(&self, txn: &'t impl TxnRead) -> Result<Vec<&'t str>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeBincode<Vec<&str>>>()
@@ -1910,7 +1958,7 @@ impl Index {
     /// Returns the list of exact attributes field ids.
     pub fn exact_attributes_ids(
         &self,
-        txn: &RoTxn<'_>,
+        txn: &impl TxnRead,
         fields_ids_map: &FieldsIdsMap,
     ) -> Result<HashSet<FieldId>> {
         let attrs = self.exact_attributes(txn)?;
@@ -1928,11 +1976,14 @@ impl Index {
     }
 
     /// Clears the exact attributes from the store.
-    pub(crate) fn delete_exact_attributes(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_exact_attributes(
+        &self,
+        txn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::EXACT_ATTRIBUTES)
     }
 
-    pub fn max_values_per_facet(&self, txn: &RoTxn<'_>) -> heed::Result<Option<u64>> {
+    pub fn max_values_per_facet(&self, txn: &impl TxnRead) -> zerodb_typed::Result<Option<u64>> {
         self.main.remap_types::<Str, BEU64>().get(txn, main_key::MAX_VALUES_PER_FACET)
     }
 
@@ -1940,15 +1991,18 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: u64,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, BEU64>().put(txn, main_key::MAX_VALUES_PER_FACET, &val)
     }
 
-    pub(crate) fn delete_max_values_per_facet(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_max_values_per_facet(
+        &self,
+        txn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::MAX_VALUES_PER_FACET)
     }
 
-    pub fn sort_facet_values_by(&self, txn: &RoTxn<'_>) -> heed::Result<OrderByMap> {
+    pub fn sort_facet_values_by(&self, txn: &impl TxnRead) -> zerodb_typed::Result<OrderByMap> {
         let orders = self
             .main
             .remap_types::<Str, SerdeJson<OrderByMap>>()
@@ -1961,15 +2015,21 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: &OrderByMap,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(txn, main_key::SORT_FACET_VALUES_BY, &val)
     }
 
-    pub(crate) fn delete_sort_facet_values_by(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_sort_facet_values_by(
+        &self,
+        txn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::SORT_FACET_VALUES_BY)
     }
 
-    pub fn pagination_max_total_hits(&self, txn: &RoTxn<'_>) -> heed::Result<Option<u64>> {
+    pub fn pagination_max_total_hits(
+        &self,
+        txn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Option<u64>> {
         self.main.remap_types::<Str, BEU64>().get(txn, main_key::PAGINATION_MAX_TOTAL_HITS)
     }
 
@@ -1977,18 +2037,21 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: u64,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, BEU64>().put(txn, main_key::PAGINATION_MAX_TOTAL_HITS, &val)
     }
 
     pub(crate) fn delete_pagination_max_total_hits(
         &self,
         txn: &mut RwTxn<'_>,
-    ) -> heed::Result<bool> {
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::PAGINATION_MAX_TOTAL_HITS)
     }
 
-    pub fn proximity_precision(&self, txn: &RoTxn<'_>) -> heed::Result<Option<ProximityPrecision>> {
+    pub fn proximity_precision(
+        &self,
+        txn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Option<ProximityPrecision>> {
         self.main
             .remap_types::<Str, SerdeBincode<ProximityPrecision>>()
             .get(txn, main_key::PROXIMITY_PRECISION)
@@ -1998,7 +2061,7 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: ProximityPrecision,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<ProximityPrecision>>().put(
             txn,
             main_key::PROXIMITY_PRECISION,
@@ -2006,11 +2069,14 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_proximity_precision(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_proximity_precision(
+        &self,
+        txn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::PROXIMITY_PRECISION)
     }
 
-    pub fn prefix_search(&self, txn: &RoTxn<'_>) -> heed::Result<Option<PrefixSearch>> {
+    pub fn prefix_search(&self, txn: &impl TxnRead) -> zerodb_typed::Result<Option<PrefixSearch>> {
         self.main.remap_types::<Str, SerdeBincode<PrefixSearch>>().get(txn, main_key::PREFIX_SEARCH)
     }
 
@@ -2018,7 +2084,7 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: PrefixSearch,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<PrefixSearch>>().put(
             txn,
             main_key::PREFIX_SEARCH,
@@ -2026,26 +2092,30 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_prefix_search(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_prefix_search(&self, txn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::PREFIX_SEARCH)
     }
 
-    pub fn facet_search(&self, txn: &RoTxn<'_>) -> heed::Result<bool> {
+    pub fn facet_search(&self, txn: &impl TxnRead) -> zerodb_typed::Result<bool> {
         self.main
             .remap_types::<Str, SerdeBincode<bool>>()
             .get(txn, main_key::FACET_SEARCH)
             .map(|v| v.unwrap_or(true))
     }
 
-    pub(crate) fn put_facet_search(&self, txn: &mut RwTxn<'_>, val: bool) -> heed::Result<()> {
+    pub(crate) fn put_facet_search(
+        &self,
+        txn: &mut RwTxn<'_>,
+        val: bool,
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<bool>>().put(txn, main_key::FACET_SEARCH, &val)
     }
 
-    pub(crate) fn delete_facet_search(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_facet_search(&self, txn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::FACET_SEARCH)
     }
 
-    pub fn chat_config(&self, txn: &RoTxn<'_>) -> heed::Result<ChatConfig> {
+    pub fn chat_config(&self, txn: &impl TxnRead) -> zerodb_typed::Result<ChatConfig> {
         self.main
             .remap_types::<Str, SerdeJson<_>>()
             .get(txn, main_key::CHAT)
@@ -2056,18 +2126,18 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: &ChatConfig,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(txn, main_key::CHAT, &val)
     }
 
-    pub(crate) fn delete_chat_config(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_chat_config(&self, txn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::CHAT)
     }
 
     pub fn localized_attributes_rules(
         &self,
-        rtxn: &RoTxn<'_>,
-    ) -> heed::Result<Option<Vec<LocalizedAttributesRule>>> {
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Option<Vec<LocalizedAttributesRule>>> {
         self.main
             .remap_types::<Str, SerdeJson<Vec<LocalizedAttributesRule>>>()
             .get(rtxn, main_key::LOCALIZED_ATTRIBUTES_RULES)
@@ -2077,7 +2147,7 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: Vec<LocalizedAttributesRule>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<Vec<LocalizedAttributesRule>>>().put(
             txn,
             main_key::LOCALIZED_ATTRIBUTES_RULES,
@@ -2088,15 +2158,19 @@ impl Index {
     pub(crate) fn delete_localized_attributes_rules(
         &self,
         txn: &mut RwTxn<'_>,
-    ) -> heed::Result<bool> {
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::LOCALIZED_ATTRIBUTES_RULES)
     }
 
-    pub(crate) fn put_search_cutoff(&self, wtxn: &mut RwTxn<'_>, cutoff: u64) -> heed::Result<()> {
+    pub(crate) fn put_search_cutoff(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        cutoff: u64,
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, BEU64>().put(wtxn, main_key::SEARCH_CUTOFF, &cutoff)
     }
 
-    pub fn search_cutoff(&self, rtxn: &RoTxn<'_>) -> Result<Option<u64>> {
+    pub fn search_cutoff(&self, rtxn: &impl TxnRead) -> Result<Option<u64>> {
         Ok(self.main.remap_types::<Str, BEU64>().get(rtxn, main_key::SEARCH_CUTOFF)?)
     }
 
@@ -2107,7 +2181,7 @@ impl Index {
         })
     }
 
-    pub(crate) fn delete_search_cutoff(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_search_cutoff(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::SEARCH_CUTOFF)
     }
 
@@ -2143,12 +2217,12 @@ impl Index {
         Ok(res)
     }
 
-    pub fn prefix_settings(&self, rtxn: &RoTxn<'_>) -> Result<PrefixSettings> {
+    pub fn prefix_settings(&self, rtxn: &impl TxnRead) -> Result<PrefixSettings> {
         let compute_prefixes = self.prefix_search(rtxn)?.unwrap_or_default();
         Ok(PrefixSettings { compute_prefixes, max_prefix_length: 4, prefix_count_threshold: 100 })
     }
 
-    pub fn vector_store_stats(&self, rtxn: &RoTxn<'_>) -> Result<VectorStoreStats> {
+    pub fn vector_store_stats(&self, rtxn: &impl TxnRead) -> Result<VectorStoreStats> {
         let mut stats = VectorStoreStats::default();
         let embedding_configs = self.embedding_configs();
         let backend = self.get_vector_store(rtxn)?.unwrap_or_default();
@@ -2167,7 +2241,7 @@ impl Index {
     }
 
     /// A view of the list of docids per shard.
-    pub fn shard_docids(&self) -> DbShardDocids<'static> {
+    pub fn shard_docids(&self) -> DbShardDocids {
         DbShardDocids::from_index(self)
     }
 
@@ -2185,7 +2259,10 @@ impl Index {
     }
 
     /// Returns the sizes in bytes of each of the index database at the given rtxn.
-    pub fn database_sizes(&self, rtxn: &RoTxn<'_>) -> heed::Result<IndexMap<&'static str, usize>> {
+    pub fn database_sizes(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<IndexMap<&'static str, usize>> {
         let Self {
             env: _,
             main,

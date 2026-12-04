@@ -1,10 +1,11 @@
+use meilisearch_types::zerodb_typed::TxnRead;
 use std::ops::{Bound, RangeBounds};
 
-use meilisearch_types::heed::types::{DecodeIgnore, SerdeBincode, SerdeJson, Str};
-use meilisearch_types::heed::{Database, RoTxn, RwTxn, WithoutTls};
 use meilisearch_types::milli::{CboRoaringBitmapCodec, RoaringBitmapCodec, BEU32};
 use meilisearch_types::tasks::network::DbTaskNetwork;
 use meilisearch_types::tasks::{Kind, KindWithContent, Status, Task};
+use meilisearch_types::zerodb_typed::types::{DecodeIgnore, SerdeBincode, SerdeJson, Str};
+use meilisearch_types::zerodb_typed::{Database, RoTxn, RwTxn};
 use roaring::{MultiOps, RoaringBitmap};
 use time::OffsetDateTime;
 
@@ -30,29 +31,29 @@ mod db_name {
     pub const FINISHED_AT: &str = "finished-at";
 }
 
-pub struct TaskQueue<'e> {
+pub struct TaskQueue {
     /// The main database, it contains all the tasks accessible by their Id.
-    pub(crate) all_tasks: Database<'e, BEU32, SerdeJson<Task>>,
+    pub(crate) all_tasks: Database<BEU32, SerdeJson<Task>>,
 
     /// All the tasks ids grouped by their status.
     // TODO we should not be able to serialize a `Status::Processing` in this database.
-    pub(crate) status: Database<'e, SerdeBincode<Status>, RoaringBitmapCodec>,
+    pub(crate) status: Database<SerdeBincode<Status>, RoaringBitmapCodec>,
     /// All the tasks ids grouped by their kind.
-    pub(crate) kind: Database<'e, SerdeBincode<Kind>, RoaringBitmapCodec>,
+    pub(crate) kind: Database<SerdeBincode<Kind>, RoaringBitmapCodec>,
     /// Store the tasks associated to an index.
-    pub(crate) index_tasks: Database<'e, Str, RoaringBitmapCodec>,
+    pub(crate) index_tasks: Database<Str, RoaringBitmapCodec>,
     /// Store the tasks that were canceled by a task uid
-    pub(crate) canceled_by: Database<'e, BEU32, RoaringBitmapCodec>,
+    pub(crate) canceled_by: Database<BEU32, RoaringBitmapCodec>,
     /// Store the task ids of tasks which were enqueued at a specific date
-    pub(crate) enqueued_at: Database<'e, BEI128, CboRoaringBitmapCodec>,
+    pub(crate) enqueued_at: Database<BEI128, CboRoaringBitmapCodec>,
     /// Store the task ids of finished tasks which started being processed at a specific date
-    pub(crate) started_at: Database<'e, BEI128, CboRoaringBitmapCodec>,
+    pub(crate) started_at: Database<BEI128, CboRoaringBitmapCodec>,
     /// Store the task ids of tasks which finished at a specific date
-    pub(crate) finished_at: Database<'e, BEI128, CboRoaringBitmapCodec>,
+    pub(crate) finished_at: Database<BEI128, CboRoaringBitmapCodec>,
 }
 
-impl<'e> TaskQueue<'e> {
-    pub(crate) fn private_clone(&self) -> TaskQueue<'e> {
+impl TaskQueue {
+    pub(crate) fn private_clone(&self) -> TaskQueue {
         TaskQueue {
             all_tasks: self.all_tasks,
             status: self.status,
@@ -69,7 +70,7 @@ impl<'e> TaskQueue<'e> {
         NUMBER_OF_DATABASES
     }
 
-    pub(crate) fn used_size(&self, rtxn: &RoTxn) -> Result<u64> {
+    pub(crate) fn used_size(&self, rtxn: &impl TxnRead) -> Result<u64> {
         let Self {
             all_tasks,
             status,
@@ -91,40 +92,40 @@ impl<'e> TaskQueue<'e> {
             finished_at.stat(rtxn)?,
         ]
         .iter()
-        .map(meilisearch_types::heed::DatabaseStat::non_free_page_size)
+        .map(meilisearch_types::zerodb_typed::DatabaseStat::non_free_page_size)
         .sum();
         Ok(total_size as u64)
     }
 
     pub(crate) fn new(
-        dbo: &meilisearch_types::heed::DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
-    ) -> meilisearch_types::heed::Result<Self> {
+        dbo: &meilisearch_types::zerodb_typed::Env,
+        wtxn: &mut RwTxn,
+    ) -> meilisearch_types::zerodb_typed::Result<Self> {
         Ok(Self {
-            all_tasks: dbo.create_database(wtxn, Some(db_name::ALL_TASKS))?,
-            status: dbo.create_database(wtxn, Some(db_name::STATUS))?,
-            kind: dbo.create_database(wtxn, Some(db_name::KIND))?,
-            index_tasks: dbo.create_database(wtxn, Some(db_name::INDEX_TASKS))?,
-            canceled_by: dbo.create_database(wtxn, Some(db_name::CANCELED_BY))?,
-            enqueued_at: dbo.create_database(wtxn, Some(db_name::ENQUEUED_AT))?,
-            started_at: dbo.create_database(wtxn, Some(db_name::STARTED_AT))?,
-            finished_at: dbo.create_database(wtxn, Some(db_name::FINISHED_AT))?,
+            all_tasks: Database::create(dbo, wtxn, Some(db_name::ALL_TASKS))?,
+            status: Database::create(dbo, wtxn, Some(db_name::STATUS))?,
+            kind: Database::create(dbo, wtxn, Some(db_name::KIND))?,
+            index_tasks: Database::create(dbo, wtxn, Some(db_name::INDEX_TASKS))?,
+            canceled_by: Database::create(dbo, wtxn, Some(db_name::CANCELED_BY))?,
+            enqueued_at: Database::create(dbo, wtxn, Some(db_name::ENQUEUED_AT))?,
+            started_at: Database::create(dbo, wtxn, Some(db_name::STARTED_AT))?,
+            finished_at: Database::create(dbo, wtxn, Some(db_name::FINISHED_AT))?,
         })
     }
 
-    pub(crate) fn last_task_id(&self, rtxn: &RoTxn) -> Result<Option<TaskId>> {
+    pub(crate) fn last_task_id(&self, rtxn: &impl TxnRead) -> Result<Option<TaskId>> {
         Ok(self.all_tasks.remap_data_type::<DecodeIgnore>().last(rtxn)?.map(|(k, _)| k + 1))
     }
 
-    pub(crate) fn next_task_id(&self, rtxn: &RoTxn) -> Result<TaskId> {
+    pub(crate) fn next_task_id(&self, rtxn: &impl TxnRead) -> Result<TaskId> {
         Ok(self.last_task_id(rtxn)?.unwrap_or_default())
     }
 
-    pub(crate) fn all_task_ids(&self, rtxn: &RoTxn) -> Result<RoaringBitmap> {
+    pub(crate) fn all_task_ids(&self, rtxn: &impl TxnRead) -> Result<RoaringBitmap> {
         enum_iterator::all().map(|s| self.get_status(rtxn, s)).union()
     }
 
-    pub(crate) fn get_task(&self, rtxn: &RoTxn, task_id: TaskId) -> Result<Option<Task>> {
+    pub(crate) fn get_task(&self, rtxn: &impl TxnRead, task_id: TaskId) -> Result<Option<Task>> {
         Ok(self.all_tasks.get(rtxn, &task_id)?)
     }
 
@@ -238,7 +239,7 @@ impl<'e> TaskQueue<'e> {
     }
 
     /// Returns the whole set of tasks that belongs to this index.
-    pub(crate) fn index_tasks(&self, rtxn: &RoTxn, index: &str) -> Result<RoaringBitmap> {
+    pub(crate) fn index_tasks(&self, rtxn: &impl TxnRead, index: &str) -> Result<RoaringBitmap> {
         Ok(self.index_tasks.get(rtxn, index)?.unwrap_or_default())
     }
 
@@ -259,7 +260,7 @@ impl<'e> TaskQueue<'e> {
         Ok(())
     }
 
-    pub(crate) fn get_status(&self, rtxn: &RoTxn, status: Status) -> Result<RoaringBitmap> {
+    pub(crate) fn get_status(&self, rtxn: &impl TxnRead, status: Status) -> Result<RoaringBitmap> {
         Ok(self.status.get(rtxn, &status)?.unwrap_or_default())
     }
 
@@ -285,7 +286,7 @@ impl<'e> TaskQueue<'e> {
         Ok(())
     }
 
-    pub(crate) fn get_kind(&self, rtxn: &RoTxn, kind: Kind) -> Result<RoaringBitmap> {
+    pub(crate) fn get_kind(&self, rtxn: &impl TxnRead, kind: Kind) -> Result<RoaringBitmap> {
         Ok(self.kind.get(rtxn, &kind)?.unwrap_or_default())
     }
 
@@ -357,34 +358,7 @@ impl<'e> TaskQueue<'e> {
     }
 }
 
-impl<'e> meilisearch_types::heed::OnCommit for TaskQueue<'e> {
-    type Committed = TaskQueue<'static>;
-
-    fn on_commit(self, token: &meilisearch_types::heed::CommitToken) -> Self::Committed {
-        let Self {
-            all_tasks,
-            status,
-            kind,
-            index_tasks,
-            canceled_by,
-            enqueued_at,
-            started_at,
-            finished_at,
-        } = self;
-        TaskQueue {
-            all_tasks: all_tasks.on_commit(token),
-            status: status.on_commit(token),
-            kind: kind.on_commit(token),
-            index_tasks: index_tasks.on_commit(token),
-            canceled_by: canceled_by.on_commit(token),
-            enqueued_at: enqueued_at.on_commit(token),
-            started_at: started_at.on_commit(token),
-            finished_at: finished_at.on_commit(token),
-        }
-    }
-}
-
-impl Queue<'_> {
+impl Queue {
     /// Return the task ids matched by the given query from the index scheduler's point of view.
     pub(crate) fn get_task_ids(
         &self,

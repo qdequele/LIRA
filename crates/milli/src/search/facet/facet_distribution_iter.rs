@@ -2,14 +2,14 @@ use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::ops::ControlFlow;
 
-use heed::Result;
 use roaring::RoaringBitmap;
+use zerodb_typed::Result;
 
 use super::{get_first_facet_value, get_highest_level};
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupLazyValueCodec, FacetGroupValueCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
 use crate::{CboRoaringBitmapCodec, DocumentId};
 
 /// Call the given closure on the facet distribution of the candidate documents.
@@ -24,8 +24,8 @@ use crate::{CboRoaringBitmapCodec, DocumentId};
 /// The return value of the closure is a `ControlFlow<()>` which indicates whether we should
 /// keep iterating over the different facet values or stop.
 pub fn lexicographically_iterate_over_facet_distribution<'t, CB>(
-    rtxn: &'t heed::RoTxn<'t>,
-    db: heed::Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    rtxn: &'t zerodb_typed::RoTxn<'t>,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     field_id: u16,
     candidates: &RoaringBitmap,
     callback: CB,
@@ -46,8 +46,8 @@ where
 }
 
 pub fn count_iterate_over_facet_distribution<'t, CB>(
-    rtxn: &'t heed::RoTxn<'t>,
-    db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    rtxn: &'t zerodb_typed::RoTxn<'t>,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     field_id: u16,
     candidates: &RoaringBitmap,
     mut callback: CB,
@@ -147,8 +147,8 @@ struct LexicographicFacetDistribution<'t, CB>
 where
     CB: FnMut(&'t [u8], u64, DocumentId) -> Result<ControlFlow<()>>,
 {
-    rtxn: &'t heed::RoTxn<'t>,
-    db: heed::Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupLazyValueCodec>,
+    rtxn: &'t zerodb_typed::RoTxn<'t>,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupLazyValueCodec>,
     field_id: u16,
     callback: CB,
 }
@@ -235,11 +235,11 @@ where
 mod tests {
     use std::ops::ControlFlow;
 
-    use heed::BytesDecode;
     use roaring::RoaringBitmap;
+    use zerodb_typed::BytesDecode;
 
     use super::lexicographically_iterate_over_facet_distribution;
-    use crate::heed_codec::facet::OrderedF64Codec;
+    use crate::codec::facet::OrderedF64Codec;
     use crate::milli_snap;
     use crate::search::facet::tests::{get_random_looking_index, get_simple_index};
 

@@ -7,7 +7,6 @@ use bumpalo::collections::vec::Vec as BumpVec;
 use bumpalo::collections::CollectIn;
 use bumpalo::Bump;
 use bumparaw_collections::RawMap;
-use heed::RoTxn;
 use indexmap::map::Entry;
 use indexmap::IndexMap;
 use memmap2::Mmap;
@@ -18,6 +17,7 @@ use rustc_hash::FxBuildHasher;
 use serde_json::value::RawValue;
 use serde_json::Deserializer;
 use thread_local::ThreadLocal;
+use zerodb_typed::RoTxn;
 
 use super::super::document_change::DocumentChange;
 use super::document_changes::DocumentChanges;

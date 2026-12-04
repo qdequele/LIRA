@@ -2,9 +2,9 @@ use std::io::Write;
 
 use big_s::S;
 use bumpalo::Bump;
-use heed::EnvOpenOptions;
 use http_client::policy::IpPolicy;
 use maplit::{btreemap, hashset};
+use zerodb_typed::EnvOpenOptions;
 
 use crate::progress::Progress;
 use crate::sharding::Shards;
@@ -22,7 +22,7 @@ use crate::constants::RESERVED_GEO_FIELD_NAME;
 pub fn setup_search_index_with_criteria(criteria: &[Criterion], shards: Option<Shards>) -> Index {
     let path = tempfile::tempdir().unwrap();
     let options = EnvOpenOptions::new();
-    let mut options = options.read_txn_without_tls();
+    let mut options = options;
     options.map_size(10 * 1024 * 1024); // 10 MiB
     let index = Index::new(options, &path, CreateOrOpen::Create { shards }).unwrap();
 

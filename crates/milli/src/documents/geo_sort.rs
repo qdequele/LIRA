@@ -1,11 +1,11 @@
 use std::collections::VecDeque;
 
-use heed::types::{Bytes, Unit};
-use heed::{RoPrefix, RoTxn};
 use roaring::RoaringBitmap;
 use rstar::RTree;
+use zerodb_typed::types::{Bytes, Unit};
+use zerodb_typed::{RoPrefix, RoTxn};
 
-use crate::heed_codec::facet::{FieldDocIdFacetCodec, OrderedF64Codec};
+use crate::codec::facet::{FieldDocIdFacetCodec, OrderedF64Codec};
 use crate::search::new::{facet_string_values, facet_values_prefix_key};
 use crate::{distance_between_two_points, lat_lng_to_xyz, GeoPoint, Index};
 
@@ -65,7 +65,7 @@ impl GeoSortStrategy {
 #[allow(clippy::too_many_arguments)]
 pub fn fill_cache(
     index: &Index,
-    txn: &RoTxn<heed::AnyTls>,
+    txn: &RoTxn,
     strategy: GeoSortStrategy,
     ascending: bool,
     target_point: [f64; 2],
@@ -136,7 +136,7 @@ pub fn fill_cache(
 #[allow(clippy::too_many_arguments)]
 pub fn next_bucket(
     index: &Index,
-    txn: &RoTxn<heed::AnyTls>,
+    txn: &RoTxn,
     universe: &RoaringBitmap,
     ascending: bool,
     target_point: [f64; 2],

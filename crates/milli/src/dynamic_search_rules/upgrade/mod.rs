@@ -64,11 +64,15 @@ pub fn upgrade_dsrs(
                     ip_policy,
                 )?;
 
-                let db_fields_ids_map = index.fields_ids_map(&index_wtxn)?;
-                let dsrs = DynamicSearchRulesView::new(index, &index_wtxn, &db_fields_ids_map);
-                let metadata_docid = dsrs.metadata_internal_id()?.unwrap();
-
                 index_wtxn.commit()?;
+
+                // ZeroDB port: the view reads through a read transaction, so
+                // the metadata written above is read back after the commit.
+                let index_rtxn = index.read_txn()?;
+                let db_fields_ids_map = index.fields_ids_map(&index_rtxn)?;
+                let dsrs = DynamicSearchRulesView::new(index, &index_rtxn, &db_fields_ids_map);
+                let metadata_docid = dsrs.metadata_internal_id()?.unwrap();
+                drop(index_rtxn);
 
                 (metadata, metadata_docid, db_fields_ids_map)
             }

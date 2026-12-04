@@ -1,7 +1,8 @@
 use std::mem;
+use zerodb_typed::TxnRead;
 
-use heed::{Database, DatabaseStat, RoTxn, Unspecified};
 use serde::{Deserialize, Serialize};
+use zerodb_typed::{Database, DatabaseStat, Unspecified};
 
 use crate::BEU32;
 
@@ -24,8 +25,8 @@ impl DatabaseStats {
     /// It is not efficient and should be cached somewhere.
     pub(crate) fn new(
         database: Database<BEU32, Unspecified>,
-        rtxn: &RoTxn<'_>,
-    ) -> heed::Result<Self> {
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Self> {
         let DatabaseStat { page_size, depth: _, branch_pages, leaf_pages, overflow_pages, entries } =
             database.stat(rtxn)?;
 

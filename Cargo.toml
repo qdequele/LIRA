@@ -24,6 +24,9 @@ members = [
     "crates/routes",
     "external-crates/async-openai",
     "external-crates/async-openai-macros",
+    "external-crates/arroy",
+    "external-crates/cellulite",
+    "external-crates/hannoy",
 ]
 
 [workspace.package]
@@ -39,6 +42,9 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
+# Storage: ZeroDB's typed API (IRBench design 05), pinned to a commit of
+# ZeroDB's branch qdequele/zerodb-typed-spike.
+zerodb-typed = { git = "https://github.com/qdequele/ZeroDB.git", rev = "8372b981b071f5a0cbaf077885f84cc2c717757e" }
 tikv-jemallocator = {version = "0.7.0", features = ["override_allocator_on_supported_platforms"]}
 
 [profile.release]
@@ -47,12 +53,6 @@ codegen-units = 1
 [profile.release-with-debug]
 inherits = "release"
 debug = true
-
-# We now compile heed without the NDEBUG define for better performance.
-# However, we still enable debug assertions for a better detection of
-# disk corruption on the cloud or in OSS.
-[profile.release.package.heed]
-debug-assertions = true
 
 [profile.dev.package.flate2]
 opt-level = 3

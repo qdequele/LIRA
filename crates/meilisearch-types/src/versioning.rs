@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{ErrorKind, Write};
 use std::path::Path;
 
-use milli::heed;
+use milli::zerodb_typed;
 use tempfile::NamedTempFile;
 
 /// The name of the file that contains the version of the database.
@@ -91,7 +91,7 @@ pub enum VersionFileError {
     #[error("Database version {major}.{minor}.{patch} is too old to be upgraded via `--upgrade-db`. Please generate a dump using the v{major}.{minor}.{patch} and import it in the v{VERSION_MAJOR}.{VERSION_MINOR}.{VERSION_PATCH}")]
     TooOldForAutomaticUpgrade { major: u32, minor: u32, patch: u32 },
     #[error("Error while modifying the database: {0}")]
-    ErrorWhileModifyingTheDatabase(#[from] heed::Error),
+    ErrorWhileModifyingTheDatabase(#[from] zerodb_typed::Error),
 
     #[error(transparent)]
     AnyhowError(#[from] anyhow::Error),

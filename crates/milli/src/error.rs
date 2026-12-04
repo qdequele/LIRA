@@ -4,11 +4,11 @@ use std::fmt::Write;
 use std::{io, str};
 
 use bstr::BString;
-use heed::{Error as HeedError, MdbError};
 use rayon::ThreadPoolBuildError;
 use rhai::EvalAltResult;
 use serde_json::Value;
 use thiserror::Error;
+use zerodb_typed::{Error as StoreError, MdbError};
 
 use crate::constants::{RESERVED_GEOJSON_FIELD_NAME, RESERVED_GEO_FIELD_NAME};
 use crate::documents::{self, DocumentsBatchCursorError};
@@ -73,9 +73,14 @@ pub enum InternalError {
     #[error(transparent)]
     Store(#[from] MdbError),
     #[error("Cannot delete {key:?} from database {database_name}: {error}")]
-    StoreDeletion { database_name: &'static str, key: BString, error: heed::Error },
+    StoreDeletion { database_name: &'static str, key: BString, error: zerodb_typed::Error },
     #[error("Cannot insert {key:?} and value with length {value_length} into database {database_name}: {error}")]
-    StorePut { database_name: &'static str, key: BString, value_length: usize, error: heed::Error },
+    StorePut {
+        database_name: &'static str,
+        key: BString,
+        value_length: usize,
+        error: zerodb_typed::Error,
+    },
     #[error(transparent)]
     Utf8(#[from] str::Utf8Error),
     #[error("An indexation process was explicitly aborted")]
@@ -452,7 +457,7 @@ impl From<crate::vector::Error> for Error {
 impl From<arroy::Error> for Error {
     fn from(value: arroy::Error) -> Self {
         match value {
-            arroy::Error::Heed(heed) => heed.into(),
+            arroy::Error::Store(e) => e.into(),
             arroy::Error::Io(io) => io.into(),
             arroy::Error::InvalidVecDimension { expected, received } => {
                 Error::UserError(UserError::InvalidVectorDimensions { expected, found: received })
@@ -474,7 +479,7 @@ impl From<arroy::Error> for Error {
 impl From<hannoy::Error> for Error {
     fn from(value: hannoy::Error) -> Self {
         match value {
-            hannoy::Error::Heed(heed) => heed.into(),
+            hannoy::Error::Store(e) => e.into(),
             hannoy::Error::Io(io) => io.into(),
             hannoy::Error::InvalidVecDimension { expected, received } => {
                 Error::UserError(UserError::InvalidVectorDimensions { expected, found: received })
@@ -638,11 +643,11 @@ pub fn handle_store_mdb_error(
     database_name: &'static str,
     key: &[u8],
     value_length: Option<usize>,
-    error: heed::Error,
+    error: zerodb_typed::Error,
 ) -> Error {
     match error {
-        heed::Error::Mdb(MdbError::MapFull) => Error::from(error),
-        heed::Error::Mdb(mdb_error) => match value_length {
+        zerodb_typed::Error::Mdb(MdbError::MapFull) => Error::from(error),
+        zerodb_typed::Error::Mdb(mdb_error) => match value_length {
             Some(len) => Error::InternalError(InternalError::StorePut {
                 database_name,
                 key: key.into(),
@@ -659,22 +664,25 @@ pub fn handle_store_mdb_error(
     }
 }
 
-impl From<HeedError> for Error {
-    fn from(error: HeedError) -> Error {
+impl From<StoreError> for Error {
+    fn from(error: StoreError) -> Error {
         use self::Error::*;
         use self::InternalError::*;
         use self::SerializationError::*;
         use self::UserError::*;
 
         match error {
-            HeedError::Io(error) => Error::from(error),
-            HeedError::Mdb(MdbError::MapFull) => UserError(MaxDatabaseSizeReached),
-            HeedError::Mdb(MdbError::Invalid) => UserError(InvalidStoreFile),
-            HeedError::Mdb(error) => InternalError(Store(error)),
+            StoreError::Io(error) => Error::from(error),
+            StoreError::Mdb(MdbError::MapFull) => UserError(MaxDatabaseSizeReached),
+            StoreError::Mdb(MdbError::Invalid) => UserError(InvalidStoreFile),
+            StoreError::Mdb(error) => InternalError(Store(error)),
             // TODO use the encoding
-            HeedError::Encoding(_) => InternalError(Serialization(Encoding { db_name: None })),
-            HeedError::Decoding(_) => InternalError(Serialization(Decoding { db_name: None })),
-            HeedError::EnvAlreadyOpened => UserError(EnvAlreadyOpened),
+            StoreError::Encoding(_) => InternalError(Serialization(Encoding { db_name: None })),
+            StoreError::Decoding(_) => InternalError(Serialization(Decoding { db_name: None })),
+            StoreError::EnvAlreadyOpened => UserError(EnvAlreadyOpened),
+            // ZeroDB's error is `#[non_exhaustive]`: an engine error milli
+            // does not know yet is reported as an invalid store.
+            _ => InternalError(Store(MdbError::Invalid)),
         }
     }
 }

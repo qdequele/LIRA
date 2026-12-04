@@ -6,13 +6,13 @@ use std::sync::Arc;
 
 use convert_case::{Case, Casing as _};
 use meilisearch_types::batches::{Batch, BatchEnqueuedAt, BatchId, BatchStats};
-use meilisearch_types::heed::{Database, RoTxn, RwTxn};
 use meilisearch_types::milli::progress::Progress;
 use meilisearch_types::milli::{CboRoaringBitmapCodec, ChannelCongestion};
 use meilisearch_types::task_view::DetailsView;
 use meilisearch_types::tasks::{
     BatchStopReason, Details, IndexSwap, Kind, KindWithContent, Status,
 };
+use meilisearch_types::zerodb_typed::{Database, RoTxn, RwTxn};
 use roaring::RoaringBitmap;
 use time::OffsetDateTime;
 
@@ -278,11 +278,9 @@ pub(crate) fn remove_n_tasks_datetime_earlier_than(
         count -= existing.remove(task_id) as usize;
 
         if existing.is_empty() {
-            // safety: We don't keep references to the database
-            unsafe { iter.del_current()? };
+            iter.del_current()?;
         } else {
-            // safety: We don't keep references to the database
-            unsafe { iter.put_current(&current, &existing)? };
+            iter.put_current(&current, &existing)?;
         }
         if count == 0 {
             break;

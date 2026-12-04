@@ -2,22 +2,25 @@ use meilisearch_types::dynamic_search_rules::{
     Conditions as NewConditions, DynamicSearchRule as NewDynamicSearchRule, QueryCondition,
     RuleUid, TimeCondition,
 };
-use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::{Database, DatabaseOpener, RwTxn, WithoutTls};
 use meilisearch_types::milli::dynamic_search_rules::{PinAction as NewRuleAction, RuleActions};
+use meilisearch_types::zerodb_typed::types::{SerdeJson, Str};
+use meilisearch_types::zerodb_typed::{Database, RwTxn};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::db_name;
 
 #[derive(Clone)]
-pub(crate) struct LegacyDynamicSearchRulesStore<'e> {
-    pub(crate) persisted: Database<'e, Str, SerdeJson<LegacyDynamicSearchRule>>,
+pub(crate) struct LegacyDynamicSearchRulesStore {
+    pub(crate) persisted: Database<Str, SerdeJson<LegacyDynamicSearchRule>>,
 }
 
-impl<'e> LegacyDynamicSearchRulesStore<'e> {
-    pub fn new(dbo: &DatabaseOpener<'e, WithoutTls>, wtxn: &mut RwTxn<'e>) -> crate::Result<Self> {
-        let persisted = dbo.create_database(wtxn, Some(db_name::DYNAMIC_SEARCH_RULES))?;
+impl LegacyDynamicSearchRulesStore {
+    pub fn new(
+        dbo: &meilisearch_types::zerodb_typed::Env,
+        wtxn: &mut RwTxn,
+    ) -> crate::Result<Self> {
+        let persisted = Database::create(dbo, wtxn, Some(db_name::DYNAMIC_SEARCH_RULES))?;
 
         Ok(Self { persisted })
     }

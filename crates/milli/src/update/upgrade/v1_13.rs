@@ -1,4 +1,4 @@
-use heed::RwTxn;
+use zerodb_typed::RwTxn;
 
 use super::{UpgradeIndex, UpgradeParams};
 use crate::database_stats::DatabaseStats;

@@ -8,9 +8,9 @@ use actix_web::HttpResponse;
 use byte_unit::Byte;
 use index_scheduler::IndexScheduler;
 use meilisearch_types::error::ResponseError;
-use meilisearch_types::heed::CompactionOption;
 use meilisearch_types::keys::actions;
 use meilisearch_types::tasks::Status;
+use meilisearch_types::zerodb_typed::{CompactionOption, CopyToFile};
 use serde::{Deserialize, Serialize};
 use tempfile::TempPath;
 use tracing::{error, info};
@@ -157,15 +157,17 @@ fn execute_task_queue_compaction(
     index_scheduler: &IndexScheduler,
 ) -> index_scheduler::Result<(u64, u64)> {
     let tasks_path = index_scheduler.env.path();
-    let src_path = tasks_path.join("data.mdb");
+    let src_path = tasks_path.join(meilisearch_types::milli::constants::DATA_FILE_NAME);
     let pre_size = std::fs::metadata(&src_path)?.len();
 
-    let dest_path = TempPath::try_from_path(tasks_path.join("data.mdb.cpy"))?;
+    let dest_path = TempPath::try_from_path(
+        tasks_path.join(meilisearch_types::milli::constants::DATA_FILE_COPY_NAME),
+    )?;
     let dest_file = File::create(&dest_path)?;
     let mut dest_file = tempfile::NamedTempFile::from_parts(dest_file, dest_path);
 
-    index_scheduler.env.copy_to_file(dest_file.as_file_mut(), CompactionOption::Enabled)?;
-    // reset the file position as specified in the heed documentation
+    index_scheduler.env.copy_to_open_file(dest_file.as_file_mut(), CompactionOption::Enabled)?;
+    // reset the file position: the copy leaves it at the end of the file
     dest_file.seek(SeekFrom::Start(0))?;
 
     let file = dest_file.persist(&src_path)?;

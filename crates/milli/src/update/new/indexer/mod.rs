@@ -4,6 +4,7 @@ use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, RwLock};
 use std::thread::{self, Builder};
+use zerodb_typed::TxnRead;
 
 use big_s::S;
 use document_changes::{DocumentChanges, IndexingContext};
@@ -12,8 +13,6 @@ pub use document_operation::{IndexOperations, Payload, PayloadStats};
 pub use document_updater::{DocumentUpdateChanges, DocumentUpdater};
 use fst::{IntoStreamer, Streamer as _};
 use hashbrown::HashMap;
-use heed::types::{Bytes, DecodeIgnore, Str, Unit};
-use heed::{BytesDecode, Database, RoTxn, RwTxn};
 pub use mini_string::MiniString;
 pub use partial_dump::PartialDump;
 pub use post_processing::recompute_word_fst_from_word_docids_database;
@@ -23,14 +22,16 @@ pub use update_by_function::UpdateByFunction;
 pub use word_delta::WordDelta;
 use write::{build_vectors, write_to_db};
 pub use write::{update_index, ChannelCongestion};
+use zerodb_typed::types::{Bytes, DecodeIgnore, Str, Unit};
+use zerodb_typed::{BytesDecode, Database, RoTxn, RwTxn};
 
 use super::channel::*;
 use super::thread_local::ThreadLocal;
+use crate::codec::StrBEU16Codec;
 use crate::constants::{RESERVED_GEOJSON_FIELD_NAME, RESERVED_GEO_FIELD_NAME};
 use crate::disabled_typos_terms::DisabledTyposTerms;
 use crate::documents::PrimaryKey;
 use crate::fields_ids_map::metadata::{FieldIdMapWithMetadata, MetadataBuilder};
-use crate::heed_codec::StrBEU16Codec;
 use crate::index::PrefixSearch;
 use crate::progress::{AtomicDatabaseStep, EmbedderStats, Progress};
 use crate::proximity::ProximityPrecision;
@@ -475,7 +476,7 @@ where
 
 fn vector_stores_from_embedder_actions<'indexer>(
     index: &Index,
-    rtxn: &RoTxn,
+    rtxn: &impl TxnRead,
     embedder_actions: &'indexer BTreeMap<String, EmbedderAction>,
     embedders: &'indexer RuntimeEmbedders,
     index_embedder_category_ids: &'indexer std::collections::HashMap<String, u8>,
@@ -682,7 +683,7 @@ where
 }
 
 pub fn extract_numbers_from_words_fst(
-    rtxn: &RoTxn<'_>,
+    rtxn: &impl TxnRead,
     index: &Index,
     disabled_typos_terms: &DisabledTyposTerms,
 ) -> Result<BTreeSet<String>> {
@@ -702,7 +703,7 @@ pub fn extract_numbers_from_words_fst(
 }
 
 pub fn extract_numbers_from_non_exact_searchable_attributes(
-    rtxn: &RoTxn<'_>,
+    rtxn: &impl TxnRead,
     index: &Index,
     exact_attributes: &FieldIdMapWithMetadata,
     disabled_typos_terms: &DisabledTyposTerms,
@@ -847,8 +848,7 @@ where
             for id in remove_from_everywhere.iter().copied() {
                 let mut iter = database.prefix_iter_mut(wtxn, &id.to_be_bytes())?;
                 while iter.next().transpose()?.is_some() {
-                    // safety: We don't keep any reference to the database.
-                    unsafe { iter.del_current()? };
+                    iter.del_current()?;
                 }
             }
 
@@ -874,8 +874,7 @@ where
             for id in remove_from_facet_search.iter().copied() {
                 let mut iter = database.prefix_iter_mut(wtxn, &id.to_be_bytes())?;
                 while iter.next().transpose()?.is_some() {
-                    // safety: We don't keep any reference to the database.
-                    unsafe { iter.del_current()? };
+                    iter.del_current()?;
                 }
             }
 
@@ -908,8 +907,7 @@ where
                     // The first two bytes corresponds to the field ID
                     // while the third byte corresponds to the level.
                     if key.get(2).copied() != Some(0) {
-                        // safety: We don't keep any reference to the database.
-                        unsafe { iter.del_current()? };
+                        iter.del_current()?;
                     }
                 }
             }
@@ -1066,7 +1064,7 @@ fn fetch_keys_to_delete_in_parallel(
     // We generate enough read transactions for each thread.
     let rtxns = iter::repeat_with(|| index.env.nested_read_txn(wtxn))
         .take(bounds.len().saturating_sub(1))
-        .collect::<heed::Result<Vec<_>>>()?;
+        .collect::<zerodb_typed::Result<Vec<_>>>()?;
 
     // Run parallel fetching directly in the current rayon threadpool
     let results = rtxns
@@ -1084,8 +1082,8 @@ fn fetch_keys_to_delete_in_parallel(
             let iter = database.remap_types::<Bytes, DecodeIgnore>().range(&rtxn, &bound);
             for result in iter? {
                 let (key_bytes, ()) = result?;
-                let (_word, fid) =
-                    StrBEU16Codec::bytes_decode(key_bytes).map_err(heed::Error::Decoding)?;
+                let (_word, fid) = StrBEU16Codec::bytes_decode(key_bytes)
+                    .map_err(zerodb_typed::Error::Decoding)?;
 
                 if fids_to_delete.contains(&fid) {
                     keys_to_delete.push(key_bytes.to_vec().into_boxed_slice());
@@ -1143,8 +1141,7 @@ fn delete_old_fid_word_count_docids(
         let mut iter = db.prefix_iter_mut(wtxn, &(fid_to_delete, 0))?;
         while let Some(((fid, _word_count), ())) = iter.next().transpose()? {
             debug_assert_eq!(fid, fid_to_delete);
-            // safety: We don't keep any references to the data.
-            unsafe { iter.del_current()? };
+            iter.del_current()?;
         }
     }
 

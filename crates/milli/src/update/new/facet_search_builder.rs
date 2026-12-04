@@ -4,13 +4,13 @@ use std::collections::{BTreeSet, HashMap};
 use charabia::normalizer::NormalizerOption;
 use charabia::{Language, Normalize, StrDetection, Token};
 use grenad::Sorter;
-use heed::types::{Bytes, SerdeJson};
-use heed::{BytesDecode, BytesEncode, RoTxn, RwTxn};
+use zerodb_typed::types::{Bytes, SerdeJson};
+use zerodb_typed::{BytesDecode, BytesEncode, RoTxn, RwTxn};
 
 use super::fst_merger_builder::FstMergerBuilder;
 use super::KvReaderDelAdd;
 use crate::attribute_patterns::PatternMatch;
-use crate::heed_codec::facet::FacetGroupKey;
+use crate::codec::facet::FacetGroupKey;
 use crate::update::del_add::{DelAdd, KvWriterDelAdd};
 use crate::update::{create_sorter, MergeDeladdBtreesetString};
 use crate::{
@@ -84,12 +84,12 @@ impl<'indexer> FacetSearchBuilder<'indexer> {
         // as the facet string is the same, we can put the deletion and addition in the same obkv.
         self.buffer.clear();
         let mut obkv = KvWriterDelAdd::new(&mut self.buffer);
-        let val = SerdeJson::bytes_encode(&set).map_err(heed::Error::Encoding)?;
+        let val = SerdeJson::bytes_encode(&set).map_err(zerodb_typed::Error::Encoding)?;
         obkv.insert(deladd, val)?;
         obkv.finish()?;
 
         let key: (u16, &str) = (field_id, hyper_normalized_value.as_ref());
-        let key_bytes = BEU16StrCodec::bytes_encode(&key).map_err(heed::Error::Encoding)?;
+        let key_bytes = BEU16StrCodec::bytes_encode(&key).map_err(zerodb_typed::Error::Encoding)?;
         self.normalized_facet_string_docids_sorter.insert(key_bytes, &self.buffer)?;
 
         Ok(())
@@ -147,7 +147,7 @@ impl<'indexer> FacetSearchBuilder<'indexer> {
         let mut fst_merger_builder: Option<FstMergerBuilder> = None;
         while let Some((key, deladd)) = merger_iter.next()? {
             let (field_id, normalized_facet_string) =
-                BEU16StrCodec::bytes_decode(key).map_err(heed::Error::Encoding)?;
+                BEU16StrCodec::bytes_decode(key).map_err(zerodb_typed::Error::Encoding)?;
 
             if current_field_id != Some(field_id) {
                 if let (Some(current_field_id), Some(fst_merger_builder)) =
@@ -185,7 +185,7 @@ impl<'indexer> FacetSearchBuilder<'indexer> {
                     }
                     let key = (field_id, normalized_facet_string);
                     let key_bytes =
-                        BEU16StrCodec::bytes_encode(&key).map_err(heed::Error::Encoding)?;
+                        BEU16StrCodec::bytes_encode(&key).map_err(zerodb_typed::Error::Encoding)?;
                     database.put(wtxn, &key_bytes, &value)?;
                 }
                 Operation::Delete => {
@@ -201,7 +201,7 @@ impl<'indexer> FacetSearchBuilder<'indexer> {
                     }
                     let key = (field_id, normalized_facet_string);
                     let key_bytes =
-                        BEU16StrCodec::bytes_encode(&key).map_err(heed::Error::Encoding)?;
+                        BEU16StrCodec::bytes_encode(&key).map_err(zerodb_typed::Error::Encoding)?;
                     database.delete(wtxn, &key_bytes)?;
                 }
                 Operation::Ignore => (),
@@ -227,20 +227,23 @@ fn merge_btreesets(
     add: Option<&[u8]>,
 ) -> Result<Operation> {
     let mut result: BTreeSet<String> = match current {
-        Some(current) => SerdeJson::bytes_decode(current).map_err(heed::Error::Encoding)?,
+        Some(current) => SerdeJson::bytes_decode(current).map_err(zerodb_typed::Error::Encoding)?,
         None => BTreeSet::new(),
     };
     if let Some(del) = del {
-        let del: BTreeSet<String> = SerdeJson::bytes_decode(del).map_err(heed::Error::Encoding)?;
+        let del: BTreeSet<String> =
+            SerdeJson::bytes_decode(del).map_err(zerodb_typed::Error::Encoding)?;
         result = result.difference(&del).cloned().collect();
     }
     if let Some(add) = add {
-        let add: BTreeSet<String> = SerdeJson::bytes_decode(add).map_err(heed::Error::Encoding)?;
+        let add: BTreeSet<String> =
+            SerdeJson::bytes_decode(add).map_err(zerodb_typed::Error::Encoding)?;
         result.extend(add);
     }
 
     // TODO remove allocation
-    let result = SerdeJson::bytes_encode(&result).map_err(heed::Error::Encoding)?.into_owned();
+    let result =
+        SerdeJson::bytes_encode(&result).map_err(zerodb_typed::Error::Encoding)?.into_owned();
     if Some(result.as_ref()) == current {
         Ok(Operation::Ignore)
     } else if result.is_empty() {

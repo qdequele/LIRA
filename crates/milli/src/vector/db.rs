@@ -1,12 +1,13 @@
 //! Module containing types and methods to store meta-information about the embedders and fragments
 
 use std::borrow::Cow;
+use zerodb_typed::TxnRead;
 
 use byteorder::{BigEndian, ReadBytesExt, WriteBytesExt};
-use heed::types::{Bytes, SerdeJson, Str, U8};
-use heed::{BytesDecode, BytesEncode, Database, RoTxn, RwTxn, Unspecified};
 use roaring::RoaringBitmap;
 use serde::{Deserialize, Serialize};
+use zerodb_typed::types::{Bytes, SerdeJson, Str, U8};
+use zerodb_typed::{BytesDecode, BytesEncode, Database, RwTxn, Unspecified};
 
 use crate::vector::settings::RemoveFragments;
 use crate::vector::EmbeddingConfig;
@@ -92,8 +93,8 @@ pub struct FragmentConfig {
 }
 
 pub struct IndexEmbeddingConfigs {
-    main: Database<'static, Unspecified, Unspecified>,
-    embedder_info: Database<'static, Str, Unspecified>,
+    main: Database<Unspecified, Unspecified>,
+    embedder_info: Database<Str, Unspecified>,
 }
 
 #[derive(Debug)]
@@ -103,7 +104,7 @@ pub struct EmbedderInfo {
 }
 
 impl EmbedderInfo {
-    pub fn to_bytes(&self) -> Result<Cow<'_, [u8]>, heed::BoxedError> {
+    pub fn to_bytes(&self) -> Result<Cow<'_, [u8]>, zerodb_typed::BoxedError> {
         EmbedderInfoCodec::bytes_encode(self)
     }
 }
@@ -317,16 +318,16 @@ impl EmbeddingStatusDelta {
 
 struct EmbedderInfoCodec;
 
-impl<'a> heed::BytesDecode<'a> for EmbedderInfoCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for EmbedderInfoCodec {
     type DItem = EmbedderInfo;
 
-    fn bytes_decode(mut bytes: &'a [u8]) -> Result<Self::DItem, heed::BoxedError> {
+    fn bytes_decode(mut bytes: &'a [u8]) -> Result<Self::DItem, zerodb_typed::BoxedError> {
         let embedder_id = bytes.read_u8()?;
 
         let user_provided = {
             let bitmap_size = bytes.read_u32::<BigEndian>()?;
             let bitmap_bytes = bytes.split_off(..bitmap_size as usize).ok_or_else(|| {
-                heed::Error::Decoding(Box::new(std::io::Error::new(
+                zerodb_typed::Error::Decoding(Box::new(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "`user_provided` bitmap size does not match the serialized size",
                 )))
@@ -338,7 +339,7 @@ impl<'a> heed::BytesDecode<'a> for EmbedderInfoCodec {
             let bitmap_size = bytes.read_u32::<BigEndian>()?;
             let bitmap_bytes =
                 bytes.split_off(..bitmap_size as usize).ok_or_else(|| {
-                heed::Error::Decoding(Box::new(std::io::Error::new(
+                zerodb_typed::Error::Decoding(Box::new(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "`skip_regenerate_different_from_user_provided` bitmap size does not match the serialized size",
                 )))
@@ -349,7 +350,7 @@ impl<'a> heed::BytesDecode<'a> for EmbedderInfoCodec {
         let render_failure = {
             let bitmap_size = bytes.read_u32::<BigEndian>()?;
             let bitmap_bytes = bytes.split_off(..bitmap_size as usize).ok_or_else(|| {
-                heed::Error::Decoding(Box::new(std::io::Error::new(
+                zerodb_typed::Error::Decoding(Box::new(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "`render_failure` bitmap size does not match the serialized size",
                 )))
@@ -360,7 +361,7 @@ impl<'a> heed::BytesDecode<'a> for EmbedderInfoCodec {
         let embed_failure = {
             let bitmap_size = bytes.read_u32::<BigEndian>()?;
             let bitmap_bytes = bytes.split_off(..bitmap_size as usize).ok_or_else(|| {
-                heed::Error::Decoding(Box::new(std::io::Error::new(
+                zerodb_typed::Error::Decoding(Box::new(std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     "`embed_failure` bitmap size does not match the serialized size",
                 )))
@@ -380,10 +381,10 @@ impl<'a> heed::BytesDecode<'a> for EmbedderInfoCodec {
     }
 }
 
-impl<'a> heed::BytesEncode<'a> for EmbedderInfoCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for EmbedderInfoCodec {
     type EItem = EmbedderInfo;
 
-    fn bytes_encode(item: &'a Self::EItem) -> Result<Cow<'a, [u8]>, heed::BoxedError> {
+    fn bytes_encode(item: &'a Self::EItem) -> Result<Cow<'a, [u8]>, zerodb_typed::BoxedError> {
         let EmbedderInfo {
             embedder_id,
             embedding_status:
@@ -457,10 +458,10 @@ impl<'a> heed::BytesEncode<'a> for EmbedderInfoCodec {
 /// deprecated since v1.59.0
 struct LegacyEmbedderInfoCodec;
 
-impl<'a> heed::BytesDecode<'a> for LegacyEmbedderInfoCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for LegacyEmbedderInfoCodec {
     type DItem = EmbedderInfo;
 
-    fn bytes_decode(mut bytes: &'a [u8]) -> Result<Self::DItem, heed::BoxedError> {
+    fn bytes_decode(mut bytes: &'a [u8]) -> Result<Self::DItem, zerodb_typed::BoxedError> {
         let embedder_id = bytes.read_u8()?;
         // Support all version that didn't store the embedding status
         if bytes.is_empty() {
@@ -484,10 +485,10 @@ impl<'a> heed::BytesDecode<'a> for LegacyEmbedderInfoCodec {
     }
 }
 
-impl<'a> heed::BytesEncode<'a> for LegacyEmbedderInfoCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for LegacyEmbedderInfoCodec {
     type EItem = EmbedderInfo;
 
-    fn bytes_encode(item: &'a Self::EItem) -> Result<Cow<'a, [u8]>, heed::BoxedError> {
+    fn bytes_encode(item: &'a Self::EItem) -> Result<Cow<'a, [u8]>, zerodb_typed::BoxedError> {
         let first_bitmap_size =
             CboRoaringBitmapCodec::serialized_size(&item.embedding_status.user_provided);
         let second_bitmap_size = CboRoaringBitmapCodec::serialized_size(
@@ -511,8 +512,8 @@ impl<'a> heed::BytesEncode<'a> for LegacyEmbedderInfoCodec {
 
 impl IndexEmbeddingConfigs {
     pub(crate) fn new(
-        main: Database<'static, Unspecified, Unspecified>,
-        embedder_info: Database<'static, Unspecified, Unspecified>,
+        main: Database<Unspecified, Unspecified>,
+        embedder_info: Database<Unspecified, Unspecified>,
     ) -> Self {
         Self { main, embedder_info: embedder_info.remap_types() }
     }
@@ -521,7 +522,7 @@ impl IndexEmbeddingConfigs {
         &self,
         wtxn: &mut RwTxn<'_>,
         configs: Vec<IndexEmbeddingConfig>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<Vec<IndexEmbeddingConfig>>>().put(
             wtxn,
             crate::index::main_key::EMBEDDING_CONFIGS,
@@ -529,11 +530,17 @@ impl IndexEmbeddingConfigs {
         )
     }
 
-    pub(crate) fn delete_embedding_configs(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_embedding_configs(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, crate::index::main_key::EMBEDDING_CONFIGS)
     }
 
-    pub fn embedding_configs(&self, rtxn: &RoTxn<'_>) -> heed::Result<Vec<IndexEmbeddingConfig>> {
+    pub fn embedding_configs(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Vec<IndexEmbeddingConfig>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<Vec<IndexEmbeddingConfig>>>()
@@ -541,7 +548,7 @@ impl IndexEmbeddingConfigs {
             .unwrap_or_default())
     }
 
-    pub fn embedder_id(&self, rtxn: &RoTxn<'_>, name: &str) -> heed::Result<Option<u8>> {
+    pub fn embedder_id(&self, rtxn: &impl TxnRead, name: &str) -> zerodb_typed::Result<Option<u8>> {
         self.embedder_info.remap_data_type::<U8>().get(rtxn, name)
     }
 
@@ -550,7 +557,7 @@ impl IndexEmbeddingConfigs {
         wtxn: &mut RwTxn<'_>,
         name: &str,
         embedder_id: u8,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         let info = EmbedderInfo { embedder_id, embedding_status: EmbeddingStatus::new() };
         self.put_embedder_info(wtxn, name, &info)
     }
@@ -594,9 +601,9 @@ impl IndexEmbeddingConfigs {
 
     pub fn embedder_info(
         &self,
-        rtxn: &RoTxn<'_>,
+        rtxn: &impl TxnRead,
         name: &str,
-    ) -> heed::Result<Option<EmbedderInfo>> {
+    ) -> zerodb_typed::Result<Option<EmbedderInfo>> {
         if self.use_legacy_embedder_info_codec(rtxn)? {
             self.embedder_info.remap_types::<Str, LegacyEmbedderInfoCodec>().get(rtxn, name)
         } else {
@@ -605,7 +612,7 @@ impl IndexEmbeddingConfigs {
     }
 
     /// Clear the list of docids that are `user_provided` or `must_regenerate` across all embedders.
-    pub fn clear_embedder_info_docids(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<()> {
+    pub fn clear_embedder_info_docids(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<()> {
         if self.use_legacy_embedder_info_codec(wtxn)? {
             let mut it =
                 self.embedder_info.remap_types::<Str, LegacyEmbedderInfoCodec>().iter_mut(wtxn)?;
@@ -613,16 +620,13 @@ impl IndexEmbeddingConfigs {
             while let Some(res) = it.next() {
                 let (embedder_name, info) = res?;
                 let embedder_name = embedder_name.to_owned();
-                // SAFETY: we copied the `embedder_name` so are not using the reference while using put
-                unsafe {
-                    it.put_current(
-                        &embedder_name,
-                        &EmbedderInfo {
-                            embedder_id: info.embedder_id,
-                            embedding_status: EmbeddingStatus::new(),
-                        },
-                    )?;
-                }
+                it.put_current(
+                    &embedder_name,
+                    &EmbedderInfo {
+                        embedder_id: info.embedder_id,
+                        embedding_status: EmbeddingStatus::new(),
+                    },
+                )?;
             }
         } else {
             let mut it =
@@ -631,16 +635,13 @@ impl IndexEmbeddingConfigs {
             while let Some(res) = it.next() {
                 let (embedder_name, info) = res?;
                 let embedder_name = embedder_name.to_owned();
-                // SAFETY: we copied the `embedder_name` so are not using the reference while using put
-                unsafe {
-                    it.put_current(
-                        &embedder_name,
-                        &EmbedderInfo {
-                            embedder_id: info.embedder_id,
-                            embedding_status: EmbeddingStatus::new(),
-                        },
-                    )?;
-                }
+                it.put_current(
+                    &embedder_name,
+                    &EmbedderInfo {
+                        embedder_id: info.embedder_id,
+                        embedding_status: EmbeddingStatus::new(),
+                    },
+                )?;
             }
         };
         Ok(())
@@ -648,8 +649,9 @@ impl IndexEmbeddingConfigs {
 
     pub fn iter_embedder_info<'a>(
         &self,
-        rtxn: &'a RoTxn<'_>,
-    ) -> heed::Result<impl Iterator<Item = heed::Result<(&'a str, EmbedderInfo)>>> {
+        rtxn: &'a impl TxnRead,
+    ) -> zerodb_typed::Result<impl Iterator<Item = zerodb_typed::Result<(&'a str, EmbedderInfo)>>>
+    {
         if self.use_legacy_embedder_info_codec(rtxn)? {
             self.embedder_info
                 .remap_types::<Str, LegacyEmbedderInfoCodec>()
@@ -665,8 +667,8 @@ impl IndexEmbeddingConfigs {
 
     pub fn iter_embedder_id<'a>(
         &self,
-        rtxn: &'a RoTxn<'_>,
-    ) -> heed::Result<impl Iterator<Item = heed::Result<(&'a str, u8)>>> {
+        rtxn: &'a impl TxnRead,
+    ) -> zerodb_typed::Result<impl Iterator<Item = zerodb_typed::Result<(&'a str, u8)>>> {
         self.embedder_info.remap_data_type::<U8>().iter(rtxn)
     }
 
@@ -674,7 +676,7 @@ impl IndexEmbeddingConfigs {
         &self,
         wtxn: &mut RwTxn<'_>,
         name: &str,
-    ) -> heed::Result<Option<EmbedderInfo>> {
+    ) -> zerodb_typed::Result<Option<EmbedderInfo>> {
         let info = self.embedder_info(wtxn, name)?;
         self.embedder_info.delete(wtxn, name)?;
         Ok(info)
@@ -685,7 +687,7 @@ impl IndexEmbeddingConfigs {
         wtxn: &mut RwTxn<'_>,
         name: &str,
         info: &EmbedderInfo,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         if self.use_legacy_embedder_info_codec(wtxn)? {
             self.embedder_info.remap_types::<Str, LegacyEmbedderInfoCodec>().put(wtxn, name, info)
         } else {
@@ -693,10 +695,10 @@ impl IndexEmbeddingConfigs {
         }
     }
 
-    fn use_legacy_embedder_info_codec(&self, rtxn: &RoTxn<'_>) -> heed::Result<bool> {
+    fn use_legacy_embedder_info_codec(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<bool> {
         Ok(self
             .main
-            .remap_types::<Str, crate::heed_codec::version::VersionCodec>()
+            .remap_types::<Str, crate::codec::version::VersionCodec>()
             .get(rtxn, crate::index::main_key::VERSION_KEY)?
             .is_none_or(|version| version < (1, 59, 0)))
     }
@@ -712,15 +714,12 @@ pub(crate) fn migrate_embedder_info_format(
     while let Some(result) = it.next() {
         let (embedder_name, value) = result?;
         let embedder_info =
-            LegacyEmbedderInfoCodec::bytes_decode(value).map_err(heed::Error::Decoding)?;
-        let embedder_info =
-            EmbedderInfoCodec::bytes_encode(&embedder_info).map_err(heed::Error::Encoding)?;
+            LegacyEmbedderInfoCodec::bytes_decode(value).map_err(zerodb_typed::Error::Decoding)?;
+        let embedder_info = EmbedderInfoCodec::bytes_encode(&embedder_info)
+            .map_err(zerodb_typed::Error::Encoding)?;
         let embedder_name = embedder_name.to_owned();
 
-        // SAFETY: we copied the `embedder_name` so are not using the reference while using put
-        unsafe {
-            it.put_current(&embedder_name, &embedder_info)?;
-        }
+        it.put_current(&embedder_name, &embedder_info)?;
     }
 
     Ok(())

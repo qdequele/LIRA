@@ -1,4 +1,4 @@
-use heed::RwTxn;
+use zerodb_typed::RwTxn;
 
 use crate::dynamic_search_rules::fields;
 use crate::progress::Progress;

@@ -6,7 +6,7 @@ use aweb::http::header;
 use aweb::rt::task::JoinError;
 use convert_case::Casing;
 use milli::cellulite;
-use milli::heed::{Error as HeedError, MdbError};
+use milli::zerodb_typed::{Error as StoreError, MdbError};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
@@ -1322,7 +1322,7 @@ impl ErrorCode for milli::Error {
                     cellulite::Error::BuildCanceled
                     | cellulite::Error::VersionMismatchOnBuild(_)
                     | cellulite::Error::DatabaseDoesntExists
-                    | cellulite::Error::Heed(_)
+                    | cellulite::Error::Store(_)
                     | cellulite::Error::InvalidGeometry(_)
                     | cellulite::Error::InternalDocIdMissing(_, _)
                     | cellulite::Error::CannotConvertLineToCell(_, _, _) => Code::Internal,
@@ -1350,16 +1350,14 @@ impl ErrorCode for tempfile::PersistError {
     }
 }
 
-impl ErrorCode for HeedError {
+impl ErrorCode for StoreError {
     fn error_code(&self) -> Code {
         match self {
-            HeedError::Mdb(MdbError::MapFull) => Code::DatabaseSizeLimitReached,
-            HeedError::Mdb(MdbError::Invalid) => Code::InvalidStoreFile,
-            HeedError::Io(e) => e.error_code(),
-            HeedError::Mdb(_)
-            | HeedError::Encoding(_)
-            | HeedError::Decoding(_)
-            | HeedError::EnvAlreadyOpened => Code::Internal,
+            StoreError::Mdb(MdbError::MapFull) => Code::DatabaseSizeLimitReached,
+            StoreError::Mdb(MdbError::Invalid) => Code::InvalidStoreFile,
+            StoreError::Io(e) => e.error_code(),
+            // ZeroDB's error is `#[non_exhaustive]`.
+            _ => Code::Internal,
         }
     }
 }

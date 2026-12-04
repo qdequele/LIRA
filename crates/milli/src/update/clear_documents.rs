@@ -1,6 +1,6 @@
-use heed::RwTxn;
 use roaring::RoaringBitmap;
 use time::OffsetDateTime;
+use zerodb_typed::RwTxn;
 
 use crate::database_stats::DatabaseStats;
 use crate::{FieldDistribution, Index, Result};

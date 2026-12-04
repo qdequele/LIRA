@@ -1,6 +1,6 @@
 use std::ops::Not as _;
 
-use heed::RwTxn;
+use zerodb_typed::RwTxn;
 
 use super::v1_37::{change_quantized_config, ConvertArroyToHannoy};
 use super::UpgradeIndex;

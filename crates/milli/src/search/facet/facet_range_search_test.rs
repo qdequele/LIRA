@@ -3,7 +3,7 @@ use std::ops::Bound;
 use roaring::RoaringBitmap;
 
 use super::facet_range_search::find_docids_of_facet_within_bounds;
-use crate::heed_codec::facet::{FacetGroupKeyCodec, OrderedF64Codec};
+use crate::codec::facet::{FacetGroupKeyCodec, OrderedF64Codec};
 use crate::milli_snap;
 use crate::search::facet::tests::{
     get_random_looking_index, get_random_looking_index_with_multiple_field_ids, get_simple_index,

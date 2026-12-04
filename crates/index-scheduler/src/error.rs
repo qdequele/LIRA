@@ -7,7 +7,7 @@ use meilisearch_types::milli::index::RollbackOutcome;
 use meilisearch_types::milli::DocumentId;
 use meilisearch_types::tasks::network::{ReceiveImportFinishedError, ReceiveTaskError};
 use meilisearch_types::tasks::{Kind, Status};
-use meilisearch_types::{heed, milli};
+use meilisearch_types::{milli, zerodb_typed};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -147,7 +147,7 @@ pub enum Error {
     #[error(transparent)]
     Dump(#[from] dump::Error),
     #[error(transparent)]
-    Heed(#[from] heed::Error),
+    Store(#[from] zerodb_typed::Error),
     #[error("{}", match .index_uid {
         Some(uid) if !uid.is_empty() => format!("Index `{}`: {error}", uid),
         _ => format!("{error}")
@@ -197,7 +197,7 @@ pub enum Error {
         package_version: (u32, u32, u32),
     },
     #[error(transparent)]
-    HeedTransaction(heed::Error),
+    StoreTransaction(zerodb_typed::Error),
 
     #[error("No network topology change task is currently enqueued or processing")]
     ImportTaskWithoutNetworkTask,
@@ -263,7 +263,7 @@ impl Error {
             | Error::S3XmlError(_)
             | Error::S3BucketError(_)
             | Error::Dump(_)
-            | Error::Heed(_)
+            | Error::Store(_)
             | Error::Milli { .. }
             | Error::ProcessBatchPanicked(_)
             | Error::FileStore(_)
@@ -286,7 +286,7 @@ impl Error {
             | Error::RollbackFailed { .. }
             | Error::ReceiveImportFinishedUnknownRemote(_)
             | Error::InvalidRemoteUrl { .. }
-            | Error::HeedTransaction(_) => false,
+            | Error::StoreTransaction(_) => false,
             #[cfg(test)]
             Error::PlannedFailure => false,
             Error::AuthenticationError(_) => false,
@@ -357,8 +357,8 @@ impl ErrorCode for Error {
             Error::Milli { error, .. } => error.error_code(),
             Error::ProcessBatchPanicked(_) => Code::Internal,
             Error::FromRemoteWhenExporting { .. } => Code::Internal,
-            Error::Heed(e) => e.error_code(),
-            Error::HeedTransaction(e) => e.error_code(),
+            Error::Store(e) => e.error_code(),
+            Error::StoreTransaction(e) => e.error_code(),
             Error::FileStore(e) => e.error_code(),
             Error::IoError(e) => e.error_code(),
             Error::Persist(e) => e.error_code(),

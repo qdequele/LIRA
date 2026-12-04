@@ -1,14 +1,14 @@
 use std::ops::Bound;
 
-use heed::types::{Bytes, DecodeIgnore};
-use heed::{BytesDecode as _, Database, RwTxn};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::{Bytes, DecodeIgnore};
+use zerodb_typed::{BytesDecode as _, Database, RwTxn};
 
-use crate::facet::FacetType;
-use crate::heed_codec::facet::{
+use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValue, FacetGroupValueCodec,
 };
-use crate::heed_codec::BytesRefCodec;
+use crate::codec::BytesRefCodec;
+use crate::facet::FacetType;
 use crate::search::facet::get_highest_level;
 use crate::update::valid_facet_value;
 use crate::{FieldId, Index, Result};
@@ -19,7 +19,7 @@ pub struct FacetsUpdateIncremental {
 }
 
 struct FacetsUpdateIncrementalInner {
-    db: Database<'static, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    db: Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     field_id: FieldId,
     group_size: u8,
     min_level_size: u8,
@@ -165,7 +165,7 @@ impl FacetsUpdateIncrementalInner {
                                     return Ok(());
                                 }
                                 // remove old left bound
-                                unsafe { parent_it.del_current()? };
+                                parent_it.del_current()?;
                                 drop(parent_it);
                                 changed_parents.push(FacetFieldIdChange {
                                     facet_value: child.facet_value.clone(),
@@ -408,7 +408,7 @@ impl FacetsUpdateIncrementalInner {
             let (k, _) = el?;
             to_delete.push(
                 FacetGroupKeyCodec::<BytesRefCodec>::bytes_decode(k)
-                    .map_err(heed::Error::Encoding)?
+                    .map_err(zerodb_typed::Error::Encoding)?
                     .into_owned(),
             );
         }
@@ -442,7 +442,7 @@ impl FacetsUpdateIncrementalInner {
             for _ in 0..self.group_size {
                 let (key_bytes, value_i) = groups_iter.next().unwrap()?;
                 let key_i = FacetGroupKeyCodec::<BytesRefCodec>::bytes_decode(key_bytes)
-                    .map_err(heed::Error::Encoding)?;
+                    .map_err(zerodb_typed::Error::Encoding)?;
 
                 if first_key.is_none() {
                     first_key = Some(key_i);
@@ -465,7 +465,7 @@ impl FacetsUpdateIncrementalInner {
             for _ in 0..nbr_leftover_elements {
                 let (key_bytes, value_i) = groups_iter.next().unwrap()?;
                 let key_i = FacetGroupKeyCodec::<BytesRefCodec>::bytes_decode(key_bytes)
-                    .map_err(heed::Error::Encoding)?;
+                    .map_err(zerodb_typed::Error::Encoding)?;
 
                 if first_key.is_none() {
                     first_key = Some(key_i);

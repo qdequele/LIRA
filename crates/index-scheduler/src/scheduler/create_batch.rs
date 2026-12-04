@@ -1,12 +1,12 @@
 use std::fmt;
 use std::io::ErrorKind;
 
-use meilisearch_types::heed::RoTxn;
 use meilisearch_types::index_uid::{AnyIndex, DsrIndex};
 use meilisearch_types::milli::update::{IndexDocumentsMethod, MissingDocumentPolicy};
 use meilisearch_types::settings::{Settings, Unchecked};
 use meilisearch_types::tasks::network::{DbTaskNetwork, NetworkTopologyState, Origin};
 use meilisearch_types::tasks::{BatchStopReason, Kind, KindWithContent, Status, Task};
+use meilisearch_types::zerodb_typed::RoTxn;
 use roaring::RoaringBitmap;
 use serde_json::Value;
 use uuid::Uuid;

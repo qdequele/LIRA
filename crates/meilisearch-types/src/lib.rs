@@ -34,7 +34,7 @@ pub mod webhooks;
 
 use crate::index_uid::{ForeignIndexUid, SourceFieldName, SourceIndexUid};
 pub use archive_ext::ArchiveExt;
-pub use milli::{heed, Index};
+pub use milli::{zerodb_typed, Index};
 use uuid::Uuid;
 pub use versioning::VERSION_FILE_NAME;
 

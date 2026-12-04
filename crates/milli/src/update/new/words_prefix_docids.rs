@@ -4,31 +4,31 @@ use std::iter;
 use std::num::NonZeroU32;
 
 use hashbrown::HashMap;
-use heed::types::{Bytes, DecodeIgnore};
-use heed::{Database, RwTxn};
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator, ParallelIterator as _};
 use roaring::MultiOps;
+use zerodb_typed::types::{Bytes, DecodeIgnore};
+use zerodb_typed::{Database, RwTxn};
 
-use crate::heed_codec::StrBEU16Codec;
+use crate::codec::StrBEU16Codec;
 use crate::update::new::indexer::MiniString;
 use crate::{CboRoaringBitmapCodec, Index, Result};
 
 struct WordPrefixDocids {
-    database: Database<'static, Bytes, CboRoaringBitmapCodec>,
-    prefix_database: Database<'static, Bytes, CboRoaringBitmapCodec>,
+    database: Database<Bytes, CboRoaringBitmapCodec>,
+    prefix_database: Database<Bytes, CboRoaringBitmapCodec>,
 }
 
 impl WordPrefixDocids {
     fn new(
-        database: Database<'static, Bytes, CboRoaringBitmapCodec>,
-        prefix_database: Database<'static, Bytes, CboRoaringBitmapCodec>,
+        database: Database<Bytes, CboRoaringBitmapCodec>,
+        prefix_database: Database<Bytes, CboRoaringBitmapCodec>,
     ) -> WordPrefixDocids {
         WordPrefixDocids { database, prefix_database }
     }
 
     fn execute(
         self,
-        wtxn: &mut heed::RwTxn,
+        wtxn: &mut zerodb_typed::RwTxn,
         prefix_to_compute: &BTreeSet<MiniString>,
         prefix_to_delete: &BTreeSet<MiniString>,
     ) -> Result<()> {
@@ -49,7 +49,7 @@ impl WordPrefixDocids {
         let thread_count = rayon::current_num_threads();
         let rtxns = iter::repeat_with(|| wtxn.nested_read_txn())
             .take(thread_count)
-            .collect::<heed::Result<Vec<_>>>()?;
+            .collect::<zerodb_typed::Result<Vec<_>>>()?;
 
         let outputs = rtxns
             .into_par_iter()
@@ -123,21 +123,21 @@ struct PrefixEntry {
 }
 
 struct WordPrefixIntegerDocids {
-    database: Database<'static, Bytes, CboRoaringBitmapCodec>,
-    prefix_database: Database<'static, Bytes, CboRoaringBitmapCodec>,
+    database: Database<Bytes, CboRoaringBitmapCodec>,
+    prefix_database: Database<Bytes, CboRoaringBitmapCodec>,
 }
 
 impl WordPrefixIntegerDocids {
     fn new(
-        database: Database<'static, Bytes, CboRoaringBitmapCodec>,
-        prefix_database: Database<'static, Bytes, CboRoaringBitmapCodec>,
+        database: Database<Bytes, CboRoaringBitmapCodec>,
+        prefix_database: Database<Bytes, CboRoaringBitmapCodec>,
     ) -> WordPrefixIntegerDocids {
         WordPrefixIntegerDocids { database, prefix_database }
     }
 
     fn execute(
         self,
-        wtxn: &mut heed::RwTxn,
+        wtxn: &mut zerodb_typed::RwTxn,
         prefix_to_compute: &BTreeSet<MiniString>,
         prefix_to_delete: &BTreeSet<MiniString>,
     ) -> Result<()> {
@@ -163,7 +163,7 @@ impl WordPrefixIntegerDocids {
         let thread_count = rayon::current_num_threads();
         let rtxns = iter::repeat_with(|| wtxn.nested_read_txn())
             .take(thread_count)
-            .collect::<heed::Result<Vec<_>>>()?;
+            .collect::<zerodb_typed::Result<Vec<_>>>()?;
 
         let outputs = rtxns
             .into_par_iter()
@@ -289,8 +289,7 @@ fn delete_prefixes(
             .remap_data_type::<DecodeIgnore>()
             .prefix_iter_mut(wtxn, prefix.as_bytes())?;
         while iter.next().transpose()?.is_some() {
-            // safety: we do not keep a reference on database entries.
-            unsafe { iter.del_current()? };
+            iter.del_current()?;
         }
     }
 

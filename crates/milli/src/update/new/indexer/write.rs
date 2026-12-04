@@ -3,9 +3,9 @@ use std::sync::atomic::AtomicBool;
 
 use bstr::ByteSlice as _;
 use hashbrown::HashMap;
-use heed::RwTxn;
 use rand::SeedableRng as _;
 use time::OffsetDateTime;
+use zerodb_typed::RwTxn;
 
 use super::super::channel::*;
 use crate::database_stats::DatabaseStats;

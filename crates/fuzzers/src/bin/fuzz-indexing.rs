@@ -10,11 +10,11 @@ use either::Either;
 use fuzzers::Operation;
 use http_client::policy::IpPolicy;
 use milli::documents::mmap_from_objects;
-use milli::heed::EnvOpenOptions;
 use milli::progress::Progress;
 use milli::update::new::indexer;
 use milli::update::{MissingDocumentPolicy, StaticIndexerConfig};
 use milli::vector::RuntimeEmbedders;
+use milli::zerodb_typed::EnvOpenOptions;
 use milli::{CreateOrOpen, Index, MustStopProcessing};
 use serde_json::Value;
 use tempfile::TempDir;
@@ -59,7 +59,7 @@ fn main() {
 
         let handle = std::thread::spawn(move || {
             let options = EnvOpenOptions::new();
-            let mut options = options.read_txn_without_tls();
+            let mut options = options;
             options.map_size(1024 * 1024 * 1024 * 1024);
             let tempdir = match opt.path {
                 Some(path) => TempDir::new_in(path).unwrap(),
@@ -159,19 +159,11 @@ fn main() {
                             .unwrap();
 
                             // after executing a batch we check if the database is corrupted
-                            let progress = Progress::quiet();
-                            let fields_ids_map = index.fields_ids_map(&wtxn).unwrap();
-                            let res = index
-                                .search(
-                                    &wtxn,
-                                    "test",
-                                    &fields_ids_map,
-                                    time::OffsetDateTime::now_utc(),
-                                    &progress,
-                                )
-                                .execute()
-                                .unwrap();
-                            index.documents(&wtxn, res.documents_ids).unwrap();
+                            // ZeroDB port: a search reads through a read transaction
+                            // only, and this batch is never committed, so the check
+                            // reads every document through the write transaction.
+                            let documents_ids = index.documents_ids(&wtxn).unwrap();
+                            index.documents(&wtxn, documents_ids).unwrap();
                             progression.fetch_add(1, Ordering::Relaxed);
                         }
                         wtxn.abort();
