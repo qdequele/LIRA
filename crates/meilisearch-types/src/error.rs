@@ -1356,10 +1356,8 @@ impl ErrorCode for HeedError {
             HeedError::Mdb(MdbError::MapFull) => Code::DatabaseSizeLimitReached,
             HeedError::Mdb(MdbError::Invalid) => Code::InvalidStoreFile,
             HeedError::Io(e) => e.error_code(),
-            HeedError::Mdb(_)
-            | HeedError::Encoding(_)
-            | HeedError::Decoding(_)
-            | HeedError::EnvAlreadyOpened => Code::Internal,
+            // ZeroDB's error is `#[non_exhaustive]`.
+            _ => Code::Internal,
         }
     }
 }

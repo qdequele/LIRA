@@ -1,5 +1,6 @@
 use meilisearch_types::heed::types::Str;
-use meilisearch_types::heed::{self, Database, DatabaseOpener, RoTxn, RwTxn, WithoutTls};
+use meilisearch_types::heed::TxnRead;
+use meilisearch_types::heed::{self, Database, RwTxn};
 use meilisearch_types::milli::heed_codec::version::VersionCodec;
 use meilisearch_types::versioning;
 
@@ -17,20 +18,20 @@ mod entry_name {
 }
 
 #[derive(Clone)]
-pub struct Versioning<'e> {
-    pub version: Database<'e, Str, VersionCodec>,
+pub struct Versioning {
+    pub version: Database<Str, VersionCodec>,
 }
 
-impl<'e> Versioning<'e> {
+impl Versioning {
     pub const fn nb_db() -> u32 {
         NUMBER_OF_DATABASES
     }
 
-    pub fn used_size(&self, rtxn: &RoTxn) -> Result<u64> {
+    pub fn used_size(&self, rtxn: &impl TxnRead) -> Result<u64> {
         Ok(self.version.stat(rtxn)?.non_free_page_size() as u64)
     }
 
-    pub fn get_version(&self, rtxn: &RoTxn) -> Result<Option<(u32, u32, u32)>, heed::Error> {
+    pub fn get_version(&self, rtxn: &impl TxnRead) -> Result<Option<(u32, u32, u32)>, heed::Error> {
         self.version.get(rtxn, entry_name::MAIN)
     }
 
@@ -51,16 +52,16 @@ impl<'e> Versioning<'e> {
 
     /// Return `Self` without checking anything about the version
     pub fn raw_new(
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::heed::Env,
+        wtxn: &mut RwTxn,
     ) -> Result<Self, heed::Error> {
-        let version = dbo.create_database(wtxn, Some(db_name::VERSION))?;
+        let version = Database::create(dbo, wtxn, Some(db_name::VERSION))?;
         Ok(Self { version })
     }
 
     pub(crate) fn new(
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::heed::Env,
+        wtxn: &mut RwTxn,
         db_version: (u32, u32, u32),
     ) -> Result<Self> {
         let this = Self::raw_new(dbo, wtxn)?;
@@ -80,14 +81,5 @@ impl<'e> Versioning<'e> {
         this.set_current_version(wtxn)?;
 
         Ok(this)
-    }
-}
-
-impl<'e> meilisearch_types::heed::OnCommit for Versioning<'e> {
-    type Committed = Versioning<'static>;
-
-    fn on_commit(self, token: &heed::CommitToken) -> Self::Committed {
-        let Self { version } = self;
-        Versioning { version: version.on_commit(token) }
     }
 }

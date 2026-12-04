@@ -2,11 +2,11 @@ use std::ffi::OsStr;
 use std::fs;
 use std::sync::atomic::Ordering;
 
-use meilisearch_types::heed::{CommitOrAbort, CompactionOption};
+use meilisearch_types::heed::{CompactionOption, CopyToFile};
 use meilisearch_types::index_uid::AnyIndex;
 use meilisearch_types::milli::progress::{Progress, VariableNameStep};
 use meilisearch_types::tasks::{Status, Task};
-use meilisearch_types::{compression, VERSION_FILE_NAME};
+use meilisearch_types::{compression, milli, VERSION_FILE_NAME};
 
 use crate::heed::EnvOpenOptions;
 use crate::processing::{AtomicUpdateFileStep, SnapshotCreationProgress};
@@ -24,7 +24,7 @@ unsafe fn remove_tasks(
     index_base_map_size: usize,
 ) -> Result<()> {
     let env_options = EnvOpenOptions::new();
-    let mut env_options = env_options.read_txn_without_tls();
+    let mut env_options = env_options;
     // heed rejects a map_size that isn't a multiple of the system page size —
     // on platforms with a larger page size (e.g. Windows, 4096B) an unclamped
     // value here makes snapshot creation fail.
@@ -32,9 +32,10 @@ unsafe fn remove_tasks(
         .max_dbs(TaskQueue::nb_db())
         .map_size(clamp_to_page_size(index_base_map_size))
         .open(dst)?;
-    let wtxn = env.write_txn()?;
-    env.create_databases_and_commit(wtxn, |dbo, wtxn| -> Result<_> {
-        let task_queue = TaskQueue::new(dbo, wtxn)?;
+    let mut wtxn = env.write_txn()?;
+    {
+        let wtxn = &mut wtxn;
+        let task_queue = TaskQueue::new(&env, wtxn)?;
 
         // Destructuring to ensure the code below gets updated if a database gets added in the future.
         let TaskQueue {
@@ -80,10 +81,8 @@ unsafe fn remove_tasks(
                 finished_at.put(wtxn, &timestamp, &tasks)?;
             }
         }
-
-        Ok(CommitOrAbort::<_, ()>::Commit(()))
-    })?
-    .unwrap_commit();
+    }
+    wtxn.commit()?;
 
     Ok(())
 }
@@ -141,7 +140,8 @@ impl IndexScheduler {
         progress.update_progress(SnapshotCreationProgress::SnapshotTheIndexScheduler);
         let dst = temp_snapshot_dir.path().join("tasks");
         fs::create_dir_all(&dst)?;
-        self.env.copy_to_path(dst.join("data.mdb"), CompactionOption::Enabled)?;
+        self.env
+            .copy_to_file(dst.join(milli::constants::DATA_FILE_NAME), CompactionOption::Enabled)?;
 
         // 2.2 Remove the current snapshot tasks
         //
@@ -211,7 +211,7 @@ impl IndexScheduler {
             let dst = temp_snapshot_dir.path().join("indexes").join(uuid.to_string());
             fs::create_dir_all(&dst)?;
             index
-                .copy_to_path(dst.join("data.mdb"), CompactionOption::Enabled)
+                .copy_to_path(dst.join(milli::constants::DATA_FILE_NAME), CompactionOption::Enabled)
                 .map_err(|e| Error::from_milli(e, Some(name.uid().to_string())))?;
         }
 
@@ -221,7 +221,9 @@ impl IndexScheduler {
         progress.update_progress(SnapshotCreationProgress::SnapshotTheApiKeys);
         let dst = temp_snapshot_dir.path().join("auth");
         fs::create_dir_all(&dst)?;
-        self.scheduler.auth_env.copy_to_path(dst.join("data.mdb"), CompactionOption::Enabled)?;
+        self.scheduler
+            .auth_env
+            .copy_to_file(dst.join(milli::constants::DATA_FILE_NAME), CompactionOption::Enabled)?;
 
         // 5. Copy and tarball the flat snapshot
         progress.update_progress(SnapshotCreationProgress::CreateTheTarball);

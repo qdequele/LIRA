@@ -1,3 +1,4 @@
+use meilisearch_types::heed::TxnRead;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -5,7 +6,7 @@ use std::{fs, thread};
 
 use meilisearch_types::features::RuntimeTogglableFeatures;
 use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::{Database, DatabaseOpener, RoTxn, RwTxn, WithoutTls};
+use meilisearch_types::heed::{Database, RoTxn, RwTxn};
 use meilisearch_types::index_uid::{AnyIndex, DsrIndex, UserIndex, RESERVED_UID_PREFIX};
 use meilisearch_types::milli::database_stats::DatabaseStats;
 use meilisearch_types::milli::index::RollbackOutcome;
@@ -58,17 +59,17 @@ mod db_name {
 /// - Transactions on the association database.
 /// - ClosingEvent signals emitted when closing an environment.
 #[derive(Clone)]
-pub struct IndexMapper<'e> {
+pub struct IndexMapper {
     /// Keep track of the opened indexes. Used mainly by the index resolver.
     index_map: Arc<RwLock<IndexMap>>,
 
     /// Map an index name with an index uuid currently available on disk.
-    index_mapping: Database<'e, Str, UuidCodec>,
+    index_mapping: Database<Str, UuidCodec>,
     /// Map an index UUID with the cached stats associated to the index.
     ///
     /// Using an UUID forces to use the index_mapping table to recover the index behind a name, ensuring
     /// consistency wrt index swapping.
-    index_stats: Database<'e, UuidCodec, SerdeJson<IndexStats>>,
+    index_stats: Database<UuidCodec, SerdeJson<IndexStats>>,
 
     /// Path to the folder where the LMDB environments of each index are.
     base_path: PathBuf,
@@ -151,7 +152,7 @@ impl IndexStats {
     /// # Parameters
     ///
     /// - rtxn: a RO transaction for the index, obtained from `Index::read_txn()`.
-    pub fn new(index: &Index, rtxn: &RoTxn) -> milli::Result<Self> {
+    pub fn new(index: &Index, rtxn: &impl TxnRead) -> milli::Result<Self> {
         let vector_store_stats = index.vector_store_stats(rtxn)?;
         let mut db_size = index.database_sizes(rtxn)?;
         db_size.sort_by(|_, left, _, right| left.cmp(right).reverse());
@@ -180,12 +181,12 @@ impl IndexStats {
     }
 }
 
-impl<'e> IndexMapper<'e> {
+impl IndexMapper {
     pub(crate) const fn nb_db() -> u32 {
         NUMBER_OF_DATABASES
     }
 
-    pub fn used_size(&self, rtxn: &RoTxn) -> Result<u64> {
+    pub fn used_size(&self, rtxn: &impl TxnRead) -> Result<u64> {
         let Self {
             index_map: _,
             index_mapping,
@@ -207,15 +208,15 @@ impl<'e> IndexMapper<'e> {
     }
 
     pub fn new(
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::heed::Env,
+        wtxn: &mut RwTxn,
         options: &IndexSchedulerOptions,
         budget: IndexBudget,
     ) -> Result<Self> {
         Ok(Self {
             index_map: Arc::new(RwLock::new(IndexMap::new(budget.index_count))),
-            index_mapping: dbo.create_database(wtxn, Some(db_name::INDEX_MAPPING))?,
-            index_stats: dbo.create_database(wtxn, Some(db_name::INDEX_STATS))?,
+            index_mapping: Database::create(dbo, wtxn, Some(db_name::INDEX_MAPPING))?,
+            index_stats: Database::create(dbo, wtxn, Some(db_name::INDEX_STATS))?,
             base_path: options.indexes_path.clone(),
             index_base_map_size: budget.map_size,
             index_growth_amount: options.index_growth_amount,
@@ -357,7 +358,7 @@ impl<'e> IndexMapper<'e> {
         Ok(())
     }
 
-    pub fn exists<'a>(&self, rtxn: &RoTxn, name: impl IndexUid<'a>) -> Result<bool> {
+    pub fn exists<'a>(&self, rtxn: &impl TxnRead, name: impl IndexUid<'a>) -> Result<bool> {
         let name = name.uid();
         Ok(self.index_mapping.get(rtxn, name)?.is_some())
     }
@@ -370,7 +371,7 @@ impl<'e> IndexMapper<'e> {
     ///
     /// - If the Index corresponding to the passed name is concurrently being deleted/resized or cannot be found in the
     ///   in memory hash map.
-    pub fn resize_index<'a>(&self, rtxn: &RoTxn, name: impl IndexUid<'a>) -> Result<()> {
+    pub fn resize_index<'a>(&self, rtxn: &impl TxnRead, name: impl IndexUid<'a>) -> Result<()> {
         let name = name.uid();
         let uuid = self
             .index_mapping
@@ -409,12 +410,12 @@ impl<'e> IndexMapper<'e> {
     }
 
     /// The number of indexes in the database
-    pub fn index_count<'a, I: IndexUid<'a>>(&self, rtxn: &'a RoTxn) -> Result<u64> {
+    pub fn index_count<'a, I: IndexUid<'a>>(&self, rtxn: &impl TxnRead) -> Result<u64> {
         I::count(self.index_mapping, rtxn)
     }
 
     /// Return an index, may open it if it wasn't already opened.
-    pub fn index<'a>(&self, rtxn: &RoTxn, name: impl IndexUid<'a>) -> Result<Index> {
+    pub fn index<'a>(&self, rtxn: &impl TxnRead, name: impl IndexUid<'a>) -> Result<Index> {
         let name = name.uid();
         if let Some((current_name, current_index)) =
             self.currently_updating_index.read().unwrap().as_ref()
@@ -507,8 +508,8 @@ impl<'e> IndexMapper<'e> {
 
     /// Returns the path of the index.
     ///
-    /// The folder located at this path is containing the data.mdb,
-    /// the lock.mdb and an optional data.mdb.cpy file.
+    /// The folder located at this path is containing the data file,
+    /// the lock file and an optional compacted copy of the data file.
     fn index_path_from_uuid(&self, uuid: Uuid) -> PathBuf {
         self.base_path.join(uuid.to_string())
     }
@@ -564,7 +565,7 @@ impl<'e> IndexMapper<'e> {
         }
 
         let index_path = self.index_path_from_uuid(uuid);
-        Index::rollback(milli::heed::EnvOpenOptions::new().read_txn_without_tls(), index_path, to)
+        Index::rollback(milli::heed::EnvOpenOptions::new(), index_path, to)
             .map_err(|err| crate::Error::from_milli(err, Some(name.to_string())))
     }
 
@@ -679,7 +680,7 @@ impl<'e> IndexMapper<'e> {
         Ok(())
     }
 
-    pub fn index_exists<'a>(&self, rtxn: &RoTxn, name: impl IndexUid<'a>) -> Result<bool> {
+    pub fn index_exists<'a>(&self, rtxn: &impl TxnRead, name: impl IndexUid<'a>) -> Result<bool> {
         Ok(self.index_mapping.get(rtxn, name.uid())?.is_some())
     }
 
@@ -696,37 +697,8 @@ impl<'e> IndexMapper<'e> {
     }
 }
 
-impl meilisearch_types::heed::OnCommit for IndexMapper<'_> {
-    type Committed = IndexMapper<'static>;
-
-    fn on_commit(self, token: &milli::heed::CommitToken) -> Self::Committed {
-        let Self {
-            index_map,
-            index_mapping,
-            index_stats,
-            base_path,
-            index_base_map_size,
-            index_growth_amount,
-            enable_mdb_writemap,
-            indexer_config,
-            currently_updating_index,
-        } = self;
-        IndexMapper {
-            index_map,
-            index_mapping: index_mapping.on_commit(token),
-            index_stats: index_stats.on_commit(token),
-            base_path,
-            index_base_map_size,
-            index_growth_amount,
-            enable_mdb_writemap,
-            indexer_config,
-            currently_updating_index,
-        }
-    }
-}
-
 pub trait IndexUid<'a>: Clone + Copy {
-    fn count(db: Database<Str, UuidCodec>, rtxn: &RoTxn) -> Result<u64>;
+    fn count(db: Database<Str, UuidCodec>, rtxn: &impl TxnRead) -> Result<u64>;
 
     fn try_from_uid(uid: &'a str) -> Result<Self>
     where
@@ -746,7 +718,7 @@ impl<'a> IndexUid<'a> for AnyIndex<'a> {
         AnyIndex::uid(self)
     }
 
-    fn count(db: Database<Str, UuidCodec>, rtxn: &RoTxn) -> Result<u64> {
+    fn count(db: Database<Str, UuidCodec>, rtxn: &impl TxnRead) -> Result<u64> {
         Ok(db.len(rtxn)?)
     }
 }
@@ -763,7 +735,7 @@ impl<'a> IndexUid<'a> for UserIndex<'a> {
         UserIndex::uid(self)
     }
 
-    fn count(db: Database<Str, UuidCodec>, rtxn: &RoTxn) -> Result<u64> {
+    fn count(db: Database<Str, UuidCodec>, rtxn: &impl TxnRead) -> Result<u64> {
         let reserved_index_count =
             db.prefix_iter(rtxn, RESERVED_UID_PREFIX)?.try_fold(0, |count, res| {
                 res?;
@@ -790,7 +762,7 @@ impl<'a> IndexUid<'a> for DsrIndex {
         Self::dsr_uid()
     }
 
-    fn count(db: Database<Str, UuidCodec>, rtxn: &RoTxn) -> Result<u64> {
+    fn count(db: Database<Str, UuidCodec>, rtxn: &impl TxnRead) -> Result<u64> {
         Ok(if db.get(rtxn, Self::dsr_uid())?.is_some() { 1 } else { 0 })
     }
 }

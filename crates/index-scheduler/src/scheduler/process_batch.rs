@@ -29,8 +29,8 @@ use crate::processing::{
 use crate::utils::{consecutive_ranges, swap_index_uid_in_task, ProcessingBatch};
 use crate::{Error, IndexScheduler, IndexUid, ModifiedTasks, Result, TaskId, BEI128};
 
-/// The name of the copy of the data.mdb file used during compaction.
-const DATA_MDB_COPY_NAME: &str = "data.mdb.cpy";
+/// The name of the copy of the data file used during compaction.
+const DATA_MDB_COPY_NAME: &str = milli::constants::DATA_FILE_COPY_NAME;
 
 #[derive(Debug, Default)]
 pub struct ProcessBatchInfo {
@@ -725,7 +725,7 @@ impl IndexScheduler {
             .set_currently_updating_index(Some((index_uid.uid().to_string(), index.clone())));
 
         progress.update_progress(IndexCompaction::CreateTemporaryFile);
-        let src_path = index.path().join("data.mdb");
+        let src_path = index.path().join(milli::constants::DATA_FILE_NAME);
         let pre_size = std::fs::metadata(&src_path)?.len();
 
         let dst_path = TempPath::try_from_path(index.path().join(DATA_MDB_COPY_NAME))?;

@@ -2,7 +2,7 @@ use std::sync::{Arc, RwLock};
 
 use meilisearch_types::features::{InstanceTogglableFeatures, RuntimeTogglableFeatures};
 use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::{Database, DatabaseOpener, RwTxn, WithoutTls};
+use meilisearch_types::heed::{Database, RwTxn};
 use meilisearch_types::network::route::Status;
 use meilisearch_types::network::{Network, RemoteAvailability};
 
@@ -22,8 +22,8 @@ mod db_keys {
 }
 
 #[derive(Clone)]
-pub(crate) struct FeatureData<'e> {
-    persisted: Database<'e, Str, SerdeJson<RuntimeTogglableFeatures>>,
+pub(crate) struct FeatureData {
+    persisted: Database<Str, SerdeJson<RuntimeTogglableFeatures>>,
     runtime: Arc<RwLock<RuntimeTogglableFeatures>>,
     network: Arc<RwLock<Network>>,
     remote_availability: Arc<RemoteAvailability>,
@@ -235,22 +235,22 @@ impl RoFeatures {
     }
 }
 
-impl<'e> FeatureData<'e> {
+impl FeatureData {
     pub(crate) const fn nb_db() -> u32 {
         NUMBER_OF_DATABASES
     }
 
-    pub(crate) fn used_size(&self, rtxn: &meilisearch_types::heed::RoTxn) -> Result<u64> {
+    pub(crate) fn used_size(&self, rtxn: &impl meilisearch_types::heed::TxnRead) -> Result<u64> {
         Ok(self.persisted.stat(rtxn)?.non_free_page_size() as u64)
     }
 
     pub fn new(
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::heed::Env,
+        wtxn: &mut RwTxn,
         instance_features: InstanceTogglableFeatures,
     ) -> Result<Self> {
         let runtime_features_db =
-            dbo.create_database(wtxn, Some(db_name::EXPERIMENTAL_FEATURES))?;
+            Database::create(dbo, wtxn, Some(db_name::EXPERIMENTAL_FEATURES))?;
 
         let persisted_features: RuntimeTogglableFeatures =
             runtime_features_db.get(wtxn, db_keys::EXPERIMENTAL_FEATURES)?.unwrap_or_default();
@@ -337,14 +337,5 @@ impl<'e> FeatureData<'e> {
 
     pub fn remote_availability(&self) -> &RemoteAvailability {
         &self.remote_availability
-    }
-}
-
-impl meilisearch_types::heed::OnCommit for FeatureData<'_> {
-    type Committed = FeatureData<'static>;
-
-    fn on_commit(self, token: &meilisearch_types::heed::CommitToken) -> Self::Committed {
-        let Self { persisted, runtime, network, remote_availability } = self;
-        FeatureData { persisted: persisted.on_commit(token), runtime, network, remote_availability }
     }
 }

@@ -278,11 +278,9 @@ pub(crate) fn remove_n_tasks_datetime_earlier_than(
         count -= existing.remove(task_id) as usize;
 
         if existing.is_empty() {
-            // safety: We don't keep references to the database
-            unsafe { iter.del_current()? };
+            iter.del_current()?;
         } else {
-            // safety: We don't keep references to the database
-            unsafe { iter.put_current(&current, &existing)? };
+            iter.put_current(&current, &existing)?;
         }
         if count == 0 {
             break;

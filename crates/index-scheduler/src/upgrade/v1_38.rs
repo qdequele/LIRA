@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use meilisearch_types::heed::{Database, DatabaseOpener, RwTxn, WithoutTls};
+use meilisearch_types::heed::{Database, RwTxn};
 use meilisearch_types::milli::{CboRoaringBitmapCodec, BEU32};
 use meilisearch_types::tasks::{Kind, Status};
 use roaring::RoaringBitmap;
@@ -15,14 +15,14 @@ pub struct RemoveOrphanBatches;
 impl UpgradeIndexScheduler for RemoveOrphanBatches {
     fn upgrade<'e>(
         &self,
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::heed::Env,
+        wtxn: &mut RwTxn,
     ) -> anyhow::Result<()> {
         let batch_queue = BatchQueue::new(dbo, wtxn)?;
         let all_batch_ids = batch_queue.all_batch_ids(wtxn)?;
 
         let batch_to_tasks_mapping: Database<BEU32, CboRoaringBitmapCodec> =
-            dbo.create_database(wtxn, Some(BATCH_TO_TASKS_MAPPING))?;
+            Database::create(dbo, wtxn, Some(BATCH_TO_TASKS_MAPPING))?;
 
         let all_batches = batch_queue.all_batches.lazily_decode_data();
         let iter = all_batches.iter(wtxn)?;
@@ -71,8 +71,8 @@ pub struct FixupIndexTasks;
 impl super::UpgradeIndexScheduler for FixupIndexTasks {
     fn upgrade<'e>(
         &self,
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::heed::Env,
+        wtxn: &mut RwTxn,
     ) -> anyhow::Result<()> {
         let queue = TaskQueue::new(dbo, wtxn)?;
         let mut tasks_per_index: BTreeMap<String, RoaringBitmap> = BTreeMap::new();

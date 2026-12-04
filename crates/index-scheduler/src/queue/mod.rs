@@ -7,13 +7,14 @@ mod tasks_test;
 #[cfg(test)]
 mod test;
 
+use meilisearch_types::heed::TxnRead;
 use std::collections::BTreeMap;
 use std::fs::File as StdFile;
 use std::time::Duration;
 
 use file_store::FileStore;
 use meilisearch_types::batches::BatchId;
-use meilisearch_types::heed::{Database, RoTxn, RwTxn, WithoutTls};
+use meilisearch_types::heed::{Database, RoTxn, RwTxn};
 use meilisearch_types::milli::{CboRoaringBitmapCodec, BEU32};
 use meilisearch_types::tasks::network::DbTaskNetwork;
 use meilisearch_types::tasks::{Kind, KindWithContent, Status, Task};
@@ -126,12 +127,12 @@ impl Query {
 
 /// Structure which holds meilisearch's indexes and schedules the tasks
 /// to be performed on them.
-pub struct Queue<'e> {
-    pub(crate) tasks: tasks::TaskQueue<'e>,
-    pub(crate) batches: batches::BatchQueue<'e>,
+pub struct Queue {
+    pub(crate) tasks: tasks::TaskQueue,
+    pub(crate) batches: batches::BatchQueue,
 
     /// Matches a batch id with the associated task ids.
-    pub(crate) batch_to_tasks_mapping: Database<'e, BEU32, CboRoaringBitmapCodec>,
+    pub(crate) batch_to_tasks_mapping: Database<BEU32, CboRoaringBitmapCodec>,
 
     /// The list of files referenced by the tasks.
     pub(crate) file_store: FileStore,
@@ -141,8 +142,8 @@ pub struct Queue<'e> {
     pub(crate) max_number_of_tasks: usize,
 }
 
-impl<'e> Queue<'e> {
-    pub(crate) fn private_clone(&self) -> Queue<'e> {
+impl Queue {
+    pub(crate) fn private_clone(&self) -> Queue {
         Queue {
             tasks: self.tasks.private_clone(),
             batches: self.batches.private_clone(),
@@ -156,7 +157,7 @@ impl<'e> Queue<'e> {
         tasks::TaskQueue::nb_db() + batches::BatchQueue::nb_db() + NUMBER_OF_DATABASES
     }
 
-    pub fn used_size(&self, rtxn: &RoTxn) -> Result<u64> {
+    pub fn used_size(&self, rtxn: &impl TxnRead) -> Result<u64> {
         let Self { tasks, batches, batch_to_tasks_mapping, file_store: _, max_number_of_tasks: _ } =
             self;
         let total_size = batch_to_tasks_mapping.stat(rtxn)?.non_free_page_size() as u64
@@ -168,14 +169,17 @@ impl<'e> Queue<'e> {
 
     /// Create an index scheduler and start its run loop.
     pub(crate) fn new(
-        dbo: &meilisearch_types::heed::DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::heed::Env,
+        wtxn: &mut RwTxn,
         options: &IndexSchedulerOptions,
     ) -> Result<Self> {
         Ok(Self {
             file_store: FileStore::new(&options.update_file_path)?,
-            batch_to_tasks_mapping: dbo
-                .create_database(wtxn, Some(db_name::BATCH_TO_TASKS_MAPPING))?,
+            batch_to_tasks_mapping: Database::create(
+                dbo,
+                wtxn,
+                Some(db_name::BATCH_TO_TASKS_MAPPING),
+            )?,
             tasks: TaskQueue::new(dbo, wtxn)?,
             batches: BatchQueue::new(dbo, wtxn)?,
             max_number_of_tasks: options.max_number_of_tasks,
@@ -397,20 +401,5 @@ impl<'e> Queue<'e> {
         );
 
         Ok(res)
-    }
-}
-
-impl meilisearch_types::heed::OnCommit for Queue<'_> {
-    type Committed = Queue<'static>;
-
-    fn on_commit(self, token: &meilisearch_types::heed::CommitToken) -> Self::Committed {
-        let Self { tasks, batches, batch_to_tasks_mapping, file_store, max_number_of_tasks } = self;
-        Queue {
-            tasks: tasks.on_commit(token),
-            batches: batches.on_commit(token),
-            batch_to_tasks_mapping: batch_to_tasks_mapping.on_commit(token),
-            file_store,
-            max_number_of_tasks,
-        }
     }
 }

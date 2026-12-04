@@ -44,6 +44,7 @@ pub mod versioning;
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub type TaskId = u32;
 
+use meilisearch_types::heed::TxnRead;
 use std::collections::{BTreeMap, HashMap};
 use std::env::VarError;
 use std::io::{self, BufReader, Read};
@@ -67,9 +68,7 @@ use meilisearch_types::features::{
 };
 use meilisearch_types::heed::byteorder::BE;
 use meilisearch_types::heed::types::{DecodeIgnore, SerdeJson, Str, I128};
-use meilisearch_types::heed::{
-    self, CommitOrAbort, Database, Env, OnCommit, RoTxn, RwTxn, Unspecified, WithoutTls,
-};
+use meilisearch_types::heed::{self, Database, Env, RoTxn, RwTxn, Unspecified};
 use meilisearch_types::index_uid::UserIndex;
 use meilisearch_types::milli::dynamic_search_rules::DsrFuel;
 use meilisearch_types::milli::sharding::Shards;
@@ -181,31 +180,31 @@ pub struct IndexSchedulerOptions {
 /// to be performed on them.
 pub struct IndexScheduler {
     /// The LMDB environment which the DBs are associated with.
-    pub env: Env<WithoutTls>,
+    pub env: Env,
 
     /// The list of tasks currently processing
     pub(crate) processing_tasks: Arc<RwLock<ProcessingTasks>>,
 
     /// A database containing only the version of the index-scheduler
-    pub version: versioning::Versioning<'static>,
+    pub version: versioning::Versioning,
     /// The queue containing both the tasks and the batches.
-    pub queue: queue::Queue<'static>,
+    pub queue: queue::Queue,
     /// In charge of creating, opening, storing and returning indexes.
-    pub(crate) index_mapper: IndexMapper<'static>,
+    pub(crate) index_mapper: IndexMapper,
     /// In charge of fetching and setting the status of experimental features.
-    features: features::FeatureData<'static>,
+    features: features::FeatureData,
 
     /// Stores the custom chat prompts and other settings of the indexes.
-    pub(crate) chat_settings: Database<'static, Str, SerdeJson<ChatCompletionSettings>>,
+    pub(crate) chat_settings: Database<Str, SerdeJson<ChatCompletionSettings>>,
 
     /// Everything related to the processing of the tasks
     pub scheduler: scheduler::Scheduler,
 
     /// A database to store single-keyed data that is persisted across restarts.
-    persisted: Database<'static, Str, Str>,
+    persisted: Database<Str, Str>,
 
     /// A legacy database that used to store dynamic search rules before they became a dedicated index
-    legacy_dsr: Database<'static, Unspecified, Unspecified>,
+    legacy_dsr: Database<Unspecified, Unspecified>,
 
     /// Webhook, loaded and stored in the `persisted` database
     webhooks: Arc<Webhooks>,
@@ -295,7 +294,7 @@ impl IndexScheduler {
     }
 
     /// Return the used database size (i.e.: The size **without** the free pages)
-    fn used_size_with_txn(&self, rtxn: &RoTxn) -> Result<u64> {
+    fn used_size_with_txn(&self, rtxn: &impl TxnRead) -> Result<u64> {
         let Self {
             env,
             processing_tasks: _,
@@ -322,7 +321,9 @@ impl IndexScheduler {
                 run_loop_iteration: _,
         } = self;
 
-        let total_size = env.unnamed_database_stat().non_free_page_size()
+        // ZeroDB port: heed's `unnamed_database_stat`.
+        let main = Database::<Unspecified, Unspecified>::from_native(env.main_database());
+        let total_size = main.stat(rtxn)?.non_free_page_size()
             + chat_settings.stat(rtxn)?.non_free_page_size()
             + persisted.stat(rtxn)?.non_free_page_size()
             + legacy_dsr.stat(rtxn)?.non_free_page_size();
@@ -339,7 +340,7 @@ impl IndexScheduler {
     /// Create an index scheduler and start its run loop.
     pub fn new(
         options: IndexSchedulerOptions,
-        auth_env: Env<WithoutTls>,
+        auth_env: Env,
         from_db_version: (u32, u32, u32),
         runtime: Option<tokio::runtime::Handle>,
     ) -> Result<Self> {
@@ -350,7 +351,7 @@ impl IndexScheduler {
 
     fn new_without_run(
         options: IndexSchedulerOptions,
-        auth_env: Env<WithoutTls>,
+        auth_env: Env,
         from_db_version: (u32, u32, u32),
         runtime: Option<tokio::runtime::Handle>,
     ) -> Result<Self> {
@@ -382,7 +383,7 @@ impl IndexScheduler {
 
         let env = unsafe {
             let env_options = heed::EnvOpenOptions::new();
-            let mut env_options = env_options.read_txn_without_tls();
+            let mut env_options = env_options;
 
             // You can find more details about this experimental
             // environment variable on the following GitHub discussion:
@@ -404,65 +405,38 @@ impl IndexScheduler {
 
         // We **must** start by upgrading the version because it'll also upgrade the required database before we can open them
 
-        struct Databases<'e> {
-            version: versioning::Versioning<'e>,
-            queue: Queue<'e>,
-            index_mapper: IndexMapper<'e>,
-            persisted: Database<'e, Str, Str>,
-            legacy_dsr: Database<'e, Unspecified, Unspecified>,
-            features: features::FeatureData<'e>,
-            chat_settings: Database<'e, Str, SerdeJson<ChatCompletionSettings>>,
+        struct Databases {
+            version: versioning::Versioning,
+            queue: Queue,
+            index_mapper: IndexMapper,
+            persisted: Database<Str, Str>,
+            legacy_dsr: Database<Unspecified, Unspecified>,
+            features: features::FeatureData,
+            chat_settings: Database<Str, SerdeJson<ChatCompletionSettings>>,
             webhooks: Webhooks,
         }
 
-        impl<'e> OnCommit for Databases<'e> {
-            type Committed = Databases<'static>;
-
-            fn on_commit(self, token: &heed::CommitToken) -> Self::Committed {
-                let Self {
-                    version,
-                    queue,
-                    index_mapper,
-                    persisted,
-                    legacy_dsr,
-                    features,
-                    chat_settings,
-                    webhooks,
-                } = self;
-
-                Databases {
-                    version: version.on_commit(token),
-                    queue: queue.on_commit(token),
-                    index_mapper: index_mapper.on_commit(token),
-                    persisted: persisted.on_commit(token),
-                    legacy_dsr: legacy_dsr.on_commit(token),
-                    features: features.on_commit(token),
-                    chat_settings: chat_settings.on_commit(token),
-                    webhooks,
-                }
-            }
-        }
-
-        let wtxn = env.write_txn()?;
-        let databases = env
-            .create_databases_and_commit(wtxn, |dbo, wtxn| -> Result<_> {
+        let mut wtxn = env.write_txn()?;
+        let databases = {
+            let (dbo, wtxn) = (&env, &mut wtxn);
+            {
                 let version = versioning::Versioning::new(dbo, wtxn, from_db_version)?;
                 let features = features::FeatureData::new(dbo, wtxn, options.instance_features)?;
                 let queue = Queue::new(dbo, wtxn, &options)?;
                 let index_mapper = IndexMapper::new(dbo, wtxn, &options, budget)?;
-                let chat_settings = dbo.create_database(wtxn, Some(db_name::CHAT_SETTINGS))?;
+                let chat_settings = Database::create(dbo, wtxn, Some(db_name::CHAT_SETTINGS))?;
 
-                let persisted = dbo.create_database(wtxn, Some(db_name::PERSISTED))?;
-                let legacy_dsr = dbo.create_database(wtxn, Some(db_name::DYNAMIC_SEARCH_RULES))?;
+                let persisted = Database::create(dbo, wtxn, Some(db_name::PERSISTED))?;
+                let legacy_dsr = Database::create(dbo, wtxn, Some(db_name::DYNAMIC_SEARCH_RULES))?;
 
                 let webhooks_db = persisted.remap_data_type::<SerdeJson<Webhooks>>();
-                let mut webhooks = webhooks_db.get(wtxn, db_keys::WEBHOOKS)?.unwrap_or_default();
+                let mut webhooks = webhooks_db.get(&*wtxn, db_keys::WEBHOOKS)?.unwrap_or_default();
                 webhooks.with_cli(
                     options.cli_webhook_url.clone(),
                     options.cli_webhook_authorization.clone(),
                 );
 
-                Ok(CommitOrAbort::<_, ()>::Commit(Databases {
+                Databases {
                     version,
                     queue,
                     index_mapper,
@@ -471,9 +445,10 @@ impl IndexScheduler {
                     features,
                     chat_settings,
                     webhooks,
-                }))
-            })?
-            .unwrap_commit();
+                }
+            }
+        };
+        wtxn.commit()?;
 
         let Databases {
             version,
@@ -526,7 +501,7 @@ impl IndexScheduler {
     #[cfg(test)]
     fn new_test(
         options: IndexSchedulerOptions,
-        auth_env: Env<WithoutTls>,
+        auth_env: Env,
         from_db_version: (u32, u32, u32),
         runtime: Option<tokio::runtime::Handle>,
         test_breakpoint_sdr: crossbeam_channel::Sender<(test_utils::Breakpoint, bool)>,
@@ -541,7 +516,7 @@ impl IndexScheduler {
         Ok(this)
     }
 
-    fn read_txn(&self) -> Result<RoTxn<'_, WithoutTls>> {
+    fn read_txn(&self) -> Result<RoTxn<'_>> {
         self.env.read_txn().map_err(|e| e.into())
     }
 

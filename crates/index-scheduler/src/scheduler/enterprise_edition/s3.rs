@@ -235,7 +235,7 @@ fn stream_tarball_into_pipe(
 
     // 2. Snapshot the index scheduler LMDB env
     progress.update_progress(SnapshotCreationProgress::SnapshotTheIndexScheduler);
-    let path = Path::new("tasks").join("data.mdb");
+    let path = Path::new("tasks").join(milli::constants::DATA_FILE_NAME);
     append_env_copy_to_tarball(&mut tarball, path, &index_scheduler.env)?;
 
     // 2.3 Create a read transaction on the index-scheduler
@@ -303,7 +303,7 @@ fn stream_tarball_into_pipe(
             )
         })?;
 
-        let path = indexes_dir.join(uuid.to_string()).join("data.mdb");
+        let path = indexes_dir.join(uuid.to_string()).join(milli::constants::DATA_FILE_NAME);
         let index = index_scheduler.index_mapper.index(&rtxn, name)?;
         tracing::trace!("Appending index file for {name} in {}", path.display(), name = name.uid(),);
         append_index_to_tarball(&mut tarball, path, &index)?;
@@ -313,7 +313,7 @@ fn stream_tarball_into_pipe(
 
     // 4. Snapshot the auth LMDB env
     progress.update_progress(SnapshotCreationProgress::SnapshotTheApiKeys);
-    let path = Path::new("auth").join("data.mdb");
+    let path = Path::new("auth").join(milli::constants::DATA_FILE_NAME);
     append_env_copy_to_tarball(&mut tarball, path, &index_scheduler.scheduler.auth_env)?;
 
     let mut gzencoder = tarball.into_inner()?;

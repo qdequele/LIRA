@@ -265,11 +265,7 @@ impl ErrorCode for FetchInputError {
 fn fetch_input<'doc>(
     RenderQueryInput { kind, index_uid, id, inline }: &'doc RenderQueryInput,
     features: RoFeatures,
-    index_rtxn_fidmap: Option<(
-        &'doc Index,
-        &'doc RoTxn<'doc, heed::WithoutTls>,
-        &'doc FieldsIdsMap,
-    )>,
+    index_rtxn_fidmap: Option<(&'doc Index, &'doc RoTxn<'doc>, &'doc FieldsIdsMap)>,
     doc_alloc: &'doc Bump,
 ) -> Result<RenderableInput<'doc>, FetchInputError> {
     let kind = *kind;
@@ -450,26 +446,26 @@ enum RenderQueryTemplateView<'a> {
     DocumentTemplate {
         index_uid: &'a str,
         index: Index,
-        rtxn: RoTxn<'static, heed::WithoutTls>,
+        rtxn: RoTxn<'static>,
         embedder: &'a str,
         document_template_max_bytes: Option<NonZeroUsize>,
     },
     ChatDocumentTemplate {
         index: Index,
-        rtxn: RoTxn<'static, heed::WithoutTls>,
+        rtxn: RoTxn<'static>,
         document_template_max_bytes: Option<NonZeroUsize>,
     },
     IndexingFragment {
         index_uid: &'a str,
         index: Index,
-        rtxn: RoTxn<'static, heed::WithoutTls>,
+        rtxn: RoTxn<'static>,
         embedder: &'a str,
         fragment: &'a str,
     },
     SearchFragment {
         index_uid: &'a str,
         index: Index,
-        rtxn: RoTxn<'static, heed::WithoutTls>,
+        rtxn: RoTxn<'static>,
         embedder: &'a str,
         fragment: &'a str,
     },
@@ -486,10 +482,7 @@ impl<'a> RenderQueryTemplateView<'a> {
     #[allow(clippy::type_complexity)]
     pub fn fetch(
         self,
-    ) -> Result<
-        (RenderingTemplate, Option<(Index, RoTxn<'static, heed::WithoutTls>)>),
-        FetchTemplateError,
-    > {
+    ) -> Result<(RenderingTemplate, Option<(Index, RoTxn<'static>)>), FetchTemplateError> {
         use RenderQueryTemplateView::*;
         Ok(match self {
             DocumentTemplate { index_uid, index, rtxn, embedder, document_template_max_bytes } => {
@@ -624,10 +617,7 @@ fn fetch_template<'a>(
     auth_filter: &'a AuthFilter,
     features: RoFeatures,
     template: &'a RenderQueryTemplate,
-) -> Result<
-    (RenderingTemplate, Option<(Index, RoTxn<'static, heed::WithoutTls>)>),
-    FetchTemplateError,
-> {
+) -> Result<(RenderingTemplate, Option<(Index, RoTxn<'static>)>), FetchTemplateError> {
     let RenderQueryTemplate {
         kind,
         index_uid,

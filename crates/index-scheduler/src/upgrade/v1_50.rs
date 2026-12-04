@@ -1,4 +1,4 @@
-use meilisearch_types::heed::{DatabaseOpener, RwTxn, WithoutTls};
+use meilisearch_types::heed::RwTxn;
 use meilisearch_types::tasks::{KindWithContent, Status, Task};
 use time::OffsetDateTime;
 
@@ -12,8 +12,8 @@ pub struct MigrateDynamicSearchRules;
 impl UpgradeIndexScheduler for MigrateDynamicSearchRules {
     fn upgrade<'e>(
         &self,
-        dbo: &DatabaseOpener<'e, WithoutTls>,
-        wtxn: &mut RwTxn<'e>,
+        dbo: &meilisearch_types::heed::Env,
+        wtxn: &mut RwTxn,
     ) -> anyhow::Result<()> {
         let queue = TaskQueue::new(dbo, wtxn)?;
 

@@ -1,3 +1,4 @@
+use meilisearch_types::heed::TxnRead;
 use std::collections::HashSet;
 use std::ops::{Bound, RangeBounds};
 
@@ -31,26 +32,26 @@ mod db_name {
     pub const BATCH_FINISHED_AT: &str = "batch-finished-at";
 }
 
-pub struct BatchQueue<'e> {
+pub struct BatchQueue {
     /// Contains all the batches accessible by their Id.
-    pub(crate) all_batches: Database<'e, BEU32, SerdeJson<Batch>>,
+    pub(crate) all_batches: Database<BEU32, SerdeJson<Batch>>,
 
     /// All the batches containing a task matching the selected status.
-    pub(crate) status: Database<'e, SerdeBincode<Status>, RoaringBitmapCodec>,
+    pub(crate) status: Database<SerdeBincode<Status>, RoaringBitmapCodec>,
     /// All the batches ids grouped by the kind of their task.
-    pub(crate) kind: Database<'e, SerdeBincode<Kind>, RoaringBitmapCodec>,
+    pub(crate) kind: Database<SerdeBincode<Kind>, RoaringBitmapCodec>,
     /// Store the batches associated to an index.
-    pub(crate) index_tasks: Database<'e, Str, RoaringBitmapCodec>,
+    pub(crate) index_tasks: Database<Str, RoaringBitmapCodec>,
     /// Store the batches containing tasks which were enqueued at a specific date
-    pub(crate) enqueued_at: Database<'e, BEI128, CboRoaringBitmapCodec>,
+    pub(crate) enqueued_at: Database<BEI128, CboRoaringBitmapCodec>,
     /// Store the batches containing finished tasks started at a specific date
-    pub(crate) started_at: Database<'e, BEI128, CboRoaringBitmapCodec>,
+    pub(crate) started_at: Database<BEI128, CboRoaringBitmapCodec>,
     /// Store the batches containing tasks finished at a specific date
-    pub(crate) finished_at: Database<'e, BEI128, CboRoaringBitmapCodec>,
+    pub(crate) finished_at: Database<BEI128, CboRoaringBitmapCodec>,
 }
 
-impl<'e> BatchQueue<'e> {
-    pub(crate) fn private_clone(&self) -> BatchQueue<'e> {
+impl BatchQueue {
+    pub(crate) fn private_clone(&self) -> BatchQueue {
         BatchQueue {
             all_batches: self.all_batches,
             status: self.status,
@@ -66,7 +67,7 @@ impl<'e> BatchQueue<'e> {
         NUMBER_OF_DATABASES
     }
 
-    pub(crate) fn used_size(&self, rtxn: &RoTxn) -> Result<u64> {
+    pub(crate) fn used_size(&self, rtxn: &impl TxnRead) -> Result<u64> {
         let Self { all_batches, status, kind, index_tasks, enqueued_at, started_at, finished_at } =
             self;
         let total_size: usize = [
@@ -85,22 +86,19 @@ impl<'e> BatchQueue<'e> {
         Ok(total_size as u64)
     }
 
-    pub(crate) fn new<T>(
-        dbo: &meilisearch_types::heed::DatabaseOpener<'e, T>,
-        wtxn: &mut RwTxn<'e>,
-    ) -> Result<Self> {
+    pub(crate) fn new(dbo: &meilisearch_types::heed::Env, wtxn: &mut RwTxn) -> Result<Self> {
         Ok(Self {
-            all_batches: dbo.create_database(wtxn, Some(db_name::ALL_BATCHES))?,
-            status: dbo.create_database(wtxn, Some(db_name::BATCH_STATUS))?,
-            kind: dbo.create_database(wtxn, Some(db_name::BATCH_KIND))?,
-            index_tasks: dbo.create_database(wtxn, Some(db_name::BATCH_INDEX_TASKS))?,
-            enqueued_at: dbo.create_database(wtxn, Some(db_name::BATCH_ENQUEUED_AT))?,
-            started_at: dbo.create_database(wtxn, Some(db_name::BATCH_STARTED_AT))?,
-            finished_at: dbo.create_database(wtxn, Some(db_name::BATCH_FINISHED_AT))?,
+            all_batches: Database::create(dbo, wtxn, Some(db_name::ALL_BATCHES))?,
+            status: Database::create(dbo, wtxn, Some(db_name::BATCH_STATUS))?,
+            kind: Database::create(dbo, wtxn, Some(db_name::BATCH_KIND))?,
+            index_tasks: Database::create(dbo, wtxn, Some(db_name::BATCH_INDEX_TASKS))?,
+            enqueued_at: Database::create(dbo, wtxn, Some(db_name::BATCH_ENQUEUED_AT))?,
+            started_at: Database::create(dbo, wtxn, Some(db_name::BATCH_STARTED_AT))?,
+            finished_at: Database::create(dbo, wtxn, Some(db_name::BATCH_FINISHED_AT))?,
         })
     }
 
-    pub(crate) fn all_batch_ids(&self, rtxn: &RoTxn) -> Result<RoaringBitmap> {
+    pub(crate) fn all_batch_ids(&self, rtxn: &impl TxnRead) -> Result<RoaringBitmap> {
         enum_iterator::all().map(|s| self.get_status(rtxn, s)).union()
     }
 
@@ -118,7 +116,7 @@ impl<'e> BatchQueue<'e> {
     }
 
     /// Returns the whole set of batches that belongs to this index.
-    pub(crate) fn index_batches(&self, rtxn: &RoTxn, index: &str) -> Result<RoaringBitmap> {
+    pub(crate) fn index_batches(&self, rtxn: &impl TxnRead, index: &str) -> Result<RoaringBitmap> {
         Ok(self.index_tasks.get(rtxn, index)?.unwrap_or_default())
     }
 
@@ -139,7 +137,7 @@ impl<'e> BatchQueue<'e> {
         Ok(())
     }
 
-    pub(crate) fn get_status(&self, rtxn: &RoTxn, status: Status) -> Result<RoaringBitmap> {
+    pub(crate) fn get_status(&self, rtxn: &impl TxnRead, status: Status) -> Result<RoaringBitmap> {
         Ok(self.status.get(rtxn, &status)?.unwrap_or_default())
     }
 
@@ -170,7 +168,7 @@ impl<'e> BatchQueue<'e> {
         Ok(())
     }
 
-    pub(crate) fn get_kind(&self, rtxn: &RoTxn, kind: Kind) -> Result<RoaringBitmap> {
+    pub(crate) fn get_kind(&self, rtxn: &impl TxnRead, kind: Kind) -> Result<RoaringBitmap> {
         Ok(self.kind.get(rtxn, &kind)?.unwrap_or_default())
     }
 
@@ -333,25 +331,7 @@ impl<'e> BatchQueue<'e> {
     }
 }
 
-impl<'e> meilisearch_types::heed::OnCommit for BatchQueue<'e> {
-    type Committed = BatchQueue<'static>;
-
-    fn on_commit(self, token: &meilisearch_types::heed::CommitToken) -> Self::Committed {
-        let Self { all_batches, status, kind, index_tasks, enqueued_at, started_at, finished_at } =
-            self;
-        BatchQueue {
-            all_batches: all_batches.on_commit(token),
-            status: status.on_commit(token),
-            kind: kind.on_commit(token),
-            index_tasks: index_tasks.on_commit(token),
-            enqueued_at: enqueued_at.on_commit(token),
-            started_at: started_at.on_commit(token),
-            finished_at: finished_at.on_commit(token),
-        }
-    }
-}
-
-impl Queue<'_> {
+impl Queue {
     /// Return the batch ids matched by the given query from the index scheduler's point of view.
     pub(crate) fn get_batch_ids(
         &self,

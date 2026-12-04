@@ -7,7 +7,7 @@ use std::str;
 use std::str::FromStr;
 
 use hmac::{Hmac, Mac};
-use meilisearch_types::heed::{BoxedError, CommitOrAbort, WithoutTls};
+use meilisearch_types::heed::BoxedError;
 use meilisearch_types::index_uid_pattern::IndexUidPattern;
 use meilisearch_types::keys::KeyId;
 use meilisearch_types::milli::heed;
@@ -28,31 +28,26 @@ const KEY_ID_ACTION_INDEX_EXPIRATION_DB_NAME: &str = "keyid-action-index-expirat
 
 #[derive(Clone)]
 pub struct HeedAuthStore {
-    env: Env<WithoutTls>,
-    keys: Database<'static, Bytes, SerdeJson<Key>>,
-    action_keyid_index_expiration:
-        Database<'static, KeyIdActionCodec, SerdeJson<Option<OffsetDateTime>>>,
+    env: Env,
+    keys: Database<Bytes, SerdeJson<Key>>,
+    action_keyid_index_expiration: Database<KeyIdActionCodec, SerdeJson<Option<OffsetDateTime>>>,
 }
 
-pub fn open_auth_store_env(path: &Path) -> heed::Result<Env<WithoutTls>> {
+pub fn open_auth_store_env(path: &Path) -> heed::Result<Env> {
     let options = EnvOpenOptions::new();
-    let mut options = options.read_txn_without_tls();
+    let mut options = options;
     options.map_size(AUTH_STORE_SIZE); // 1GB
     options.max_dbs(2);
     unsafe { options.open(path) }
 }
 
 impl HeedAuthStore {
-    pub fn new(env: Env<WithoutTls>) -> Result<Self> {
-        let wtxn = env.write_txn()?;
-        let (keys, action_keyid_index_expiration) = env
-            .create_databases_and_commit(wtxn, |dbo, wtxn| -> Result<_> {
-                let keys = dbo.create_database(wtxn, Some(KEY_DB_NAME))?;
-                let action_keyid_index_expiration =
-                    dbo.create_database(wtxn, Some(KEY_ID_ACTION_INDEX_EXPIRATION_DB_NAME))?;
-                Ok(CommitOrAbort::<_, ()>::Commit((keys, action_keyid_index_expiration)))
-            })?
-            .unwrap_commit();
+    pub fn new(env: Env) -> Result<Self> {
+        let mut wtxn = env.write_txn()?;
+        let keys = Database::create(&env, &mut wtxn, Some(KEY_DB_NAME))?;
+        let action_keyid_index_expiration =
+            Database::create(&env, &mut wtxn, Some(KEY_ID_ACTION_INDEX_EXPIRATION_DB_NAME))?;
+        wtxn.commit()?;
 
         Ok(Self { env, keys, action_keyid_index_expiration })
     }
@@ -73,7 +68,9 @@ impl HeedAuthStore {
     pub fn used_size(&self) -> Result<u64> {
         let rtxn = self.env.read_txn()?;
         let Self { env, keys, action_keyid_index_expiration } = self;
-        let total_size = env.unnamed_database_stat().non_free_page_size()
+        // ZeroDB port: heed's `unnamed_database_stat`.
+        let main = Database::<Bytes, Bytes>::from_native(env.main_database());
+        let total_size = main.stat(&rtxn)?.non_free_page_size()
             + keys.stat(&rtxn)?.non_free_page_size()
             + action_keyid_index_expiration.stat(&rtxn)?.non_free_page_size();
 
@@ -309,8 +306,7 @@ impl HeedAuthStore {
             .remap_types::<Bytes, DecodeIgnore>()
             .prefix_iter_mut(wtxn, key.as_bytes())?;
         while iter.next().transpose()?.is_some() {
-            // safety: we don't keep references from inside the LMDB database.
-            unsafe { iter.del_current()? };
+            iter.del_current()?;
         }
 
         Ok(())
