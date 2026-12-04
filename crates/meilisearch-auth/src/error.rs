@@ -18,7 +18,7 @@ pub enum AuthControllerError {
 }
 
 internal_error!(
-    AuthControllerError: meilisearch_types::milli::heed::Error,
+    AuthControllerError: meilisearch_types::milli::zerodb_typed::Error,
     std::io::Error,
     serde_json::Error,
     std::str::Utf8Error

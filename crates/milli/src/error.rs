@@ -4,11 +4,11 @@ use std::fmt::Write;
 use std::{io, str};
 
 use bstr::BString;
-use heed::{Error as HeedError, MdbError};
 use rayon::ThreadPoolBuildError;
 use rhai::EvalAltResult;
 use serde_json::Value;
 use thiserror::Error;
+use zerodb_typed::{Error as HeedError, MdbError};
 
 use crate::constants::{RESERVED_GEOJSON_FIELD_NAME, RESERVED_GEO_FIELD_NAME};
 use crate::documents::{self, DocumentsBatchCursorError};
@@ -73,9 +73,14 @@ pub enum InternalError {
     #[error(transparent)]
     Store(#[from] MdbError),
     #[error("Cannot delete {key:?} from database {database_name}: {error}")]
-    StoreDeletion { database_name: &'static str, key: BString, error: heed::Error },
+    StoreDeletion { database_name: &'static str, key: BString, error: zerodb_typed::Error },
     #[error("Cannot insert {key:?} and value with length {value_length} into database {database_name}: {error}")]
-    StorePut { database_name: &'static str, key: BString, value_length: usize, error: heed::Error },
+    StorePut {
+        database_name: &'static str,
+        key: BString,
+        value_length: usize,
+        error: zerodb_typed::Error,
+    },
     #[error(transparent)]
     Utf8(#[from] str::Utf8Error),
     #[error("An indexation process was explicitly aborted")]
@@ -638,11 +643,11 @@ pub fn handle_store_mdb_error(
     database_name: &'static str,
     key: &[u8],
     value_length: Option<usize>,
-    error: heed::Error,
+    error: zerodb_typed::Error,
 ) -> Error {
     match error {
-        heed::Error::Mdb(MdbError::MapFull) => Error::from(error),
-        heed::Error::Mdb(mdb_error) => match value_length {
+        zerodb_typed::Error::Mdb(MdbError::MapFull) => Error::from(error),
+        zerodb_typed::Error::Mdb(mdb_error) => match value_length {
             Some(len) => Error::InternalError(InternalError::StorePut {
                 database_name,
                 key: key.into(),

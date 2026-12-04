@@ -1,10 +1,10 @@
 use std::sync::{Arc, RwLock};
 
 use meilisearch_types::features::{InstanceTogglableFeatures, RuntimeTogglableFeatures};
-use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::{Database, RwTxn};
 use meilisearch_types::network::route::Status;
 use meilisearch_types::network::{Network, RemoteAvailability};
+use meilisearch_types::zerodb_typed::types::{SerdeJson, Str};
+use meilisearch_types::zerodb_typed::{Database, RwTxn};
 
 use crate::error::FeatureNotEnabledError;
 use crate::Result;
@@ -240,12 +240,15 @@ impl FeatureData {
         NUMBER_OF_DATABASES
     }
 
-    pub(crate) fn used_size(&self, rtxn: &impl meilisearch_types::heed::TxnRead) -> Result<u64> {
+    pub(crate) fn used_size(
+        &self,
+        rtxn: &impl meilisearch_types::zerodb_typed::TxnRead,
+    ) -> Result<u64> {
         Ok(self.persisted.stat(rtxn)?.non_free_page_size() as u64)
     }
 
     pub fn new(
-        dbo: &meilisearch_types::heed::Env,
+        dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
         instance_features: InstanceTogglableFeatures,
     ) -> Result<Self> {

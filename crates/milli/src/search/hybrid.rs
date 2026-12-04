@@ -1,8 +1,8 @@
 use std::cmp::Ordering;
 
-use heed::RoTxn;
 use itertools::Itertools;
 use roaring::RoaringBitmap;
+use zerodb_typed::RoTxn;
 
 use crate::dynamic_search_rules::ConditionOutcomes;
 use crate::score_details::{ScoreDetails, ScoreValue, ScoringStrategy};

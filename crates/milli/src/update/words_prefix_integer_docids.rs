@@ -2,9 +2,9 @@ use std::collections::{HashMap, HashSet};
 use std::str;
 
 use grenad::CompressionType;
-use heed::types::Bytes;
-use heed::{BytesDecode, BytesEncode, Database};
 use tracing::debug;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{BytesDecode, BytesEncode, Database};
 
 use crate::error::SerializationError;
 use crate::heed_codec::StrBEU16Codec;
@@ -17,7 +17,7 @@ use crate::update::index_documents::{
 use crate::{CboRoaringBitmapCodec, Result};
 
 pub struct WordPrefixIntegerDocids<'t, 'i> {
-    wtxn: &'t mut heed::RwTxn<'i>,
+    wtxn: &'t mut zerodb_typed::RwTxn<'i>,
     prefix_database: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
     word_database: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
     pub(crate) chunk_compression_type: CompressionType,
@@ -28,7 +28,7 @@ pub struct WordPrefixIntegerDocids<'t, 'i> {
 
 impl<'t, 'i> WordPrefixIntegerDocids<'t, 'i> {
     pub fn new(
-        wtxn: &'t mut heed::RwTxn<'i>,
+        wtxn: &'t mut zerodb_typed::RwTxn<'i>,
         prefix_database: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
         word_database: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
     ) -> WordPrefixIntegerDocids<'t, 'i> {
@@ -77,7 +77,7 @@ impl<'t, 'i> WordPrefixIntegerDocids<'t, 'i> {
                 new_word_integer_docids.into_stream_merger_iter()?;
             while let Some((key, data)) = new_word_integer_docids_iter.next()? {
                 let (word, pos) =
-                    StrBEU16Codec::bytes_decode(key).map_err(heed::Error::Decoding)?;
+                    StrBEU16Codec::bytes_decode(key).map_err(zerodb_typed::Error::Decoding)?;
 
                 current_prefixes = match current_prefixes.take() {
                     Some(prefixes) if word.starts_with(&prefixes[0]) => Some(prefixes),

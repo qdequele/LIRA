@@ -1,4 +1,4 @@
-use heed::RwTxn;
+use zerodb_typed::RwTxn;
 
 use super::document::{Document, DocumentFromDb};
 use crate::constants::{RESERVED_GEOJSON_FIELD_NAME, RESERVED_GEO_FIELD_NAME};

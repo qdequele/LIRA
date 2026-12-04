@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use heed::{BoxedError, BytesDecode, BytesEncode};
+use zerodb_typed::{BoxedError, BytesDecode, BytesEncode};
 
 /// A codec for values of type `&str`. Unlike `Str`, its `EItem` and `DItem` associated
 /// types are equivalent (= `&'a str`) and these values can reside within another structure.

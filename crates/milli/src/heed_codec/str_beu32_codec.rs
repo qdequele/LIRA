@@ -3,13 +3,13 @@ use std::convert::TryInto;
 use std::mem::size_of;
 use std::str;
 
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 
 use super::SliceTooShortError;
 
 pub struct StrBEU32Codec;
 
-impl<'a> heed::BytesDecode<'a> for StrBEU32Codec {
+impl<'a> zerodb_typed::BytesDecode<'a> for StrBEU32Codec {
     type DItem = (&'a str, u32);
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
@@ -27,7 +27,7 @@ impl<'a> heed::BytesDecode<'a> for StrBEU32Codec {
     }
 }
 
-impl<'a> heed::BytesEncode<'a> for StrBEU32Codec {
+impl<'a> zerodb_typed::BytesEncode<'a> for StrBEU32Codec {
     type EItem = (&'a str, u32);
 
     fn bytes_encode((word, pos): &Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {
@@ -43,7 +43,7 @@ impl<'a> heed::BytesEncode<'a> for StrBEU32Codec {
 
 pub struct StrBEU16Codec;
 
-impl<'a> heed::BytesDecode<'a> for StrBEU16Codec {
+impl<'a> zerodb_typed::BytesDecode<'a> for StrBEU16Codec {
     type DItem = (&'a str, u16);
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
@@ -63,7 +63,7 @@ impl<'a> heed::BytesDecode<'a> for StrBEU16Codec {
     }
 }
 
-impl<'a> heed::BytesEncode<'a> for StrBEU16Codec {
+impl<'a> zerodb_typed::BytesEncode<'a> for StrBEU16Codec {
     type EItem = (&'a str, u16);
 
     fn bytes_encode((word, pos): &Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {

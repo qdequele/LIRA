@@ -1,6 +1,5 @@
 use big_s::S;
 use bumpalo::Bump;
-use heed::EnvOpenOptions;
 use http_client::policy::IpPolicy;
 use milli::documents::mmap_from_objects;
 use milli::progress::Progress;
@@ -14,6 +13,7 @@ use milli::{
     OrderBy,
 };
 use serde_json::{from_value, json};
+use zerodb_typed::EnvOpenOptions;
 
 #[test]
 fn test_facet_distribution_with_no_facet_values() {

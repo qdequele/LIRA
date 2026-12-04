@@ -12,9 +12,9 @@ use bytemuck::{Pod, Zeroable};
 pub use cosine::{Cosine, NodeHeaderCosine};
 pub use dot_product::{DotProduct, NodeHeaderDotProduct};
 pub use euclidean::{Euclidean, NodeHeaderEuclidean};
-use heed::{RwPrefix, RwTxn};
 pub use manhattan::{Manhattan, NodeHeaderManhattan};
 use rand::Rng;
+use zerodb_typed::{RwPrefix, RwTxn};
 
 use crate::internals::{KeyCodec, Side};
 use crate::node::Leaf;
@@ -97,7 +97,7 @@ pub trait Distance: Send + Sync + Sized + Clone + fmt::Debug + 'static {
     fn create_split<'a, R: Rng>(
         children: &'a ImmutableSubsetLeafs<Self>,
         rng: &mut R,
-    ) -> heed::Result<Cow<'a, UnalignedVector<Self::VectorCodec>>>;
+    ) -> zerodb_typed::Result<Cow<'a, UnalignedVector<Self::VectorCodec>>>;
 
     fn margin(p: &Leaf<Self>, q: &Leaf<Self>) -> f32 {
         Self::margin_no_header(&p.vector, &q.vector)
@@ -127,9 +127,10 @@ pub trait Distance: Send + Sync + Sized + Clone + fmt::Debug + 'static {
         _wtxn: &mut RwTxn,
         _new_iter: impl for<'a, 'e> Fn(
             &'a mut RwTxn<'e>,
-        )
-            -> heed::Result<RwPrefix<'a, 'e, KeyCodec, NodeCodec<Self>>>,
-    ) -> heed::Result<()> {
+        ) -> zerodb_typed::Result<
+            RwPrefix<'a, 'e, KeyCodec, NodeCodec<Self>>,
+        >,
+    ) -> zerodb_typed::Result<()> {
         Ok(())
     }
 }
@@ -138,7 +139,7 @@ fn two_means<D: Distance, R: Rng>(
     rng: &mut R,
     leafs: &ImmutableSubsetLeafs<D>,
     cosine: bool,
-) -> heed::Result<[Leaf<'static, D>; 2]> {
+) -> zerodb_typed::Result<[Leaf<'static, D>; 2]> {
     // This algorithm is a huge heuristic. Empirically it works really well, but I
     // can't motivate it well. The basic idea is to keep two centroids and assign
     // points to either one of them. We weight each centroid by the number of points
@@ -185,7 +186,7 @@ pub fn two_means_binary_quantized<D: Distance, NonBqDist: Distance, R: Rng>(
     rng: &mut R,
     leafs: &ImmutableSubsetLeafs<D>,
     cosine: bool,
-) -> heed::Result<[Leaf<'static, NonBqDist>; 2]> {
+) -> zerodb_typed::Result<[Leaf<'static, NonBqDist>; 2]> {
     // This algorithm is a huge heuristic. Empirically it works really well, but I
     // can't motivate it well. The basic idea is to keep two centroids and assign
     // points to either one of them. We weight each centroid by the number of points

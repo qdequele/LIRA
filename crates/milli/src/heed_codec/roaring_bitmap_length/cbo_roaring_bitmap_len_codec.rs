@@ -1,6 +1,6 @@
 use std::mem;
 
-use heed::{BoxedError, BytesDecode};
+use zerodb_typed::{BoxedError, BytesDecode};
 
 use super::{BoRoaringBitmapLenCodec, RoaringBitmapLenCodec};
 use crate::heed_codec::roaring_bitmap::cbo_roaring_bitmap_codec::THRESHOLD;

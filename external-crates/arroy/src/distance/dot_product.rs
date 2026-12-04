@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
 use bytemuck::{Pod, Zeroable};
-use heed::{RwPrefix, RwTxn};
 use rand::Rng;
+use zerodb_typed::{RwPrefix, RwTxn};
 
 use super::two_means;
 use crate::distance::Distance;
@@ -90,7 +90,7 @@ impl Distance for DotProduct {
     fn create_split<'a, R: Rng>(
         children: &'a ImmutableSubsetLeafs<Self>,
         rng: &mut R,
-    ) -> heed::Result<Cow<'a, UnalignedVector<Self::VectorCodec>>> {
+    ) -> zerodb_typed::Result<Cow<'a, UnalignedVector<Self::VectorCodec>>> {
         let [node_p, node_q] = two_means(rng, children, true)?;
         let vector: Vec<f32> =
             node_p.vector.iter().zip(node_q.vector.iter()).map(|(p, q)| p - q).collect();
@@ -119,9 +119,10 @@ impl Distance for DotProduct {
         wtxn: &mut RwTxn,
         new_iter: impl for<'a, 'e> Fn(
             &'a mut RwTxn<'e>,
-        )
-            -> heed::Result<RwPrefix<'a, 'e, KeyCodec, NodeCodec<Self>>>,
-    ) -> heed::Result<()> {
+        ) -> zerodb_typed::Result<
+            RwPrefix<'a, 'e, KeyCodec, NodeCodec<Self>>,
+        >,
+    ) -> zerodb_typed::Result<()> {
         // Highly inspired by the DotProduct::preprocess function:
         // https://github.com/spotify/annoy/blob/2be37c9e015544be2cf60c431f0cccc076151a2d/src/annoylib.h#L661-L694
         //

@@ -19,7 +19,7 @@ pub enum Error {
 
     // External errors, sometimes it's a user error and sometimes it's not
     #[error(transparent)]
-    Heed(#[from] heed::Error),
+    Heed(#[from] zerodb_typed::Error),
     #[error(transparent)]
     InvalidGeometry(#[from] InvalidGeometry),
     #[error(transparent)]

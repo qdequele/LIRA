@@ -1,10 +1,10 @@
-use heed::types::DecodeIgnore;
 use proptest::proptest;
 use rand::distr::Uniform;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use rand::{RngExt, SeedableRng};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::DecodeIgnore;
 
 use super::{create_database, rng};
 use crate::distance::{BinaryQuantizedCosine, Cosine, Euclidean};
@@ -234,11 +234,12 @@ fn convert_from_arroy_to_hannoy() {
     // let handle = create_database::<Euclidean>();
     let _ = rayon::ThreadPoolBuilder::new().num_threads(1).build_global();
     let dir = tempfile::tempdir().unwrap();
-    let env = unsafe { heed::EnvOpenOptions::new().map_size(200 * 1024 * 1024).open(dir.path()) }
-        .unwrap();
+    let env =
+        unsafe { zerodb_typed::EnvOpenOptions::new().map_size(200 * 1024 * 1024).open(dir.path()) }
+            .unwrap();
     let rtxn = env.read_txn().unwrap();
     let database: arroy::Database<arroy::distances::Cosine> =
-        heed::Database::open(&env, &rtxn, None).unwrap().unwrap();
+        zerodb_typed::Database::open(&env, &rtxn, None).unwrap().unwrap();
     drop(rtxn);
 
     let mut rng = rng();
@@ -265,7 +266,7 @@ fn convert_from_arroy_to_hannoy() {
     let mut wtxn = env.write_txn().unwrap();
     let rtxn = env.read_txn().unwrap();
     let database: crate::Database<Cosine> =
-        heed::Database::open(&env, &rtxn, None).unwrap().unwrap();
+        zerodb_typed::Database::open(&env, &rtxn, None).unwrap().unwrap();
     drop(rtxn);
 
     let rtxn = env.read_txn().unwrap();
@@ -307,12 +308,13 @@ fn convert_from_arroy_to_hannoy_binary_quantized() {
     // let handle = create_database::<Euclidean>();
     let _ = rayon::ThreadPoolBuilder::new().num_threads(1).build_global();
     let dir = tempfile::tempdir().unwrap();
-    let env = unsafe { heed::EnvOpenOptions::new().map_size(200 * 1024 * 1024).open(dir.path()) }
-        .unwrap();
+    let env =
+        unsafe { zerodb_typed::EnvOpenOptions::new().map_size(200 * 1024 * 1024).open(dir.path()) }
+            .unwrap();
 
     let mut wtxn = env.write_txn().unwrap();
     let database: arroy::Database<arroy::distances::BinaryQuantizedCosine> =
-        heed::Database::create(&env, &mut wtxn, None).unwrap();
+        zerodb_typed::Database::create(&env, &mut wtxn, None).unwrap();
     wtxn.commit().unwrap();
 
     let mut rng = rng();
@@ -339,7 +341,7 @@ fn convert_from_arroy_to_hannoy_binary_quantized() {
     let mut wtxn = env.write_txn().unwrap();
     let rtxn = env.read_txn().unwrap();
     let database: crate::Database<BinaryQuantizedCosine> =
-        heed::Database::open(&env, &rtxn, None).unwrap().unwrap();
+        zerodb_typed::Database::open(&env, &rtxn, None).unwrap().unwrap();
     drop(rtxn);
 
     let rtxn = env.read_txn().unwrap();

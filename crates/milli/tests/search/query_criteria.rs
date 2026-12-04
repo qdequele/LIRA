@@ -2,7 +2,6 @@ use std::cmp::Reverse;
 
 use big_s::S;
 use bumpalo::Bump;
-use heed::EnvOpenOptions;
 use http_client::policy::IpPolicy;
 use itertools::Itertools;
 use maplit::hashset;
@@ -17,6 +16,7 @@ use milli::{
     TermsMatchingStrategy,
 };
 use rand::RngExt as _;
+use zerodb_typed::EnvOpenOptions;
 use Criterion::*;
 
 use crate::search::{self, EXTERNAL_DOCUMENTS_IDS};

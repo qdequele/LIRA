@@ -1,11 +1,11 @@
 use std::borrow::Cow;
 
-use heed::BoxedError;
 use obkv::{KvReaderU16, KvWriterU16};
+use zerodb_typed::BoxedError;
 
 pub struct ObkvCodec;
 
-impl<'a> heed::BytesDecode<'a> for ObkvCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for ObkvCodec {
     type DItem = &'a KvReaderU16;
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
@@ -13,7 +13,7 @@ impl<'a> heed::BytesDecode<'a> for ObkvCodec {
     }
 }
 
-impl heed::BytesEncode<'_> for ObkvCodec {
+impl zerodb_typed::BytesEncode<'_> for ObkvCodec {
     type EItem = KvWriterU16<Vec<u8>>;
 
     fn bytes_encode(item: &Self::EItem) -> Result<Cow<'_, [u8]>, BoxedError> {

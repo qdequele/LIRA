@@ -7,17 +7,17 @@ mod tasks_test;
 #[cfg(test)]
 mod test;
 
-use meilisearch_types::heed::TxnRead;
+use meilisearch_types::zerodb_typed::TxnRead;
 use std::collections::BTreeMap;
 use std::fs::File as StdFile;
 use std::time::Duration;
 
 use file_store::FileStore;
 use meilisearch_types::batches::BatchId;
-use meilisearch_types::heed::{Database, RoTxn, RwTxn};
 use meilisearch_types::milli::{CboRoaringBitmapCodec, BEU32};
 use meilisearch_types::tasks::network::DbTaskNetwork;
 use meilisearch_types::tasks::{Kind, KindWithContent, Status, Task};
+use meilisearch_types::zerodb_typed::{Database, RoTxn, RwTxn};
 use roaring::RoaringBitmap;
 use time::format_description::well_known::Rfc3339;
 use time::OffsetDateTime;
@@ -169,7 +169,7 @@ impl Queue {
 
     /// Create an index scheduler and start its run loop.
     pub(crate) fn new(
-        dbo: &meilisearch_types::heed::Env,
+        dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
         options: &IndexSchedulerOptions,
     ) -> Result<Self> {

@@ -5,9 +5,9 @@ use std::borrow::Cow;
 use std::convert::TryFrom;
 use std::marker::PhantomData;
 
-use heed::types::DecodeIgnore;
-use heed::{BoxedError, BytesDecode, BytesEncode};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::DecodeIgnore;
+use zerodb_typed::{BoxedError, BytesDecode, BytesEncode};
 
 pub use self::field_doc_id_facet_codec::FieldDocIdFacetCodec;
 pub use self::ordered_f64_codec::OrderedF64Codec;
@@ -57,7 +57,7 @@ pub struct FacetGroupKeyCodec<T> {
     _phantom: PhantomData<T>,
 }
 
-impl<'a, T> heed::BytesEncode<'a> for FacetGroupKeyCodec<T>
+impl<'a, T> zerodb_typed::BytesEncode<'a> for FacetGroupKeyCodec<T>
 where
     T: BytesEncode<'a>,
     T::EItem: Sized,
@@ -76,7 +76,7 @@ where
     }
 }
 
-impl<'a, T> heed::BytesDecode<'a> for FacetGroupKeyCodec<T>
+impl<'a, T> zerodb_typed::BytesDecode<'a> for FacetGroupKeyCodec<T>
 where
     T: BytesDecode<'a>,
 {
@@ -92,7 +92,7 @@ where
 
 pub struct FacetGroupValueCodec;
 
-impl<'a> heed::BytesEncode<'a> for FacetGroupValueCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for FacetGroupValueCodec {
     type EItem = FacetGroupValue;
 
     fn bytes_encode(value: &'a Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {
@@ -102,7 +102,7 @@ impl<'a> heed::BytesEncode<'a> for FacetGroupValueCodec {
     }
 }
 
-impl<'a> heed::BytesDecode<'a> for FacetGroupValueCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for FacetGroupValueCodec {
     type DItem = FacetGroupValue;
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
@@ -114,7 +114,7 @@ impl<'a> heed::BytesDecode<'a> for FacetGroupValueCodec {
 
 pub struct FacetGroupLazyValueCodec;
 
-impl<'a> heed::BytesDecode<'a> for FacetGroupLazyValueCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for FacetGroupLazyValueCodec {
     type DItem = FacetGroupLazyValue<'a>;
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {

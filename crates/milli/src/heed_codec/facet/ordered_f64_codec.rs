@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 use std::convert::TryInto;
 
-use heed::{BoxedError, BytesDecode};
 use thiserror::Error;
+use zerodb_typed::{BoxedError, BytesDecode};
 
 use crate::facet::value_encoding::f64_into_bytes;
 use crate::heed_codec::SliceTooShortError;
@@ -21,7 +21,7 @@ impl<'a> BytesDecode<'a> for OrderedF64Codec {
     }
 }
 
-impl heed::BytesEncode<'_> for OrderedF64Codec {
+impl zerodb_typed::BytesEncode<'_> for OrderedF64Codec {
     type EItem = f64;
 
     fn bytes_encode(f: &Self::EItem) -> Result<Cow<'_, [u8]>, BoxedError> {

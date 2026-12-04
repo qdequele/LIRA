@@ -1,9 +1,9 @@
 pub use facet_sort_ascending::ascending_facet_sort;
 pub use facet_sort_descending::descending_facet_sort;
-use heed::types::{Bytes, DecodeIgnore};
-use heed::BytesDecode;
-use heed::TxnRead;
 use roaring::RoaringBitmap;
+use zerodb_typed::types::{Bytes, DecodeIgnore};
+use zerodb_typed::BytesDecode;
+use zerodb_typed::TxnRead;
 
 pub use self::facet_distribution::{FacetDistribution, OrderBy, DEFAULT_VALUES_PER_FACET};
 pub use self::filter::{
@@ -26,20 +26,20 @@ mod filter;
 mod search;
 
 fn facet_extreme_value<'t>(
-    mut extreme_it: impl Iterator<Item = heed::Result<(RoaringBitmap, &'t [u8])>> + 't,
+    mut extreme_it: impl Iterator<Item = zerodb_typed::Result<(RoaringBitmap, &'t [u8])>> + 't,
 ) -> Result<Option<f64>> {
     let extreme_value =
         if let Some(extreme_value) = extreme_it.next() { extreme_value } else { return Ok(None) };
     let (_, extreme_value) = extreme_value?;
     OrderedF64Codec::bytes_decode(extreme_value)
         .map(Some)
-        .map_err(heed::Error::Decoding)
+        .map_err(zerodb_typed::Error::Decoding)
         .map_err(Into::into)
 }
 
 pub fn facet_min_value<'t>(
     index: &'t Index,
-    rtxn: &'t heed::RoTxn<'t>,
+    rtxn: &'t zerodb_typed::RoTxn<'t>,
     field_id: u16,
     candidates: RoaringBitmap,
 ) -> Result<Option<f64>> {
@@ -50,7 +50,7 @@ pub fn facet_min_value<'t>(
 
 pub fn facet_max_value<'t>(
     index: &'t Index,
-    rtxn: &'t heed::RoTxn<'t>,
+    rtxn: &'t zerodb_typed::RoTxn<'t>,
     field_id: u16,
     candidates: RoaringBitmap,
 ) -> Result<Option<f64>> {
@@ -62,9 +62,9 @@ pub fn facet_max_value<'t>(
 /// Get the first facet value in the facet database
 pub(crate) fn get_first_facet_value<'t, BoundCodec, DC>(
     txn: &'t impl TxnRead,
-    db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, DC>,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, DC>,
     field_id: u16,
-) -> heed::Result<Option<BoundCodec::DItem>>
+) -> zerodb_typed::Result<Option<BoundCodec::DItem>>
 where
     BoundCodec: BytesDecode<'t>,
 {
@@ -76,7 +76,7 @@ where
     if let Some(first) = level0_iter_forward.next() {
         let (first_key, _) = first?;
         let first_key = FacetGroupKeyCodec::<BoundCodec>::bytes_decode(first_key)
-            .map_err(heed::Error::Decoding)?;
+            .map_err(zerodb_typed::Error::Decoding)?;
         Ok(Some(first_key.left_bound))
     } else {
         Ok(None)
@@ -86,9 +86,9 @@ where
 /// Get the last facet value in the facet database
 pub(crate) fn get_last_facet_value<'t, BoundCodec, DC>(
     txn: &'t impl TxnRead,
-    db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, DC>,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, DC>,
     field_id: u16,
-) -> heed::Result<Option<BoundCodec::DItem>>
+) -> zerodb_typed::Result<Option<BoundCodec::DItem>>
 where
     BoundCodec: BytesDecode<'t>,
 {
@@ -100,7 +100,7 @@ where
     if let Some(last) = level0_iter_backward.next() {
         let (last_key, _) = last?;
         let last_key = FacetGroupKeyCodec::<BoundCodec>::bytes_decode(last_key)
-            .map_err(heed::Error::Decoding)?;
+            .map_err(zerodb_typed::Error::Decoding)?;
         Ok(Some(last_key.left_bound))
     } else {
         Ok(None)
@@ -110,9 +110,9 @@ where
 /// Get the height of the highest level in the facet database
 pub(crate) fn get_highest_level<'t, DC>(
     txn: &'t impl TxnRead,
-    db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, DC>,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, DC>,
     field_id: u16,
-) -> heed::Result<u8> {
+) -> zerodb_typed::Result<u8> {
     let field_id_prefix = &field_id.to_be_bytes();
     Ok(db
         .remap_types::<Bytes, DecodeIgnore>()

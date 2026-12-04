@@ -1,4 +1,4 @@
-use heed::TxnRead;
+use zerodb_typed::TxnRead;
 
 use crate::distance::Distance;
 use crate::internals::KeyCodec;
@@ -8,7 +8,7 @@ use crate::{Database, ItemId, Node, NodeCodec, Result};
 
 // used by the reader
 pub struct ItemIter<'t, D: Distance> {
-    pub inner: heed::RoPrefix<'t, KeyCodec, NodeCodec<D>>,
+    pub inner: zerodb_typed::RoPrefix<'t, KeyCodec, NodeCodec<D>>,
     dimensions: usize,
 }
 
@@ -18,7 +18,7 @@ impl<'t, D: Distance> ItemIter<'t, D> {
         index: u16,
         dimensions: usize,
         rtxn: &'t impl TxnRead,
-    ) -> heed::Result<Self> {
+    ) -> zerodb_typed::Result<Self> {
         Ok(ItemIter {
             inner: database
                 .remap_key_type::<PrefixCodec>()

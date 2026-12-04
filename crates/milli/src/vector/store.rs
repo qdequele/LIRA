@@ -1,10 +1,10 @@
 use hannoy::distances::{Cosine, Hamming};
 use hannoy::{ItemId, Searched};
-use heed::TxnRead;
-use heed::{RoTxn, RwTxn, Unspecified};
 use ordered_float::OrderedFloat;
 use roaring::RoaringBitmap;
 use serde::{Deserialize, Serialize};
+use zerodb_typed::TxnRead;
+use zerodb_typed::{RoTxn, RwTxn, Unspecified};
 
 use crate::progress::Progress;
 use crate::vector::Embeddings;

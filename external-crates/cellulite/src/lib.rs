@@ -8,13 +8,13 @@ use ::zerometry::Zerometry;
 use geo::{Densify, Geometry, Haversine};
 use geojson::GeoJson;
 use h3o::{CellIndex, Resolution};
-use heed::{
+use keys::{CellKeyCodec, ItemKeyCodec, Key, MetadataKey, UpdateType};
+use metadata::{Version, VersionCodec};
+use zerodb_typed::{
     DatabaseStat, Env, RwTxn, TxnRead, Unspecified,
     byteorder::BE,
     types::{Bytes, U32},
 };
-use keys::{CellKeyCodec, ItemKeyCodec, Key, MetadataKey, UpdateType};
-use metadata::{Version, VersionCodec};
 
 mod builder;
 mod error;
@@ -30,10 +30,10 @@ mod test;
 pub use crate::error::Error;
 use crate::{roaring::RoaringBitmapCodec, zerometry::ZerometryCodec};
 
-pub type ItemDb = heed::Database<ItemKeyCodec, ZerometryCodec>;
-pub type CellDb = heed::Database<CellKeyCodec, RoaringBitmapCodec>;
-pub type UpdateDb = heed::Database<U32<BE>, UpdateType>;
-pub type MetadataDb = heed::Database<MetadataKey, Unspecified>;
+pub type ItemDb = zerodb_typed::Database<ItemKeyCodec, ZerometryCodec>;
+pub type CellDb = zerodb_typed::Database<CellKeyCodec, RoaringBitmapCodec>;
+pub type UpdateDb = zerodb_typed::Database<U32<BE>, UpdateType>;
+pub type MetadataDb = zerodb_typed::Database<MetadataKey, Unspecified>;
 pub type ItemId = u32;
 
 steppe::make_enum_progress! {
@@ -75,19 +75,19 @@ impl Cellulite {
         4
     }
 
-    pub fn item_db_stats(&self, rtxn: &impl TxnRead) -> heed::Result<DatabaseStat> {
+    pub fn item_db_stats(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<DatabaseStat> {
         self.item.stat(rtxn)
     }
 
-    pub fn cell_db_stats(&self, rtxn: &impl TxnRead) -> heed::Result<DatabaseStat> {
+    pub fn cell_db_stats(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<DatabaseStat> {
         self.cell.stat(rtxn)
     }
 
-    pub fn update_db_stats(&self, rtxn: &impl TxnRead) -> heed::Result<DatabaseStat> {
+    pub fn update_db_stats(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<DatabaseStat> {
         self.update.stat(rtxn)
     }
 
-    pub fn metadata_db_stats(&self, rtxn: &impl TxnRead) -> heed::Result<DatabaseStat> {
+    pub fn metadata_db_stats(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<DatabaseStat> {
         self.metadata.stat(rtxn)
     }
 
@@ -100,10 +100,11 @@ impl Cellulite {
     ///
     /// ZeroDB port: takes the environment instead of heed's `DatabaseOpener`.
     pub fn create_from_dbo(env: &Env, wtxn: &mut RwTxn, prefix: &str) -> Result<Self> {
-        let item = heed::Database::create(env, wtxn, Some(&format!("{prefix}-item")))?;
-        let cell = heed::Database::create(env, wtxn, Some(&format!("{prefix}-cell")))?;
-        let update = heed::Database::create(env, wtxn, Some(&format!("{prefix}-update")))?;
-        let metadata = heed::Database::create(env, wtxn, Some(&format!("{prefix}-metadata")))?;
+        let item = zerodb_typed::Database::create(env, wtxn, Some(&format!("{prefix}-item")))?;
+        let cell = zerodb_typed::Database::create(env, wtxn, Some(&format!("{prefix}-cell")))?;
+        let update = zerodb_typed::Database::create(env, wtxn, Some(&format!("{prefix}-update")))?;
+        let metadata =
+            zerodb_typed::Database::create(env, wtxn, Some(&format!("{prefix}-metadata")))?;
         Ok(Self { item, cell, update, metadata, threshold: Self::default_threshold() })
     }
 
@@ -112,14 +113,15 @@ impl Cellulite {
     ///
     /// ZeroDB port: takes the environment instead of heed's `DatabaseOpener`.
     pub fn open_from_dbo(env: &Env, rtxn: &impl TxnRead, prefix: &str) -> Result<Self> {
-        let item = heed::Database::open(env, rtxn, Some(&format!("{prefix}-item")))?
+        let item = zerodb_typed::Database::open(env, rtxn, Some(&format!("{prefix}-item")))?
             .ok_or(Error::DatabaseDoesntExists)?;
-        let cell = heed::Database::open(env, rtxn, Some(&format!("{prefix}-cell")))?
+        let cell = zerodb_typed::Database::open(env, rtxn, Some(&format!("{prefix}-cell")))?
             .ok_or(Error::DatabaseDoesntExists)?;
-        let update = heed::Database::open(env, rtxn, Some(&format!("{prefix}-update")))?
+        let update = zerodb_typed::Database::open(env, rtxn, Some(&format!("{prefix}-update")))?
             .ok_or(Error::DatabaseDoesntExists)?;
-        let metadata = heed::Database::open(env, rtxn, Some(&format!("{prefix}-metadata")))?
-            .ok_or(Error::DatabaseDoesntExists)?;
+        let metadata =
+            zerodb_typed::Database::open(env, rtxn, Some(&format!("{prefix}-metadata")))?
+                .ok_or(Error::DatabaseDoesntExists)?;
         Ok(Self { item, cell, update, metadata, threshold: Self::default_threshold() })
     }
 
@@ -148,7 +150,7 @@ impl Cellulite {
     }
 
     /// Return the version of the cellulite database.
-    pub fn get_version(&self, rtxn: &impl TxnRead) -> heed::Result<Version> {
+    pub fn get_version(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<Version> {
         self.metadata
             .remap_data_type::<VersionCodec>()
             .get(rtxn, &MetadataKey::Version)
@@ -157,7 +159,7 @@ impl Cellulite {
             .map(|opt| opt.unwrap_or_default())
     }
 
-    fn set_version(&self, wtxn: &mut RwTxn, version: &Version) -> heed::Result<()> {
+    fn set_version(&self, wtxn: &mut RwTxn, version: &Version) -> zerodb_typed::Result<()> {
         self.metadata.remap_data_type::<VersionCodec>().put(wtxn, &MetadataKey::Version, version)
     }
 
@@ -165,7 +167,8 @@ impl Cellulite {
     pub fn inner_db_cells<'a>(
         &self,
         rtxn: &'a impl TxnRead,
-    ) -> Result<impl Iterator<Item = Result<(CellIndex, RoaringBitmap), heed::Error>> + 'a> {
+    ) -> Result<impl Iterator<Item = Result<(CellIndex, RoaringBitmap), zerodb_typed::Error>> + 'a>
+    {
         Ok(self
             .cell
             .iter(rtxn)?
@@ -186,7 +189,8 @@ impl Cellulite {
     pub fn inner_belly_cells<'a>(
         &self,
         rtxn: &'a impl TxnRead,
-    ) -> Result<impl Iterator<Item = Result<(CellIndex, RoaringBitmap), heed::Error>> + 'a> {
+    ) -> Result<impl Iterator<Item = Result<(CellIndex, RoaringBitmap), zerodb_typed::Error>> + 'a>
+    {
         Ok(self
             .cell
             .iter(rtxn)?
@@ -212,7 +216,8 @@ impl Cellulite {
     pub fn items<'a>(
         &self,
         rtxn: &'a impl TxnRead,
-    ) -> Result<impl Iterator<Item = Result<(ItemId, Zerometry<'a>), heed::Error>> + 'a> {
+    ) -> Result<impl Iterator<Item = Result<(ItemId, Zerometry<'a>), zerodb_typed::Error>> + 'a>
+    {
         Ok(self.item.iter(rtxn)?)
     }
 

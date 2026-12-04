@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use big_s::S;
 use bumpalo::Bump;
 use fst::IntoStreamer;
-use heed::RwTxn;
 use http_client::policy::IpPolicy;
 use maplit::hashset;
 use time::OffsetDateTime;
+use zerodb_typed::RwTxn;
 
 use super::*;
 use crate::constants::RESERVED_GEO_FIELD_NAME;

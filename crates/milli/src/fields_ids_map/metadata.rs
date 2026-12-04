@@ -1,6 +1,6 @@
-use heed::TxnRead;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::num::NonZeroU16;
+use zerodb_typed::TxnRead;
 
 use charabia::Language;
 

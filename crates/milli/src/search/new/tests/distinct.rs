@@ -14,8 +14,8 @@ It doesn't test properly:
 use std::collections::HashSet;
 
 use big_s::S;
-use heed::RoTxn;
 use maplit::hashset;
+use zerodb_typed::RoTxn;
 
 use super::collect_field_values;
 use crate::index::tests::TempIndex;

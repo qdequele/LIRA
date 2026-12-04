@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use grenad::CompressionType;
-use heed::types::{Bytes, Str};
-use heed::Database;
+use zerodb_typed::types::{Bytes, Str};
+use zerodb_typed::Database;
 
 use crate::update::del_add::{deladd_serialize_add_side, DelAdd, KvWriterDelAdd};
 use crate::update::index_documents::{
@@ -12,7 +12,7 @@ use crate::update::index_documents::{
 use crate::{CboRoaringBitmapCodec, Result};
 
 pub struct WordPrefixDocids<'t, 'i> {
-    wtxn: &'t mut heed::RwTxn<'i>,
+    wtxn: &'t mut zerodb_typed::RwTxn<'i>,
     word_docids: Database<Str, CboRoaringBitmapCodec>,
     word_prefix_docids: Database<Str, CboRoaringBitmapCodec>,
     pub(crate) chunk_compression_type: CompressionType,
@@ -23,7 +23,7 @@ pub struct WordPrefixDocids<'t, 'i> {
 
 impl<'t, 'i> WordPrefixDocids<'t, 'i> {
     pub fn new(
-        wtxn: &'t mut heed::RwTxn<'i>,
+        wtxn: &'t mut zerodb_typed::RwTxn<'i>,
         word_docids: Database<Str, CboRoaringBitmapCodec>,
         word_prefix_docids: Database<Str, CboRoaringBitmapCodec>,
     ) -> WordPrefixDocids<'t, 'i> {

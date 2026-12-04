@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use meilisearch_types::heed::{Database, RwTxn};
 use meilisearch_types::milli::{CboRoaringBitmapCodec, BEU32};
 use meilisearch_types::tasks::{Kind, Status};
+use meilisearch_types::zerodb_typed::{Database, RwTxn};
 use roaring::RoaringBitmap;
 use tracing::info;
 
@@ -15,7 +15,7 @@ pub struct RemoveOrphanBatches;
 impl UpgradeIndexScheduler for RemoveOrphanBatches {
     fn upgrade<'e>(
         &self,
-        dbo: &meilisearch_types::heed::Env,
+        dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
     ) -> anyhow::Result<()> {
         let batch_queue = BatchQueue::new(dbo, wtxn)?;
@@ -71,7 +71,7 @@ pub struct FixupIndexTasks;
 impl super::UpgradeIndexScheduler for FixupIndexTasks {
     fn upgrade<'e>(
         &self,
-        dbo: &meilisearch_types::heed::Env,
+        dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
     ) -> anyhow::Result<()> {
         let queue = TaskQueue::new(dbo, wtxn)?;

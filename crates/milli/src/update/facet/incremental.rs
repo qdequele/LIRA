@@ -1,12 +1,12 @@
-use heed::TxnRead;
 use std::fs::File;
 use std::io::BufReader;
+use zerodb_typed::TxnRead;
 
 use grenad::Merger;
-use heed::types::{Bytes, DecodeIgnore};
-use heed::{BytesDecode, Error, RwTxn};
 use obkv::KvReader;
 use roaring::RoaringBitmap;
+use zerodb_typed::types::{Bytes, DecodeIgnore};
+use zerodb_typed::{BytesDecode, Error, RwTxn};
 
 use crate::facet::FacetType;
 use crate::heed_codec::facet::{
@@ -100,7 +100,7 @@ impl FacetsUpdateIncremental {
             }
 
             let key = FacetGroupKeyCodec::<BytesRefCodec>::bytes_decode(key)
-                .map_err(heed::Error::Encoding)?;
+                .map_err(zerodb_typed::Error::Encoding)?;
 
             if facet_level_may_be_updated && current_field_id.is_some_and(|fid| fid != key.field_id)
             {
@@ -114,13 +114,13 @@ impl FacetsUpdateIncremental {
             let docids_to_delete = value
                 .get(DelAdd::Deletion)
                 .map(CboRoaringBitmapCodec::bytes_decode)
-                .map(|o| o.map_err(heed::Error::Encoding))
+                .map(|o| o.map_err(zerodb_typed::Error::Encoding))
                 .transpose()?;
 
             let docids_to_add = value
                 .get(DelAdd::Addition)
                 .map(CboRoaringBitmapCodec::bytes_decode)
-                .map(|o| o.map_err(heed::Error::Encoding))
+                .map(|o| o.map_err(zerodb_typed::Error::Encoding))
                 .transpose()?;
 
             let level_size_changed = self.inner.modify(
@@ -150,7 +150,7 @@ impl FacetsUpdateIncremental {
 
 /// Implementation of `FacetsUpdateIncremental` that is independent of milli's `Index` type
 pub struct FacetsUpdateIncrementalInner {
-    pub db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    pub db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     pub group_size: u8,
     pub min_level_size: u8,
     pub max_group_size: u8,

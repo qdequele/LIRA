@@ -1,11 +1,11 @@
-use meilisearch_types::heed::TxnRead;
+use meilisearch_types::zerodb_typed::TxnRead;
 use std::ops::{Bound, RangeBounds};
 
-use meilisearch_types::heed::types::{DecodeIgnore, SerdeBincode, SerdeJson, Str};
-use meilisearch_types::heed::{Database, RoTxn, RwTxn};
 use meilisearch_types::milli::{CboRoaringBitmapCodec, RoaringBitmapCodec, BEU32};
 use meilisearch_types::tasks::network::DbTaskNetwork;
 use meilisearch_types::tasks::{Kind, KindWithContent, Status, Task};
+use meilisearch_types::zerodb_typed::types::{DecodeIgnore, SerdeBincode, SerdeJson, Str};
+use meilisearch_types::zerodb_typed::{Database, RoTxn, RwTxn};
 use roaring::{MultiOps, RoaringBitmap};
 use time::OffsetDateTime;
 
@@ -92,15 +92,15 @@ impl TaskQueue {
             finished_at.stat(rtxn)?,
         ]
         .iter()
-        .map(meilisearch_types::heed::DatabaseStat::non_free_page_size)
+        .map(meilisearch_types::zerodb_typed::DatabaseStat::non_free_page_size)
         .sum();
         Ok(total_size as u64)
     }
 
     pub(crate) fn new(
-        dbo: &meilisearch_types::heed::Env,
+        dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
-    ) -> meilisearch_types::heed::Result<Self> {
+    ) -> meilisearch_types::zerodb_typed::Result<Self> {
         Ok(Self {
             all_tasks: Database::create(dbo, wtxn, Some(db_name::ALL_TASKS))?,
             status: Database::create(dbo, wtxn, Some(db_name::STATUS))?,

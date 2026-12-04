@@ -16,7 +16,6 @@ use meilisearch_types::deserr::DeserrJsonError;
 use meilisearch_types::dynamic_search_rules::Conditions;
 use meilisearch_types::error::deserr_codes::*;
 use meilisearch_types::error::{Code, ResponseError};
-use meilisearch_types::heed::RoTxn;
 use meilisearch_types::index_uid::IndexUid;
 use meilisearch_types::locales::Locale;
 use meilisearch_types::milli::dynamic_search_rules::{ConditionOutcomes, RuleActions};
@@ -32,6 +31,7 @@ use meilisearch_types::milli::{
     MetadataBuilder, OrderBy, PatternMatch, SearchForFacetValues, UserError,
 };
 use meilisearch_types::settings::DEFAULT_PAGINATION_MAX_TOTAL_HITS;
+use meilisearch_types::zerodb_typed::RoTxn;
 use meilisearch_types::{milli, Document};
 use milli::tokenizer::{Language, TokenizerBuilder};
 use milli::{

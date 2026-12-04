@@ -1,6 +1,6 @@
 use std::mem;
 
-use heed::{BoxedError, BytesDecode};
+use zerodb_typed::{BoxedError, BytesDecode};
 
 use crate::heed_codec::BytesDecodeOwned;
 

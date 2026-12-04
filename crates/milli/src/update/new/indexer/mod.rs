@@ -1,10 +1,10 @@
-use heed::TxnRead;
 use std::collections::{BTreeMap, BTreeSet, LinkedList};
 use std::iter;
 use std::ops::Bound;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once, RwLock};
 use std::thread::{self, Builder};
+use zerodb_typed::TxnRead;
 
 use big_s::S;
 use document_changes::{DocumentChanges, IndexingContext};
@@ -13,8 +13,6 @@ pub use document_operation::{IndexOperations, Payload, PayloadStats};
 pub use document_updater::{DocumentUpdateChanges, DocumentUpdater};
 use fst::{IntoStreamer, Streamer as _};
 use hashbrown::HashMap;
-use heed::types::{Bytes, DecodeIgnore, Str, Unit};
-use heed::{BytesDecode, Database, RoTxn, RwTxn};
 pub use mini_string::MiniString;
 pub use partial_dump::PartialDump;
 pub use post_processing::recompute_word_fst_from_word_docids_database;
@@ -24,6 +22,8 @@ pub use update_by_function::UpdateByFunction;
 pub use word_delta::WordDelta;
 use write::{build_vectors, write_to_db};
 pub use write::{update_index, ChannelCongestion};
+use zerodb_typed::types::{Bytes, DecodeIgnore, Str, Unit};
+use zerodb_typed::{BytesDecode, Database, RoTxn, RwTxn};
 
 use super::channel::*;
 use super::thread_local::ThreadLocal;
@@ -1064,7 +1064,7 @@ fn fetch_keys_to_delete_in_parallel(
     // We generate enough read transactions for each thread.
     let rtxns = iter::repeat_with(|| index.env.nested_read_txn(wtxn))
         .take(bounds.len().saturating_sub(1))
-        .collect::<heed::Result<Vec<_>>>()?;
+        .collect::<zerodb_typed::Result<Vec<_>>>()?;
 
     // Run parallel fetching directly in the current rayon threadpool
     let results = rtxns
@@ -1082,8 +1082,8 @@ fn fetch_keys_to_delete_in_parallel(
             let iter = database.remap_types::<Bytes, DecodeIgnore>().range(&rtxn, &bound);
             for result in iter? {
                 let (key_bytes, ()) = result?;
-                let (_word, fid) =
-                    StrBEU16Codec::bytes_decode(key_bytes).map_err(heed::Error::Decoding)?;
+                let (_word, fid) = StrBEU16Codec::bytes_decode(key_bytes)
+                    .map_err(zerodb_typed::Error::Decoding)?;
 
                 if fids_to_delete.contains(&fid) {
                     keys_to_delete.push(key_bytes.to_vec().into_boxed_slice());

@@ -66,7 +66,7 @@ use serde::de::DeserializeSeed as _;
 use serde_json::Value;
 pub use thread_pool_no_abort::{CaughtPanic, ThreadPoolNoAbort, ThreadPoolNoAbortBuilder};
 use value_paths_visitor::ValuePathsVisitor;
-pub use {arroy, cellulite, charabia as tokenizer, hannoy, heed, rhai};
+pub use {arroy, cellulite, charabia as tokenizer, hannoy, rhai, zerodb_typed};
 
 pub use self::asc_desc::{AscDesc, AscDescError, Member, SortError};
 pub use self::attribute_patterns::{AttributePatterns, PatternMatch};
@@ -109,9 +109,9 @@ pub use self::update::{
 pub type Result<T, E = error::Error> = std::result::Result<T, E>;
 
 pub type Attribute = u32;
-pub type BEU16 = heed::types::U16<heed::byteorder::BE>;
-pub type BEU32 = heed::types::U32<heed::byteorder::BE>;
-pub type BEU64 = heed::types::U64<heed::byteorder::BE>;
+pub type BEU16 = zerodb_typed::types::U16<zerodb_typed::byteorder::BE>;
+pub type BEU32 = zerodb_typed::types::U32<zerodb_typed::byteorder::BE>;
+pub type BEU64 = zerodb_typed::types::U64<zerodb_typed::byteorder::BE>;
 pub type DocumentId = u32;
 pub type FastMap4<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher32>>;
 pub type FastMap8<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher64>>;

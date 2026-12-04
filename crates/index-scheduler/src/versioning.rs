@@ -1,8 +1,8 @@
-use meilisearch_types::heed::types::Str;
-use meilisearch_types::heed::TxnRead;
-use meilisearch_types::heed::{self, Database, RwTxn};
 use meilisearch_types::milli::heed_codec::version::VersionCodec;
 use meilisearch_types::versioning;
+use meilisearch_types::zerodb_typed::types::Str;
+use meilisearch_types::zerodb_typed::TxnRead;
+use meilisearch_types::zerodb_typed::{self, Database, RwTxn};
 
 use crate::upgrade::upgrade_index_scheduler;
 use crate::Result;
@@ -31,7 +31,10 @@ impl Versioning {
         Ok(self.version.stat(rtxn)?.non_free_page_size() as u64)
     }
 
-    pub fn get_version(&self, rtxn: &impl TxnRead) -> Result<Option<(u32, u32, u32)>, heed::Error> {
+    pub fn get_version(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> Result<Option<(u32, u32, u32)>, zerodb_typed::Error> {
         self.version.get(rtxn, entry_name::MAIN)
     }
 
@@ -39,11 +42,11 @@ impl Versioning {
         &self,
         wtxn: &mut RwTxn,
         version: (u32, u32, u32),
-    ) -> Result<(), heed::Error> {
+    ) -> Result<(), zerodb_typed::Error> {
         self.version.put(wtxn, entry_name::MAIN, &version)
     }
 
-    pub fn set_current_version(&self, wtxn: &mut RwTxn) -> Result<(), heed::Error> {
+    pub fn set_current_version(&self, wtxn: &mut RwTxn) -> Result<(), zerodb_typed::Error> {
         let major = versioning::VERSION_MAJOR;
         let minor = versioning::VERSION_MINOR;
         let patch = versioning::VERSION_PATCH;
@@ -52,15 +55,15 @@ impl Versioning {
 
     /// Return `Self` without checking anything about the version
     pub fn raw_new(
-        dbo: &meilisearch_types::heed::Env,
+        dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
-    ) -> Result<Self, heed::Error> {
+    ) -> Result<Self, zerodb_typed::Error> {
         let version = Database::create(dbo, wtxn, Some(db_name::VERSION))?;
         Ok(Self { version })
     }
 
     pub(crate) fn new(
-        dbo: &meilisearch_types::heed::Env,
+        dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
         db_version: (u32, u32, u32),
     ) -> Result<Self> {

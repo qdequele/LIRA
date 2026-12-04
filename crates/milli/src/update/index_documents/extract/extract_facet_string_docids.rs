@@ -6,8 +6,8 @@ use std::{io, str};
 
 use charabia::normalizer::{Normalize, NormalizerOption};
 use charabia::{Language, StrDetection, Token};
-use heed::types::SerdeJson;
-use heed::BytesEncode;
+use zerodb_typed::types::SerdeJson;
+use zerodb_typed::BytesEncode;
 
 use super::helpers::{create_sorter, sorter_into_reader, try_split_array_at, GrenadParameters};
 use crate::heed_codec::facet::{FacetGroupKey, FacetGroupKeyCodec};
@@ -114,13 +114,14 @@ fn extract_facet_string_docids_document_update<R: io::Read + io::Seek>(
             buffer.clear();
             let mut obkv = KvWriterDelAdd::new(&mut buffer);
             for (deladd_key, _) in deladd_reader.iter() {
-                let val = SerdeJson::bytes_encode(&set).map_err(heed::Error::Encoding)?;
+                let val = SerdeJson::bytes_encode(&set).map_err(zerodb_typed::Error::Encoding)?;
                 obkv.insert(deladd_key, val)?;
             }
             obkv.finish()?;
 
             let key: (u16, &str) = (field_id, hyper_normalized_value.as_ref());
-            let key_bytes = BEU16StrCodec::bytes_encode(&key).map_err(heed::Error::Encoding)?;
+            let key_bytes =
+                BEU16StrCodec::bytes_encode(&key).map_err(zerodb_typed::Error::Encoding)?;
             normalized_facet_string_docids_sorter.insert(key_bytes, &buffer)?;
         }
 
@@ -243,27 +244,30 @@ fn extract_facet_string_docids_settings<R: io::Read + io::Seek>(
                 buffer.clear();
                 let mut obkv = KvWriterDelAdd::new(&mut buffer);
                 for (deladd_key, _) in deladd_reader.iter() {
-                    let val = SerdeJson::bytes_encode(&set).map_err(heed::Error::Encoding)?;
+                    let val =
+                        SerdeJson::bytes_encode(&set).map_err(zerodb_typed::Error::Encoding)?;
                     obkv.insert(deladd_key, val)?;
                 }
                 obkv.finish()?;
 
                 let key: (u16, &str) = (field_id, new_hyper_normalized_value.as_ref());
-                let key_bytes = BEU16StrCodec::bytes_encode(&key).map_err(heed::Error::Encoding)?;
+                let key_bytes =
+                    BEU16StrCodec::bytes_encode(&key).map_err(zerodb_typed::Error::Encoding)?;
                 normalized_facet_string_docids_sorter.insert(key_bytes, &buffer)?;
             } else {
                 // if the facet string is different, we need to insert the deletion and addition in different obkv because the related key is different.
                 // deletion
                 if let Some(old_hyper_normalized_value) = old_hyper_normalized_value {
                     // insert old value
-                    let val = SerdeJson::bytes_encode(&set).map_err(heed::Error::Encoding)?;
+                    let val =
+                        SerdeJson::bytes_encode(&set).map_err(zerodb_typed::Error::Encoding)?;
                     buffer.clear();
                     let mut obkv = KvWriterDelAdd::new(&mut buffer);
                     obkv.insert(DelAdd::Deletion, val)?;
                     obkv.finish()?;
                     let key: (u16, &str) = (field_id, old_hyper_normalized_value.as_ref());
                     let key_bytes =
-                        BEU16StrCodec::bytes_encode(&key).map_err(heed::Error::Encoding)?;
+                        BEU16StrCodec::bytes_encode(&key).map_err(zerodb_typed::Error::Encoding)?;
                     normalized_facet_string_docids_sorter.insert(key_bytes, &buffer)?;
                 }
 
@@ -272,14 +276,15 @@ fn extract_facet_string_docids_settings<R: io::Read + io::Seek>(
                     && deladd_reader.get(DelAdd::Addition).is_some()
                 {
                     // insert new value
-                    let val = SerdeJson::bytes_encode(&set).map_err(heed::Error::Encoding)?;
+                    let val =
+                        SerdeJson::bytes_encode(&set).map_err(zerodb_typed::Error::Encoding)?;
                     buffer.clear();
                     let mut obkv = KvWriterDelAdd::new(&mut buffer);
                     obkv.insert(DelAdd::Addition, val)?;
                     obkv.finish()?;
                     let key: (u16, &str) = (field_id, new_hyper_normalized_value.as_ref());
                     let key_bytes =
-                        BEU16StrCodec::bytes_encode(&key).map_err(heed::Error::Encoding)?;
+                        BEU16StrCodec::bytes_encode(&key).map_err(zerodb_typed::Error::Encoding)?;
                     normalized_facet_string_docids_sorter.insert(key_bytes, &buffer)?;
                 }
             }

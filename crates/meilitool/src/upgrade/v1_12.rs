@@ -2,7 +2,7 @@
 //! - The new indexer changed the update files format from OBKV to ndjson. https://github.com/meilisearch/meilisearch/pull/4900
 
 use crate::heed_compat::{CommitOrAbort, EnvExt};
-use meilisearch_types::heed::TxnRead;
+use meilisearch_types::zerodb_typed::TxnRead;
 use std::borrow::Cow;
 use std::io::BufWriter;
 use std::path::Path;
@@ -12,9 +12,9 @@ use anyhow::Context;
 use file_store::FileStore;
 use indexmap::IndexMap;
 use meilisearch_types::milli::documents::DocumentsBatchReader;
-use meilisearch_types::milli::heed::types::{SerdeJson, Str};
-use meilisearch_types::milli::heed::{Database, EnvOpenOptions, RwTxn};
 use meilisearch_types::milli::progress::Step;
+use meilisearch_types::milli::zerodb_typed::types::{SerdeJson, Str};
+use meilisearch_types::milli::zerodb_typed::{Database, EnvOpenOptions, RwTxn};
 use meilisearch_types::milli::{CreateOrOpen, FieldDistribution, Index};
 use serde::Serialize;
 use serde_json::value::RawValue;

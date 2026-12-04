@@ -1,7 +1,7 @@
 use std::ops::Bound;
 
-use heed::Result;
 use roaring::RoaringBitmap;
+use zerodb_typed::Result;
 
 use super::{get_first_facet_value, get_highest_level, get_last_facet_value};
 use crate::heed_codec::facet::{
@@ -13,8 +13,8 @@ use crate::heed_codec::BytesRefCodec;
 ///
 /// This function does the same thing, but in the opposite order.
 pub fn descending_facet_sort<'t>(
-    rtxn: &'t heed::RoTxn<'t>,
-    db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    rtxn: &'t zerodb_typed::RoTxn<'t>,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     field_id: u16,
     candidates: RoaringBitmap,
 ) -> Result<impl Iterator<Item = Result<(RoaringBitmap, &'t [u8])>> + 't> {
@@ -36,14 +36,14 @@ pub fn descending_facet_sort<'t>(
 }
 
 struct DescendingFacetSort<'t> {
-    rtxn: &'t heed::RoTxn<'t>,
-    db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    rtxn: &'t zerodb_typed::RoTxn<'t>,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     field_id: u16,
     #[allow(clippy::type_complexity)]
     stack: Vec<(
         RoaringBitmap,
         std::iter::Take<
-            heed::RoRevRange<'t, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+            zerodb_typed::RoRevRange<'t, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
         >,
         Bound<&'t [u8]>,
     )>,

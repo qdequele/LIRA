@@ -6,10 +6,10 @@ use std::collections::{HashMap, HashSet};
 
 use error::{AuthControllerError, Result};
 use maplit::hashset;
-use meilisearch_types::heed::Env;
 use meilisearch_types::index_uid_pattern::IndexUidPattern;
 use meilisearch_types::keys::{Action, CreateApiKey, Key, PatchApiKey};
 use meilisearch_types::milli::update::Setting;
+use meilisearch_types::zerodb_typed::Env;
 use serde::{Deserialize, Serialize};
 pub use store::open_auth_store_env;
 use store::{generate_key_as_hexa, HeedAuthStore};

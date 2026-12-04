@@ -25,7 +25,7 @@ use crate::{FieldId, Index, Result};
 /// - if reader.is_empty(), this function may panic in some cases
 #[tracing::instrument(level = "trace", skip_all, target = "indexing::documents")]
 pub fn enrich_documents_batch<R: Read + Seek>(
-    rtxn: &impl heed::TxnRead,
+    rtxn: &impl zerodb_typed::TxnRead,
     index: &Index,
     autogenerate_docids: bool,
     reader: DocumentsBatchReader<R>,

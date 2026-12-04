@@ -6,11 +6,11 @@ use std::mem::size_of;
 
 use bytemuck::bytes_of;
 use grenad::Sorter;
-use heed::BytesEncode;
 use itertools::{merge_join_by, EitherOrBoth, Itertools};
 use ordered_float::OrderedFloat;
 use roaring::RoaringBitmap;
 use serde_json::{from_slice, Value};
+use zerodb_typed::BytesEncode;
 use FilterableValues::{Empty, Null, Values};
 
 use super::helpers::{create_sorter, sorter_into_reader, GrenadParameters, KeepFirst};

@@ -32,7 +32,7 @@ edition = "2024"
 bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
 byteorder = "1.5.0"
 hashbrown = "0.17.1"
-heed = { workspace = true }
+zerodb-typed = { workspace = true }
 min-max-heap = "1.3.0"
 page_size = "0.6.0"
 papaya = "0.2.4"

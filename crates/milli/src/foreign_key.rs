@@ -1,5 +1,5 @@
-use heed::types::{SerdeJson, Str};
-use heed::{RoTxn, RwTxn};
+use zerodb_typed::types::{SerdeJson, Str};
+use zerodb_typed::{RoTxn, RwTxn};
 
 use crate::index::main_key;
 use crate::Index;
@@ -21,15 +21,15 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         keys: &[ForeignKey],
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(wtxn, main_key::FOREIGN_KEYS_KEY, &keys)
     }
 
-    pub(crate) fn delete_foreign_keys(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_foreign_keys(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::FOREIGN_KEYS_KEY)
     }
 
-    pub fn foreign_keys(&self, rtxn: &RoTxn<'_>) -> heed::Result<Vec<ForeignKey>> {
+    pub fn foreign_keys(&self, rtxn: &RoTxn<'_>) -> zerodb_typed::Result<Vec<ForeignKey>> {
         self.main
             .remap_types::<Str, SerdeJson<_>>()
             .get(rtxn, main_key::FOREIGN_KEYS_KEY)

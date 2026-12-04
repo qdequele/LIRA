@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 
 use h3o::CellIndex;
-use heed::{
+use roaring::RoaringBitmap;
+use zerodb_typed::{
     TxnRead,
     byteorder::{BE, BigEndian, ByteOrder},
     types::U64,
 };
-use roaring::RoaringBitmap;
 
 use crate::CellDb;
 
@@ -16,19 +16,21 @@ use crate::CellDb;
 /// keys must be aligned of 64 bits.
 pub struct ItemKeyCodec;
 
-impl heed::BytesEncode<'_> for ItemKeyCodec {
+impl zerodb_typed::BytesEncode<'_> for ItemKeyCodec {
     type EItem = u32;
 
-    fn bytes_encode(item: &'_ Self::EItem) -> Result<std::borrow::Cow<'_, [u8]>, heed::BoxedError> {
+    fn bytes_encode(
+        item: &'_ Self::EItem,
+    ) -> Result<std::borrow::Cow<'_, [u8]>, zerodb_typed::BoxedError> {
         let aligned_item = *item as u64;
         Ok(Cow::from(aligned_item.to_be_bytes().to_vec()))
     }
 }
 
-impl heed::BytesDecode<'_> for ItemKeyCodec {
+impl zerodb_typed::BytesDecode<'_> for ItemKeyCodec {
     type DItem = u32;
 
-    fn bytes_decode(bytes: &'_ [u8]) -> Result<Self::DItem, heed::BoxedError> {
+    fn bytes_decode(bytes: &'_ [u8]) -> Result<Self::DItem, zerodb_typed::BoxedError> {
         U64::<BE>::bytes_decode(bytes).map(|n| n as u32)
     }
 }
@@ -40,10 +42,12 @@ impl heed::BytesDecode<'_> for ItemKeyCodec {
 /// - And finally there is some padding to align the roaring bitmap on 64 bits
 pub struct CellKeyCodec;
 
-impl<'a> heed::BytesEncode<'a> for CellKeyCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for CellKeyCodec {
     type EItem = Key;
 
-    fn bytes_encode(key: &'a Self::EItem) -> Result<std::borrow::Cow<'a, [u8]>, heed::BoxedError> {
+    fn bytes_encode(
+        key: &'a Self::EItem,
+    ) -> Result<std::borrow::Cow<'a, [u8]>, zerodb_typed::BoxedError> {
         const ALIGNMENT: usize = std::mem::size_of::<f64>();
         let mut ret: Vec<u8>;
         match key {
@@ -70,10 +74,10 @@ impl<'a> heed::BytesEncode<'a> for CellKeyCodec {
     }
 }
 
-impl heed::BytesDecode<'_> for CellKeyCodec {
+impl zerodb_typed::BytesDecode<'_> for CellKeyCodec {
     type DItem = Key;
 
-    fn bytes_decode(bytes: &'_ [u8]) -> Result<Self::DItem, heed::BoxedError> {
+    fn bytes_decode(bytes: &'_ [u8]) -> Result<Self::DItem, zerodb_typed::BoxedError> {
         let cell = BigEndian::read_u64(bytes);
         let bytes = &bytes[std::mem::size_of_val(&cell)..];
         let variant = bytes[0];
@@ -104,7 +108,7 @@ pub(crate) fn retrieve_cell_and_belly(
     rtxn: &impl TxnRead,
     db: &CellDb,
     cell_index: CellIndex,
-) -> Result<(Option<RoaringBitmap>, Option<RoaringBitmap>), heed::Error> {
+) -> Result<(Option<RoaringBitmap>, Option<RoaringBitmap>), zerodb_typed::Error> {
     let mut cell = None;
     let mut belly = None;
     let iter = db
@@ -128,18 +132,18 @@ pub enum UpdateType {
     Delete = 1,
 }
 
-impl<'a> heed::BytesEncode<'a> for UpdateType {
+impl<'a> zerodb_typed::BytesEncode<'a> for UpdateType {
     type EItem = Self;
 
-    fn bytes_encode(item: &Self::EItem) -> Result<Cow<'a, [u8]>, heed::BoxedError> {
+    fn bytes_encode(item: &Self::EItem) -> Result<Cow<'a, [u8]>, zerodb_typed::BoxedError> {
         Ok(Cow::Owned(vec![*item as u8]))
     }
 }
 
-impl<'a> heed::BytesDecode<'a> for UpdateType {
+impl<'a> zerodb_typed::BytesDecode<'a> for UpdateType {
     type DItem = Self;
 
-    fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, heed::BoxedError> {
+    fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, zerodb_typed::BoxedError> {
         match bytes {
             [b] if *b == UpdateType::Insert as u8 => Ok(UpdateType::Insert),
             [b] if *b == UpdateType::Delete as u8 => Ok(UpdateType::Delete),
@@ -153,18 +157,18 @@ pub enum MetadataKey {
     Version = 0,
 }
 
-impl<'a> heed::BytesEncode<'a> for MetadataKey {
+impl<'a> zerodb_typed::BytesEncode<'a> for MetadataKey {
     type EItem = Self;
 
-    fn bytes_encode(item: &Self::EItem) -> Result<Cow<'a, [u8]>, heed::BoxedError> {
+    fn bytes_encode(item: &Self::EItem) -> Result<Cow<'a, [u8]>, zerodb_typed::BoxedError> {
         Ok(Cow::Owned(vec![*item as u8]))
     }
 }
 
-impl<'a> heed::BytesDecode<'a> for MetadataKey {
+impl<'a> zerodb_typed::BytesDecode<'a> for MetadataKey {
     type DItem = Self;
 
-    fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, heed::BoxedError> {
+    fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, zerodb_typed::BoxedError> {
         match bytes {
             [b] if *b == MetadataKey::Version as u8 => Ok(MetadataKey::Version),
             _ => panic!("Invalid metadata key {bytes:?}"),

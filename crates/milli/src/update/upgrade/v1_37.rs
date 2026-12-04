@@ -1,6 +1,6 @@
 use arroy::Error::UnmatchingDistance as ArroyUnmatchingDistance;
 use hannoy::Error::UnmatchingDistance as HannoyUnmatchingDistance;
-use heed::RwTxn;
+use zerodb_typed::RwTxn;
 
 use super::UpgradeIndex;
 use crate::update::upgrade::UpgradeParams;
@@ -101,7 +101,7 @@ impl super::UpgradeIndex for AddShards {
 
     fn upgrade(
         &self,
-        wtxn: &mut heed::RwTxn,
+        wtxn: &mut zerodb_typed::RwTxn,
         index: &crate::Index,
         UpgradeParams { shards, .. }: UpgradeParams<'_>,
     ) -> crate::Result<bool> {

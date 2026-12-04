@@ -5,7 +5,6 @@ use std::io::Write;
 use big_s::S;
 use bumpalo::Bump;
 use either::{Either, Left, Right};
-use heed::EnvOpenOptions;
 use http_client::policy::IpPolicy;
 use maplit::{btreemap, hashset};
 use milli::progress::Progress;
@@ -20,6 +19,7 @@ use milli::{
 };
 use serde::{Deserialize, Deserializer};
 use slice_group_by::GroupBy;
+use zerodb_typed::EnvOpenOptions;
 
 mod distinct;
 mod facet_distribution;

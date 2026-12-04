@@ -2,9 +2,9 @@ use meilisearch_types::dynamic_search_rules::{
     Conditions as NewConditions, DynamicSearchRule as NewDynamicSearchRule, QueryCondition,
     RuleUid, TimeCondition,
 };
-use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::{Database, RwTxn};
 use meilisearch_types::milli::dynamic_search_rules::{PinAction as NewRuleAction, RuleActions};
+use meilisearch_types::zerodb_typed::types::{SerdeJson, Str};
+use meilisearch_types::zerodb_typed::{Database, RwTxn};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -16,7 +16,10 @@ pub(crate) struct LegacyDynamicSearchRulesStore {
 }
 
 impl LegacyDynamicSearchRulesStore {
-    pub fn new(dbo: &meilisearch_types::heed::Env, wtxn: &mut RwTxn) -> crate::Result<Self> {
+    pub fn new(
+        dbo: &meilisearch_types::zerodb_typed::Env,
+        wtxn: &mut RwTxn,
+    ) -> crate::Result<Self> {
         let persisted = Database::create(dbo, wtxn, Some(db_name::DYNAMIC_SEARCH_RULES))?;
 
         Ok(Self { persisted })

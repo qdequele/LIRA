@@ -2,11 +2,11 @@ use std::borrow::Cow;
 use std::convert::TryInto;
 use std::str;
 
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 
 pub struct BEU32StrCodec;
 
-impl<'a> heed::BytesDecode<'a> for BEU32StrCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for BEU32StrCodec {
     type DItem = (u32, &'a str);
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
@@ -17,7 +17,7 @@ impl<'a> heed::BytesDecode<'a> for BEU32StrCodec {
     }
 }
 
-impl<'a> heed::BytesEncode<'a> for BEU32StrCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for BEU32StrCodec {
     type EItem = (u32, &'a str);
 
     fn bytes_encode((n, s): &Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {

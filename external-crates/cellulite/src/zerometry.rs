@@ -1,12 +1,12 @@
 use std::borrow::Cow;
 
 use geo::Geometry;
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 use zerometry::Zerometry;
 
 pub struct ZerometryCodec;
 
-impl<'a> heed::BytesDecode<'a> for ZerometryCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for ZerometryCodec {
     type DItem = Zerometry<'a>;
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
@@ -22,7 +22,7 @@ impl<'a> heed::BytesDecode<'a> for ZerometryCodec {
     }
 }
 
-impl heed::BytesEncode<'_> for ZerometryCodec {
+impl zerodb_typed::BytesEncode<'_> for ZerometryCodec {
     type EItem = Geometry;
 
     fn bytes_encode(item: &Self::EItem) -> Result<Cow<'_, [u8]>, BoxedError> {

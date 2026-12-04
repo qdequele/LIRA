@@ -28,7 +28,6 @@ use meilisearch_types::features::{
     ChatCompletionPrompts as DbChatCompletionPrompts,
     ChatCompletionSource as DbChatCompletionSource, SystemRole,
 };
-use meilisearch_types::heed::RoTxn;
 use meilisearch_types::index_uid::IndexUid;
 use meilisearch_types::keys::actions;
 use meilisearch_types::milli::index::ChatConfig;
@@ -37,6 +36,7 @@ use meilisearch_types::milli::search::steps::TotalProcessingTimeStep;
 use meilisearch_types::milli::{
     all_obkv_to_json, obkv_to_json, FieldsIdsMap, OrderBy, PatternMatch,
 };
+use meilisearch_types::zerodb_typed::RoTxn;
 use meilisearch_types::{Document, Index};
 use serde::Deserialize;
 use serde_json::{json, Value};

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
-use heed::{NestedRoTxn, RwTxn};
 use roaring::RoaringBitmap;
+use zerodb_typed::{NestedRoTxn, RwTxn};
 
 use crate::key::{Key, KeyCodec, Prefix, PrefixCodec};
 use crate::node::{Item, Links, Node};
@@ -49,8 +49,8 @@ impl<'t, D: Distance> FrozenReader<'t, D> {
     pub fn iter_layer_links(
         &self,
         layer: u8,
-    ) -> heed::Result<
-        impl Iterator<Item = heed::Result<((ItemId, u8), Cow<'_, RoaringBitmap>)>> + use<'_, D>,
+    ) -> zerodb_typed::Result<
+        impl Iterator<Item = zerodb_typed::Result<((ItemId, u8), Cow<'_, RoaringBitmap>)>> + use<'_, D>,
     > {
         let rtxn = self.rtxns.get_or(|| self.rtxns_pool.try_recv().unwrap());
         let prefix_key = Prefix::links(self.index);
@@ -78,7 +78,7 @@ impl<'t, D: Distance> FrozenReader<'t, D> {
                     Ok(Node::Item(_)) => {
                         unreachable!("link at level {level} with item_id {item_id} not found")
                     }
-                    Err(e) => Some(Err(heed::Error::Decoding(e))),
+                    Err(e) => Some(Err(zerodb_typed::Error::Decoding(e))),
                 }
             }))
     }
@@ -86,8 +86,8 @@ impl<'t, D: Distance> FrozenReader<'t, D> {
     #[allow(clippy::type_complexity)]
     pub fn iter_links(
         &self,
-    ) -> heed::Result<
-        impl Iterator<Item = heed::Result<((ItemId, u8), Cow<'_, RoaringBitmap>)>> + use<'_, D>,
+    ) -> zerodb_typed::Result<
+        impl Iterator<Item = zerodb_typed::Result<((ItemId, u8), Cow<'_, RoaringBitmap>)>> + use<'_, D>,
     > {
         let rtxn = self.rtxns.get_or(|| self.rtxns_pool.try_recv().unwrap());
         let prefix_key = Prefix::links(self.index);

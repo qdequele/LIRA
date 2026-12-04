@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 #[repr(u8)]
@@ -12,7 +12,7 @@ pub enum UpdateStatus {
 
 pub enum UpdateStatusCodec {}
 
-impl heed::BytesEncode<'_> for UpdateStatusCodec {
+impl zerodb_typed::BytesEncode<'_> for UpdateStatusCodec {
     type EItem = UpdateStatus;
 
     fn bytes_encode(item: &'_ Self::EItem) -> Result<Cow<'_, [u8]>, BoxedError> {
@@ -20,7 +20,7 @@ impl heed::BytesEncode<'_> for UpdateStatusCodec {
     }
 }
 
-impl heed::BytesDecode<'_> for UpdateStatusCodec {
+impl zerodb_typed::BytesDecode<'_> for UpdateStatusCodec {
     type DItem = UpdateStatus;
 
     fn bytes_decode(bytes: &'_ [u8]) -> Result<Self::DItem, BoxedError> {

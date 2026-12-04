@@ -2,12 +2,12 @@ use std::env::VarError;
 use std::time::{Duration, Instant};
 
 use arbitrary::{Arbitrary, Unstructured};
-use heed::RoTxn;
 use rand::distr::Uniform;
 use rand::rngs::{StdRng, ThreadRng};
 use rand::{self, RngExt as _, SeedableRng};
 use roaring::RoaringBitmap;
 use tracing::info;
+use zerodb_typed::RoTxn;
 
 use crate::distance::Cosine;
 use crate::key::{KeyCodec, Prefix, PrefixCodec};

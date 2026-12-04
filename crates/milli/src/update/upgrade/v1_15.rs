@@ -1,6 +1,6 @@
-use heed::RwTxn;
 use roaring::RoaringBitmap;
 use serde::Deserialize;
+use zerodb_typed::RwTxn;
 
 use super::{UpgradeIndex, UpgradeParams};
 use crate::update::new::indexer::recompute_word_fst_from_word_docids_database;

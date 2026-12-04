@@ -1,11 +1,11 @@
 use crate::heed_compat::{CommitOrAbort, EnvExt};
-use meilisearch_types::heed::Env;
+use meilisearch_types::zerodb_typed::Env;
 use std::path::Path;
 
 use anyhow::{bail, Context};
-use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::{Database, EnvOpenOptions, RoTxn, RwTxn, Unspecified};
 use meilisearch_types::milli::index::{db_name, main_key};
+use meilisearch_types::zerodb_typed::types::{SerdeJson, Str};
+use meilisearch_types::zerodb_typed::{Database, EnvOpenOptions, RoTxn, RwTxn, Unspecified};
 
 use super::v1_9;
 use crate::uuid_codec::UuidCodec;

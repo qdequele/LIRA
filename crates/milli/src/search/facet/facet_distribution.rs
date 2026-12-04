@@ -5,13 +5,13 @@ use std::ops::ControlFlow;
 use std::sync::LazyLock;
 use std::{fmt, mem};
 
-use heed::types::Bytes;
-use heed::BytesDecode;
 use indexmap::IndexMap;
 use ordered_float::OrderedFloat;
 use rand::SeedableRng;
 use roaring::RoaringBitmap;
 use serde::{Deserialize, Serialize};
+use zerodb_typed::types::Bytes;
+use zerodb_typed::BytesDecode;
 
 use crate::attribute_patterns::match_field_legacy;
 use crate::facet::FacetType;
@@ -76,14 +76,14 @@ pub struct FacetDistribution<'a> {
     candidates: Option<RoaringBitmap>,
     max_values_per_facet: usize,
     default_order_by: OrderBy,
-    rtxn: &'a heed::RoTxn<'a>,
+    rtxn: &'a zerodb_typed::RoTxn<'a>,
     index: &'a Index,
     fields_ids_map: &'a FieldsIdsMap,
 }
 
 impl<'a> FacetDistribution<'a> {
     pub fn new(
-        rtxn: &'a heed::RoTxn<'a>,
+        rtxn: &'a zerodb_typed::RoTxn<'a>,
         index: &'a Index,
         fields_ids_map: &'a FieldsIdsMap,
     ) -> FacetDistribution<'a> {
@@ -138,7 +138,7 @@ impl<'a> FacetDistribution<'a> {
         sample: &RoaringBitmap,
         candidates: &RoaringBitmap,
         distribution: &mut IndexMap<String, u64>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         let limit = self.max_values_per_facet.saturating_sub(distribution.len());
 
         match facet_type {
@@ -280,7 +280,7 @@ impl<'a> FacetDistribution<'a> {
         facet_type: FacetType,
         candidates: &RoaringBitmap,
         distribution: &mut IndexMap<String, u64>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         match facet_type {
             FacetType::Number => {
                 let mut lexicographic_distribution = BTreeMap::new();
@@ -351,7 +351,7 @@ impl<'a> FacetDistribution<'a> {
         candidates: &RoaringBitmap,
         lexicographical_order: bool,
         distribution: &mut IndexMap<String, u64>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         let search_function = if lexicographical_order {
             lexicographically_iterate_over_facet_distribution
         } else {
@@ -381,7 +381,7 @@ impl<'a> FacetDistribution<'a> {
         candidates: &RoaringBitmap,
         lexicographical_order: bool,
         distribution: &mut IndexMap<String, u64>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         let search_function = if lexicographical_order {
             lexicographically_iterate_over_facet_distribution
         } else {
@@ -425,7 +425,7 @@ impl<'a> FacetDistribution<'a> {
         &self,
         field_id: FieldId,
         order_by: OrderByWithSample,
-    ) -> heed::Result<IndexMap<String, u64>> {
+    ) -> zerodb_typed::Result<IndexMap<String, u64>> {
         use FacetType::{Number, String};
 
         let mut distribution = IndexMap::new();

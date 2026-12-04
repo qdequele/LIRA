@@ -7,14 +7,14 @@ use std::sync::atomic::Ordering;
 
 use byte_unit::Byte;
 use meilisearch_types::batches::BatchId;
-use meilisearch_types::heed::{Database, RoTxn, RwTxn};
 use meilisearch_types::index_uid::{AnyIndex, DsrIndex, UserIndex};
-use meilisearch_types::milli::heed::CompactionOption;
 use meilisearch_types::milli::progress::{Progress, VariableNameStep};
+use meilisearch_types::milli::zerodb_typed::CompactionOption;
 use meilisearch_types::milli::{self, CboRoaringBitmapCodec, ChannelCongestion};
 use meilisearch_types::network::Network;
 use meilisearch_types::tasks::{Details, IndexSwap, Kind, KindWithContent, Status, Task};
 use meilisearch_types::versioning::{VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH};
+use meilisearch_types::zerodb_typed::{Database, RoTxn, RwTxn};
 use milli::update::Settings as MilliSettings;
 use roaring::{MultiOps, RoaringBitmap};
 use tempfile::{PersistError, TempPath};

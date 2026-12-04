@@ -1,13 +1,13 @@
 use std::borrow::Cow;
 
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 
 use super::SliceTooShortError;
 use crate::{try_split_array_at, FieldId};
 
 pub struct FieldIdWordCountCodec;
 
-impl<'a> heed::BytesDecode<'a> for FieldIdWordCountCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for FieldIdWordCountCodec {
     type DItem = (FieldId, u8);
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
@@ -18,7 +18,7 @@ impl<'a> heed::BytesDecode<'a> for FieldIdWordCountCodec {
     }
 }
 
-impl<'a> heed::BytesEncode<'a> for FieldIdWordCountCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for FieldIdWordCountCodec {
     type EItem = (FieldId, u8);
 
     fn bytes_encode((field_id, word_count): &Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {

@@ -7,7 +7,7 @@ use std::marker::PhantomData;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use heed::RwTxn;
+use zerodb_typed::RwTxn;
 use min_max_heap::MinMaxHeap;
 use papaya::HashMap;
 use rand::Rng;

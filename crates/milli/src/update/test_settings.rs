@@ -1,8 +1,8 @@
 use big_s::S;
-use heed::types::Bytes;
-use heed::RoTxn;
 use maplit::{btreemap, btreeset};
 use meili_snap::snapshot;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::RoTxn;
 
 use super::*;
 use crate::error::Error;

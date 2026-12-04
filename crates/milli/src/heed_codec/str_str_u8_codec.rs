@@ -2,13 +2,13 @@ use std::borrow::Cow;
 use std::ffi::CStr;
 use std::str;
 
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 
 use super::SliceTooShortError;
 
 pub struct U8StrStrCodec;
 
-impl<'a> heed::BytesDecode<'a> for U8StrStrCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for U8StrStrCodec {
     type DItem = (u8, &'a str, &'a str);
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
@@ -21,7 +21,7 @@ impl<'a> heed::BytesDecode<'a> for U8StrStrCodec {
     }
 }
 
-impl<'a> heed::BytesEncode<'a> for U8StrStrCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for U8StrStrCodec {
     type EItem = (u8, &'a str, &'a str);
 
     fn bytes_encode((n, s1, s2): &Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {
@@ -35,7 +35,7 @@ impl<'a> heed::BytesEncode<'a> for U8StrStrCodec {
 }
 pub struct UncheckedU8StrStrCodec;
 
-impl<'a> heed::BytesDecode<'a> for UncheckedU8StrStrCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for UncheckedU8StrStrCodec {
     type DItem = (u8, &'a [u8], &'a [u8]);
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
@@ -48,7 +48,7 @@ impl<'a> heed::BytesDecode<'a> for UncheckedU8StrStrCodec {
     }
 }
 
-impl<'a> heed::BytesEncode<'a> for UncheckedU8StrStrCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for UncheckedU8StrStrCodec {
     type EItem = (u8, &'a [u8], &'a [u8]);
 
     fn bytes_encode((n, s1, s2): &Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {

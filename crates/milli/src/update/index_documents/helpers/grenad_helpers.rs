@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{self, BufReader, BufWriter, Seek};
 
 use grenad::{CompressionType, MergeFunction, Sorter};
-use heed::types::Bytes;
+use zerodb_typed::types::Bytes;
 
 use super::ClonableMmap;
 use crate::update::index_documents::valid_lmdb_key;
@@ -173,8 +173,8 @@ pub fn grenad_obkv_into_chunks<R: io::Read + io::Seek>(
 #[tracing::instrument(level = "trace", skip_all, target = "indexing::grenad")]
 pub fn write_sorter_into_database<K, V, FS, FM, MF>(
     sorter: Sorter<MF>,
-    database: &heed::Database<K, V>,
-    wtxn: &mut heed::RwTxn<'_>,
+    database: &zerodb_typed::Database<K, V>,
+    wtxn: &mut zerodb_typed::RwTxn<'_>,
     index_is_empty: bool,
     serialize_value: FS,
     merge_values: FM,

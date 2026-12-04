@@ -1,15 +1,15 @@
-use heed::TxnRead;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::sync::RwLock;
+use zerodb_typed::TxnRead;
 
 use bumpalo::Bump;
 use bumparaw_collections::RawMap;
-use heed::RoTxn;
 use permissive_json_pointer::SPLIT_SYMBOL;
 use rustc_hash::FxBuildHasher;
 use serde_json::value::RawValue;
+use zerodb_typed::RoTxn;
 
 use super::vector_document::VectorDocument;
 use super::{KvReaderFieldId, KvWriterFieldId};

@@ -5,10 +5,10 @@ use std::ops::{BitAnd, BitOr};
 
 pub use filter_parser::Condition;
 use filter_parser::{FilterCondition, IndexFilterCondition, Token, TokenLike, VectorFilter};
-use heed::types::LazyDecode;
-use heed::BytesEncode;
 use memchr::memmem::Finder;
 use roaring::{MultiOps, RoaringBitmap};
+use zerodb_typed::types::LazyDecode;
+use zerodb_typed::BytesEncode;
 
 use super::facet_range_search;
 use crate::constants::{
@@ -76,7 +76,7 @@ impl IndexFilter {
 
     pub fn evaluate(
         &self,
-        rtxn: &impl heed::TxnRead,
+        rtxn: &impl zerodb_typed::TxnRead,
         index: &Index,
         fields_ids_map: &FieldsIdsMap,
     ) -> Result<RoaringBitmap> {
@@ -107,7 +107,7 @@ impl IndexFilter {
     }
 
     fn evaluate_operator(
-        rtxn: &impl heed::TxnRead,
+        rtxn: &impl zerodb_typed::TxnRead,
         index: &Index,
         field_id: FieldId,
         universe_hint: Option<&RoaringBitmap>,
@@ -255,14 +255,15 @@ impl IndexFilter {
                 }
                 *last += 1;
 
-                // This is very similar to `heed::Bytes` but its `EItem` is `&[u8]` instead of `[u8]`
+                // This is very similar to `zerodb_typed::Bytes` but its `EItem` is `&[u8]` instead of `[u8]`
                 struct BytesRef;
                 impl<'a> BytesEncode<'a> for BytesRef {
                     type EItem = &'a [u8];
 
                     fn bytes_encode(
                         item: &'a Self::EItem,
-                    ) -> std::result::Result<Cow<'a, [u8]>, heed::BoxedError> {
+                    ) -> std::result::Result<Cow<'a, [u8]>, zerodb_typed::BoxedError>
+                    {
                         Ok(Cow::Borrowed(item))
                     }
                 }
@@ -286,7 +287,7 @@ impl IndexFilter {
     }
 
     fn evaluate_shard_operator(
-        rtxn: &impl heed::TxnRead,
+        rtxn: &impl zerodb_typed::TxnRead,
         index: &Index,
         universe_hint: Option<&RoaringBitmap>,
         operator: &Condition,
@@ -330,11 +331,11 @@ impl IndexFilter {
     /// Aggregates the documents ids that are part of the specified range automatically
     /// going deeper through the levels.
     fn explore_facet_levels<'data, BoundCodec>(
-        rtxn: &'data impl heed::TxnRead,
-        db: heed::Database<FacetGroupKeyCodec<BoundCodec>, FacetGroupValueCodec>,
+        rtxn: &'data impl zerodb_typed::TxnRead,
+        db: zerodb_typed::Database<FacetGroupKeyCodec<BoundCodec>, FacetGroupValueCodec>,
         field_id: FieldId,
-        left: &'data Bound<<BoundCodec as heed::BytesEncode<'data>>::EItem>,
-        right: &'data Bound<<BoundCodec as heed::BytesEncode<'data>>::EItem>,
+        left: &'data Bound<<BoundCodec as zerodb_typed::BytesEncode<'data>>::EItem>,
+        right: &'data Bound<<BoundCodec as zerodb_typed::BytesEncode<'data>>::EItem>,
         universe_hint: Option<&RoaringBitmap>,
         output: &mut RoaringBitmap,
     ) -> Result<()>
@@ -365,7 +366,7 @@ impl IndexFilter {
 
     fn inner_evaluate(
         &self,
-        rtxn: &impl heed::TxnRead,
+        rtxn: &impl zerodb_typed::TxnRead,
         index: &Index,
         field_ids_map: &FieldsIdsMap,
         filterable_attribute_rules: &[FilterableAttributesRule],
@@ -756,7 +757,7 @@ impl IndexFilter {
 }
 
 fn generate_filter_error(
-    rtxn: &impl heed::TxnRead,
+    rtxn: &impl zerodb_typed::TxnRead,
     index: &Index,
     field_id: FieldId,
     operator: &Condition,

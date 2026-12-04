@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use charabia::Tokenizer;
 use fst::automaton::Str;
 use fst::{IntoStreamer, Streamer};
-use heed::types::DecodeIgnore;
 use itertools::{merge_join_by, EitherOrBoth};
+use zerodb_typed::types::DecodeIgnore;
 
 use super::{OneTypoTerm, Phrase, QueryTerm, ZeroTypoTerm};
 use crate::heed_codec::SynonymsKeyCodec;

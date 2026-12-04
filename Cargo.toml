@@ -42,10 +42,9 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-# Storage: ZeroDB's typed API under heed's name, so `heed::` paths stay (IRBench
-# design 05, option a2). The path points to the ZeroDB spike worktree
-# (branch qdequele/zerodb-typed-spike) next to this LIRA worktree.
-heed = { package = "zerodb-typed", path = "../../../../zerodb/.claude/worktrees/zerodb-typed-spike/crates/zerodb-typed" }
+# Storage: ZeroDB's typed API (IRBench design 05). The path points to the ZeroDB
+# spike worktree (branch qdequele/zerodb-typed-spike) next to this LIRA worktree.
+zerodb-typed = { path = "../../../../zerodb/.claude/worktrees/zerodb-typed-spike/crates/zerodb-typed" }
 tikv-jemallocator = {version = "0.7.0", features = ["override_allocator_on_supported_platforms"]}
 
 [profile.release]

@@ -3,9 +3,9 @@ use std::ops::Deref;
 use geo::{GeometryCollection, point, polygon};
 use geojson::{FeatureCollection, GeoJson};
 use h3o::LatLng;
-use heed::{Env, EnvOpenOptions, TxnRead};
 use steppe::NoProgress;
 use tempfile::TempDir;
+use zerodb_typed::{Env, EnvOpenOptions, TxnRead};
 
 use crate::{Cellulite, Key};
 

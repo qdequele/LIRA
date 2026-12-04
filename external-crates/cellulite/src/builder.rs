@@ -9,12 +9,12 @@ use h3o::{
     CellIndex, LatLng, Resolution,
     geom::{ContainmentMode, PlotterBuilder, TilerBuilder},
 };
-use heed::{RwTxn, TxnRead, types::Bytes};
 use intmap::IntMap;
 use rayon::iter::{ParallelBridge, ParallelIterator};
 use roaring::RoaringBitmap;
 use steppe::Progress;
 use thread_local::ThreadLocal;
+use zerodb_typed::{RwTxn, TxnRead, types::Bytes};
 use zerometry::{InputRelation, RelationBetweenShapes, Zerometry};
 
 use crate::{Cellulite, Error, keys::Key};
@@ -49,7 +49,9 @@ impl Cellulite {
                 .copy_from_slice(v);
             frozen.spans.insert(k, (start, v.len()));
             // Check the copy decodes, so `FrozenItems::get` cannot fail.
-            frozen.decode(start, v.len()).map_err(|e| heed::Error::Decoding(Box::new(e)))?;
+            frozen
+                .decode(start, v.len())
+                .map_err(|e| zerodb_typed::Error::Decoding(Box::new(e)))?;
         }
         Ok(frozen)
     }

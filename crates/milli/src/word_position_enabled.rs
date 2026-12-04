@@ -1,7 +1,7 @@
-use heed::types::{SerdeJson, Str};
-use heed::RwTxn;
-use heed::TxnRead;
 use serde::{Deserialize, Serialize};
+use zerodb_typed::types::{SerdeJson, Str};
+use zerodb_typed::RwTxn;
+use zerodb_typed::TxnRead;
 
 use crate::index::main_key;
 use crate::Index;
@@ -13,7 +13,7 @@ pub struct WordPosition {
 }
 
 impl Index {
-    pub fn word_position(&self, txn: &impl TxnRead) -> heed::Result<WordPosition> {
+    pub fn word_position(&self, txn: &impl TxnRead) -> zerodb_typed::Result<WordPosition> {
         self.main
             .remap_types::<Str, SerdeJson<WordPosition>>()
             .get(txn, main_key::WORD_POSITION)
@@ -24,7 +24,7 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         disabled_typos_terms: &WordPosition,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<WordPosition>>().put(
             txn,
             main_key::WORD_POSITION,

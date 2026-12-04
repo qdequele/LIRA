@@ -158,7 +158,7 @@ pub struct Search<'a> {
     retrieve_vectors: bool,
     exhaustive_number_hits: bool,
     max_total_hits: Option<usize>,
-    rtxn: &'a heed::RoTxn<'a>,
+    rtxn: &'a zerodb_typed::RoTxn<'a>,
     index: &'a Index,
     fields_ids_map: &'a FieldsIdsMap,
     index_uid: &'a str,
@@ -175,7 +175,7 @@ pub struct Search<'a> {
 
 impl<'a> Search<'a> {
     pub fn new(
-        rtxn: &'a heed::RoTxn<'a>,
+        rtxn: &'a zerodb_typed::RoTxn<'a>,
         index: &'a Index,
         fields_ids_map: &'a FieldsIdsMap,
         index_uid: &'a str,

@@ -1,10 +1,10 @@
 use std::fmt;
 
-use heed::types::LazyDecode;
-use heed::{Env, EnvOpenOptions};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 use tempfile::TempDir;
+use zerodb_typed::types::LazyDecode;
+use zerodb_typed::{Env, EnvOpenOptions};
 
 use crate::version::VersionCodec;
 use crate::{Database, Distance, MetadataCodec, NodeCodec, NodeMode, Reader};
@@ -92,7 +92,7 @@ fn create_database<D: Distance>() -> DatabaseHandle<D> {
     let env =
         unsafe { EnvOpenOptions::new().map_size(200 * 1024 * 1024).open(dir.path()) }.unwrap();
     let mut wtxn = env.write_txn().unwrap();
-    let database: Database<D> = heed::Database::create(&env, &mut wtxn, None).unwrap();
+    let database: Database<D> = zerodb_typed::Database::create(&env, &mut wtxn, None).unwrap();
     wtxn.commit().unwrap();
     DatabaseHandle { env, database, tempdir: dir }
 }

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::mem::{size_of, size_of_val};
 
 use byteorder::{BigEndian, ByteOrder};
-use heed::{BoxedError, BytesDecode, BytesEncode};
+use zerodb_typed::{BoxedError, BytesDecode, BytesEncode};
 
 const VERSION_SIZE: usize = std::mem::size_of::<u32>() * 3;
 

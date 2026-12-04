@@ -1,12 +1,12 @@
 use std::any::TypeId;
 use std::path::PathBuf;
 
-use heed::types::DecodeIgnore;
-use heed::{PutFlags, RwTxn, TxnRead};
 use rand::{Rng, SeedableRng};
 use roaring::RoaringBitmap;
 use steppe::NoProgress;
 use tracing::{debug, error};
+use zerodb_typed::types::DecodeIgnore;
+use zerodb_typed::{PutFlags, RwTxn, TxnRead};
 
 use crate::distance::Distance;
 use crate::hnsw::HnswBuilder;
@@ -77,7 +77,7 @@ impl<'a, 'e, D: Distance, R: Rng + SeedableRng, P> HannoyBuilder<'a, 'e, D, R, P
     ///
     /// ```no_run
     /// # use hannoy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
     /// use std::sync::atomic::{AtomicBool, Ordering};
@@ -105,7 +105,7 @@ impl<'a, 'e, D: Distance, R: Rng + SeedableRng, P> HannoyBuilder<'a, 'e, D, R, P
     ///
     /// ```no_run
     /// # use hannoy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
     /// use std::sync::atomic::{AtomicBool, Ordering};
@@ -153,7 +153,7 @@ impl<'a, 'e, D: Distance, R: Rng + SeedableRng, P> HannoyBuilder<'a, 'e, D, R, P
     ///
     /// ```no_run
     /// # use hannoy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
     ///
@@ -176,7 +176,7 @@ impl<'a, 'e, D: Distance, R: Rng + SeedableRng, P> HannoyBuilder<'a, 'e, D, R, P
     ///
     /// ```no_run
     /// # use hannoy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
     ///
@@ -201,7 +201,7 @@ impl<'a, 'e, D: Distance, R: Rng + SeedableRng, P> HannoyBuilder<'a, 'e, D, R, P
     ///
     /// ```no_run
     /// # use hannoy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rayon;
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
@@ -232,7 +232,7 @@ impl<'a, 'e, D: Distance, R: Rng + SeedableRng, P> HannoyBuilder<'a, 'e, D, R, P
     ///
     /// ```no_run
     /// # use hannoy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rayon;
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
@@ -329,7 +329,7 @@ impl<'e, D: Distance> Writer<'e, D> {
                         });
                     }
                 }
-                Ok((Key { .. }, _)) | Err(heed::Error::Decoding(_)) => {
+                Ok((Key { .. }, _)) | Err(zerodb_typed::Error::Decoding(_)) => {
                     // Every other entry that fails to decode can be considered as something
                     // else than an item, is useless for the conversion and is deleted.
                     // ZeroDB port: the typed write iterator is safe.

@@ -3,10 +3,10 @@ use std::collections::BTreeSet;
 use bumpalo::Bump;
 use bumparaw_collections::RawMap;
 use deserr::{Deserr, IntoValue};
-use heed::RoTxn;
 use rustc_hash::FxBuildHasher;
 use serde::Serialize;
 use serde_json::value::RawValue;
+use zerodb_typed::RoTxn;
 
 use super::document::{Document, DocumentFromDb, DocumentFromVersions, Versions};
 use super::indexer::de::DeserrRawValue;

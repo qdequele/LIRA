@@ -5,7 +5,7 @@ use std::ops::Deref;
 
 use bytemuck::{bytes_of, cast_slice, pod_read_unaligned};
 use byteorder::{ByteOrder, NativeEndian};
-use heed::{BoxedError, BytesDecode, BytesEncode};
+use zerodb_typed::{BoxedError, BytesDecode, BytesEncode};
 use roaring::RoaringBitmap;
 
 use crate::distance::Distance;
@@ -191,7 +191,7 @@ impl fmt::Display for InvalidNodeDecoding {
 mod tests {
     use std::borrow::Cow;
 
-    use heed::{BytesDecode, BytesEncode};
+    use zerodb_typed::{BytesDecode, BytesEncode};
     use roaring::RoaringBitmap;
 
     use super::{Item, Links, Node, NodeCodec};

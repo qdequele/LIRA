@@ -3,11 +3,11 @@ use std::iter;
 use std::ops::Bound;
 
 use fst::Streamer as _;
-use heed::types::{Bytes, DecodeIgnore, Unit};
-use heed::{BytesDecode, Database, RwTxn};
 use rand::SeedableRng as _;
 use rayon::iter::{IndexedParallelIterator, IntoParallelIterator, ParallelIterator};
 use rayon::{ThreadPool, ThreadPoolBuilder};
+use zerodb_typed::types::{Bytes, DecodeIgnore, Unit};
+use zerodb_typed::{BytesDecode, Database, RwTxn};
 
 use super::{UpgradeIndex, UpgradeParams};
 use crate::heed_codec::StrBEU16Codec;
@@ -181,7 +181,7 @@ fn fetch_keys_to_delete_in_parallel<'txn>(
     // We generate enough read transactions for each thread.
     let rtxns = iter::repeat_with(|| index.env.nested_read_txn(wtxn))
         .take(bounds.len().saturating_sub(1))
-        .collect::<heed::Result<Vec<_>>>()?;
+        .collect::<zerodb_typed::Result<Vec<_>>>()?;
 
     let results = pool.install(|| {
         rtxns
@@ -199,8 +199,8 @@ fn fetch_keys_to_delete_in_parallel<'txn>(
                 let iter = database.remap_types::<Bytes, DecodeIgnore>().range(&rtxn, &bound);
                 for result in iter? {
                     let (key_bytes, ()) = result?;
-                    let (_word, fid) =
-                        StrBEU16Codec::bytes_decode(key_bytes).map_err(heed::Error::Decoding)?;
+                    let (_word, fid) = StrBEU16Codec::bytes_decode(key_bytes)
+                        .map_err(zerodb_typed::Error::Decoding)?;
 
                     if fids_to_delete.contains(&fid) {
                         keys_to_delete.push(key_bytes.to_vec().into_boxed_slice());

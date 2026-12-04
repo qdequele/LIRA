@@ -5,13 +5,13 @@ use std::marker;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
-use heed::types::Bytes;
-use heed::{BytesDecode, BytesEncode, TxnRead};
 use memmap2::Mmap;
 use nohash::{BuildNoHashHasher, IntMap};
 use rand::seq::index;
 use rand::{Rng, RngExt as _};
 use roaring::{RoaringBitmap, RoaringTreemap};
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{BytesDecode, BytesEncode, TxnRead};
 
 use crate::internals::{KeyCodec, Leaf, NodeCodec};
 use crate::key::{Prefix, PrefixCodec};
@@ -29,7 +29,7 @@ pub struct TmpNodes<DE> {
 
 impl<'a, DE: BytesEncode<'a>> TmpNodes<DE> {
     /// Creates an empty `TmpNodes`.
-    pub fn new() -> heed::Result<TmpNodes<DE>> {
+    pub fn new() -> zerodb_typed::Result<TmpNodes<DE>> {
         Ok(TmpNodes {
             file: tempfile::tempfile().map(BufWriter::new)?,
             ids: Vec::new(),
@@ -40,7 +40,7 @@ impl<'a, DE: BytesEncode<'a>> TmpNodes<DE> {
     }
 
     /// Creates an empty `TmpNodes` in the defined folder.
-    pub fn new_in(path: &Path) -> heed::Result<TmpNodes<DE>> {
+    pub fn new_in(path: &Path) -> zerodb_typed::Result<TmpNodes<DE>> {
         Ok(TmpNodes {
             file: tempfile::tempfile_in(path).map(BufWriter::new)?,
             ids: Vec::new(),
@@ -57,9 +57,9 @@ impl<'a, DE: BytesEncode<'a>> TmpNodes<DE> {
         &mut self,
         item: ItemId,
         data: &'a DE::EItem,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         assert!(item != ItemId::MAX);
-        let bytes = DE::bytes_encode(data).map_err(heed::Error::Encoding)?;
+        let bytes = DE::bytes_encode(data).map_err(zerodb_typed::Error::Encoding)?;
         self.file.write_all(&bytes)?;
         let last_bound = self.bounds.last().unwrap();
         self.bounds.push(last_bound + bytes.len());
@@ -195,7 +195,7 @@ impl<'t, D: Distance> ImmutableLeafs<'t, D> {
         index: u16,
         nb_leafs: u64,
         progress: &AtomicU32,
-    ) -> heed::Result<Self> {
+    ) -> zerodb_typed::Result<Self> {
         let mut leafs =
             IntMap::with_capacity_and_hasher(nb_leafs as usize, BuildNoHashHasher::default());
         let mut constant_length = None;
@@ -217,7 +217,7 @@ impl<'t, D: Distance> ImmutableLeafs<'t, D> {
     }
 
     /// Returns the leafs identified by the given ID.
-    pub fn get(&self, item_id: ItemId) -> heed::Result<Option<Leaf<'t, D>>> {
+    pub fn get(&self, item_id: ItemId) -> zerodb_typed::Result<Option<Leaf<'t, D>>> {
         let len = match self.constant_length {
             Some(len) => len,
             None => return Ok(None),
@@ -231,7 +231,9 @@ impl<'t, D: Distance> ImmutableLeafs<'t, D> {
         // - ptr: The pointer comes from LMDB. Since the database cannot be written to, it is still valid.
         // - len: All the items share the same dimensions and are the same size
         let bytes = unsafe { slice::from_raw_parts(ptr, len) };
-        NodeCodec::bytes_decode(bytes).map_err(heed::Error::Decoding).map(|node| node.leaf())
+        NodeCodec::bytes_decode(bytes)
+            .map_err(zerodb_typed::Error::Decoding)
+            .map(|node| node.leaf())
     }
 
     /// Returns a set of items ID that fits in memory.
@@ -350,7 +352,7 @@ impl<'t, D: Distance> ImmutableSubsetLeafs<'t, D> {
     }
 
     /// Returns the leafs identified by the given ID in the subset.
-    pub fn get(&self, item_id: ItemId) -> heed::Result<Option<Leaf<'t, D>>> {
+    pub fn get(&self, item_id: ItemId) -> zerodb_typed::Result<Option<Leaf<'t, D>>> {
         if self.subset.contains(item_id) {
             self.leafs.get(item_id)
         } else {
@@ -363,7 +365,10 @@ impl<'t, D: Distance> ImmutableSubsetLeafs<'t, D> {
     }
 
     /// Randomly selects two leafs verified to be different.
-    pub fn choose_two<R: Rng>(&self, rng: &mut R) -> heed::Result<Option<[Leaf<'t, D>; 2]>> {
+    pub fn choose_two<R: Rng>(
+        &self,
+        rng: &mut R,
+    ) -> zerodb_typed::Result<Option<[Leaf<'t, D>; 2]>> {
         let indexes = index::sample(rng, self.subset.len() as usize, 2);
         let first = match self.subset.select(indexes.index(0) as u32) {
             Some(item_id) => self.leafs.get(item_id)?,
@@ -377,7 +382,7 @@ impl<'t, D: Distance> ImmutableSubsetLeafs<'t, D> {
     }
 
     /// Randomly select one leaf out of this subset.
-    pub fn choose<R: Rng>(&self, rng: &mut R) -> heed::Result<Option<Leaf<'t, D>>> {
+    pub fn choose<R: Rng>(&self, rng: &mut R) -> zerodb_typed::Result<Option<Leaf<'t, D>>> {
         if self.subset.is_empty() {
             Ok(None)
         } else {
@@ -410,7 +415,7 @@ impl<'t, D: Distance> ImmutableTrees<'t, D> {
         index: u16,
         nb_trees: u64,
         progress: &AtomicU32,
-    ) -> heed::Result<Self> {
+    ) -> zerodb_typed::Result<Self> {
         let mut trees =
             IntMap::with_capacity_and_hasher(nb_trees as usize, BuildNoHashHasher::default());
 
@@ -430,7 +435,7 @@ impl<'t, D: Distance> ImmutableTrees<'t, D> {
     }
 
     /// Returns the tree node identified by the given ID.
-    pub fn get(&self, item_id: ItemId) -> heed::Result<Option<Node<'t, D>>> {
+    pub fn get(&self, item_id: ItemId) -> zerodb_typed::Result<Option<Node<'t, D>>> {
         let (ptr, len) = match self.trees.get(&item_id) {
             Some((len, ptr)) => (*ptr, *len),
             None => return Ok(None),
@@ -440,7 +445,7 @@ impl<'t, D: Distance> ImmutableTrees<'t, D> {
         // - ptr: The pointer comes from LMDB. Since the database cannot be written to, it is still valid.
         // - len: The len cannot change either
         let bytes = unsafe { slice::from_raw_parts(ptr, len) };
-        NodeCodec::bytes_decode(bytes).map_err(heed::Error::Decoding).map(Some)
+        NodeCodec::bytes_decode(bytes).map_err(zerodb_typed::Error::Decoding).map(Some)
     }
 }
 

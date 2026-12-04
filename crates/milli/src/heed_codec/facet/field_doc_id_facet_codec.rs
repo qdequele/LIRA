@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::marker::PhantomData;
 
-use heed::{BoxedError, BytesDecode, BytesEncode};
+use zerodb_typed::{BoxedError, BytesDecode, BytesEncode};
 
 use crate::heed_codec::SliceTooShortError;
 use crate::{try_split_array_at, DocumentId, FieldId};

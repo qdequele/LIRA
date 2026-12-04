@@ -12,14 +12,14 @@ use meilisearch_auth::AuthFilter;
 use meilisearch_types::deserr::DeserrJsonError;
 use meilisearch_types::error::deserr_codes::{InvalidRenderInput, InvalidRenderTemplate};
 use meilisearch_types::error::{Code, ErrorCode, ResponseError};
-use meilisearch_types::heed::RoTxn;
 use meilisearch_types::index_uid::IndexUid;
 use meilisearch_types::keys::actions;
 use meilisearch_types::milli::prompt::{Prompt, PromptData};
 use meilisearch_types::milli::update::new::document::DocumentFromDb;
 use meilisearch_types::milli::vector::json_template::{self, JsonTemplate};
 use meilisearch_types::milli::{FieldIdMapWithMetadata, FieldsIdsMap, GlobalFieldsIdsMap};
-use meilisearch_types::{heed, milli, Index};
+use meilisearch_types::zerodb_typed::RoTxn;
+use meilisearch_types::{milli, zerodb_typed, Index};
 use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::Value;
@@ -232,7 +232,7 @@ enum FetchInputError {
     #[error("parameter `{missing_param}` missing for kind `{kind}`")]
     MissingParameterForKind { kind: RenderQueryInputKind, missing_param: &'static str },
     #[error("internal error: {0}")]
-    Heed(#[from] heed::Error),
+    Heed(#[from] zerodb_typed::Error),
     #[error("internal error: {0}")]
     Milli(#[from] Box<milli::Error>),
     #[error("document `{docid}` not found in `{index_uid}`")]
@@ -414,7 +414,7 @@ enum FetchTemplateError {
     #[error("{}", error.parsing_error(""))]
     InlineFragmentParsing { error: json_template::Error },
     #[error("internal error: {0}")]
-    Heed(#[from] heed::Error),
+    Heed(#[from] zerodb_typed::Error),
     #[error("{error}")]
     Features { error: Box<index_scheduler::Error> },
     #[error("cannot open index `{index}`: {error}")]

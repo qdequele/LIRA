@@ -4,10 +4,10 @@ use std::iter::repeat;
 use std::marker;
 use std::num::NonZeroUsize;
 
-use heed::types::DecodeIgnore;
-use heed::TxnRead;
 use ordered_float::OrderedFloat;
 use roaring::RoaringBitmap;
+use zerodb_typed::types::DecodeIgnore;
+use zerodb_typed::TxnRead;
 
 use crate::distance::Distance;
 use crate::internals::{KeyCodec, Side};
@@ -37,7 +37,7 @@ impl<'a, D: Distance> QueryBuilder<'a, D> {
     ///
     /// ```no_run
     /// # use arroy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// reader.nns(20).by_item(&rtxn, 5);
     /// ```
     pub fn by_item(&self, rtxn: &impl TxnRead, item: ItemId) -> Result<Option<Vec<(ItemId, f32)>>> {
@@ -55,7 +55,7 @@ impl<'a, D: Distance> QueryBuilder<'a, D> {
     ///
     /// ```no_run
     /// # use arroy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// reader.nns(20).by_vector(&rtxn, &[1.25854, -0.75598, 0.58524]);
     /// ```
     pub fn by_vector(&self, rtxn: &impl TxnRead, vector: &'a [f32]) -> Result<Vec<(ItemId, f32)>> {
@@ -79,7 +79,7 @@ impl<'a, D: Distance> QueryBuilder<'a, D> {
     ///
     /// ```no_run
     /// # use arroy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// use std::num::NonZeroUsize;
     /// reader.nns(20).search_k(NonZeroUsize::new(1000).unwrap()).by_item(&rtxn, 3);
     /// ```
@@ -95,7 +95,7 @@ impl<'a, D: Distance> QueryBuilder<'a, D> {
     ///
     /// ```no_run
     /// # use arroy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// use std::num::NonZeroUsize;
     /// reader.nns(20).oversampling(NonZeroUsize::new(6).unwrap()).by_item(&rtxn, 5);
     /// ```
@@ -110,7 +110,7 @@ impl<'a, D: Distance> QueryBuilder<'a, D> {
     ///
     /// ```no_run
     /// # use arroy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// let candidates = roaring::RoaringBitmap::from_iter([1, 3, 4, 5, 6, 7, 8, 9, 15, 16]);
     /// reader.nns(20).candidates(&candidates).by_item(&rtxn, 6);
     /// ```

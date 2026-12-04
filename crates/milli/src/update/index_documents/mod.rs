@@ -15,14 +15,14 @@ use enrich::enrich_documents_batch;
 pub use extract::request_threads;
 use grenad::{Merger, MergerBuilder};
 use hashbrown::HashMap;
-use heed::types::Str;
-use heed::Database;
 use rand::SeedableRng as _;
 use roaring::RoaringBitmap;
 use serde::{Deserialize, Serialize};
 use slice_group_by::GroupBy;
 use tracing::debug;
 use typed_chunk::{write_typed_chunk_into_index, ChunkAccumulator, TypedChunk};
+use zerodb_typed::types::Str;
+use zerodb_typed::Database;
 
 pub use self::enrich::{extract_finite_float_from_value, DocumentId};
 pub use self::helpers::*;
@@ -83,7 +83,7 @@ pub enum MissingDocumentPolicy {
 }
 
 pub struct IndexDocuments<'t, 'i, 'a, FP> {
-    wtxn: &'t mut heed::RwTxn<'i>,
+    wtxn: &'t mut zerodb_typed::RwTxn<'i>,
     index: &'i Index,
     config: IndexDocumentsConfig,
     indexer_config: IndexerConfig<'a>,
@@ -110,7 +110,7 @@ where
 {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
-        wtxn: &'t mut heed::RwTxn<'i>,
+        wtxn: &'t mut zerodb_typed::RwTxn<'i>,
         index: &'i Index,
         indexer_config: IndexerConfig<'a>,
         config: IndexDocumentsConfig,
@@ -238,7 +238,7 @@ where
         settings_diff.new.recompute_searchables(self.wtxn, self.index)?;
 
         let settings_diff = Arc::new(settings_diff);
-        let embedder_infos: heed::Result<Vec<(String, EmbedderInfo)>> = self
+        let embedder_infos: zerodb_typed::Result<Vec<(String, EmbedderInfo)>> = self
             .index
             .embedding_configs()
             .iter_embedder_info(self.wtxn)?
@@ -771,7 +771,7 @@ where
     name = "index_documents_word_prefix_docids"
 )]
 fn execute_word_prefix_docids(
-    txn: &mut heed::RwTxn<'_>,
+    txn: &mut zerodb_typed::RwTxn<'_>,
     merger: Merger<CursorClonableMmap, MergeDeladdCboRoaringBitmaps>,
     word_docids_db: Database<Str, CboRoaringBitmapCodec>,
     word_prefix_docids_db: Database<Str, CboRoaringBitmapCodec>,

@@ -1,18 +1,18 @@
-use meilisearch_types::heed::TxnRead;
+use meilisearch_types::zerodb_typed::TxnRead;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 use std::{fs, thread};
 
 use meilisearch_types::features::RuntimeTogglableFeatures;
-use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::{Database, RoTxn, RwTxn};
 use meilisearch_types::index_uid::{AnyIndex, DsrIndex, UserIndex, RESERVED_UID_PREFIX};
 use meilisearch_types::milli::database_stats::DatabaseStats;
 use meilisearch_types::milli::index::RollbackOutcome;
 use meilisearch_types::milli::sharding::Shards;
 use meilisearch_types::milli::update::{IndexerConfig, StaticIndexerConfig};
 use meilisearch_types::milli::{self, CreateOrOpen, FieldDistribution, Index};
+use meilisearch_types::zerodb_typed::types::{SerdeJson, Str};
+use meilisearch_types::zerodb_typed::{Database, RoTxn, RwTxn};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use tracing::error;
@@ -201,14 +201,14 @@ impl IndexMapper {
 
         let total_size: usize = [index_mapping.stat(rtxn)?, index_stats.stat(rtxn)?]
             .iter()
-            .map(milli::heed::DatabaseStat::non_free_page_size)
+            .map(milli::zerodb_typed::DatabaseStat::non_free_page_size)
             .sum();
 
         Ok(total_size as u64)
     }
 
     pub fn new(
-        dbo: &meilisearch_types::heed::Env,
+        dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
         options: &IndexSchedulerOptions,
         budget: IndexBudget,
@@ -565,7 +565,7 @@ impl IndexMapper {
         }
 
         let index_path = self.index_path_from_uuid(uuid);
-        Index::rollback(milli::heed::EnvOpenOptions::new(), index_path, to)
+        Index::rollback(milli::zerodb_typed::EnvOpenOptions::new(), index_path, to)
             .map_err(|err| crate::Error::from_milli(err, Some(name.to_string())))
     }
 

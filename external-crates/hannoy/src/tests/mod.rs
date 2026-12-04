@@ -1,8 +1,6 @@
 use std::fmt;
 use std::ops::Range;
 
-use heed::types::LazyDecode;
-use heed::{Env, EnvOpenOptions};
 use rand::distr::Uniform;
 use rand::rngs::{StdRng, ThreadRng};
 use rand::{Rng, RngExt as _, SeedableRng};
@@ -10,6 +8,8 @@ use tempfile::TempDir;
 use tracing_subscriber::EnvFilter;
 use tracing_subscriber::fmt::layer;
 use tracing_subscriber::prelude::*;
+use zerodb_typed::types::LazyDecode;
+use zerodb_typed::{Env, EnvOpenOptions};
 
 use crate::version::VersionCodec;
 use crate::{Database, Distance, MetadataCodec, NodeCodec, NodeMode, Reader, Writer};
@@ -109,7 +109,7 @@ fn create_database<D: Distance>() -> DatabaseHandle<D> {
         .unwrap();
     // ZeroDB port: create, then commit.
     let mut wtxn = env.write_txn().unwrap();
-    let database: Database<D> = heed::Database::create(&env, &mut wtxn, None).unwrap();
+    let database: Database<D> = zerodb_typed::Database::create(&env, &mut wtxn, None).unwrap();
     wtxn.commit().unwrap();
     DatabaseHandle { env, database, tempdir: dir }
 }

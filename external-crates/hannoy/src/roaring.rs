@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
-use heed::BoxedError;
 use roaring::RoaringBitmap;
+use zerodb_typed::BoxedError;
 
 /// A `heed` codec for `roaring::RoaringBitmap`.
 ///
@@ -13,7 +13,7 @@ use roaring::RoaringBitmap;
 /// switch to [`RoaringBitmap::deserialize_from`] if you need validation.
 pub struct RoaringBitmapCodec;
 
-impl heed::BytesDecode<'_> for RoaringBitmapCodec {
+impl zerodb_typed::BytesDecode<'_> for RoaringBitmapCodec {
     type DItem = RoaringBitmap;
 
     fn bytes_decode(bytes: &[u8]) -> Result<Self::DItem, BoxedError> {
@@ -21,7 +21,7 @@ impl heed::BytesDecode<'_> for RoaringBitmapCodec {
     }
 }
 
-impl heed::BytesEncode<'_> for RoaringBitmapCodec {
+impl zerodb_typed::BytesEncode<'_> for RoaringBitmapCodec {
     type EItem = RoaringBitmap;
 
     fn bytes_encode(item: &Self::EItem) -> Result<Cow<'_, [u8]>, BoxedError> {

@@ -3,7 +3,7 @@ use std::fmt;
 use std::mem::size_of;
 
 use byteorder::{BigEndian, ByteOrder};
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Version {
@@ -30,7 +30,7 @@ impl Version {
 
 pub enum VersionCodec {}
 
-impl<'a> heed::BytesEncode<'a> for VersionCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for VersionCodec {
     type EItem = Version;
 
     fn bytes_encode(item: &'a Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {
@@ -45,7 +45,7 @@ impl<'a> heed::BytesEncode<'a> for VersionCodec {
     }
 }
 
-impl heed::BytesDecode<'_> for VersionCodec {
+impl zerodb_typed::BytesDecode<'_> for VersionCodec {
     type DItem = Version;
 
     fn bytes_decode(bytes: &'_ [u8]) -> Result<Self::DItem, BoxedError> {
@@ -61,7 +61,7 @@ impl heed::BytesDecode<'_> for VersionCodec {
 
 #[cfg(test)]
 mod test {
-    use heed::{BytesDecode, BytesEncode};
+    use zerodb_typed::{BytesDecode, BytesEncode};
 
     use super::*;
 

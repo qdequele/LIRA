@@ -2,7 +2,7 @@ use std::io::{self, BufRead, Read};
 use std::mem;
 
 use byteorder::{LittleEndian, ReadBytesExt};
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 
 use crate::heed_codec::BytesDecodeOwned;
 
@@ -54,7 +54,7 @@ impl RoaringBitmapLenCodec {
     }
 }
 
-impl heed::BytesDecode<'_> for RoaringBitmapLenCodec {
+impl zerodb_typed::BytesDecode<'_> for RoaringBitmapLenCodec {
     type DItem = u64;
 
     fn bytes_decode(bytes: &[u8]) -> Result<Self::DItem, BoxedError> {
@@ -72,8 +72,8 @@ impl BytesDecodeOwned for RoaringBitmapLenCodec {
 
 #[cfg(test)]
 mod tests {
-    use heed::BytesEncode;
     use roaring::RoaringBitmap;
+    use zerodb_typed::BytesEncode;
 
     use super::*;
     use crate::heed_codec::RoaringBitmapCodec;

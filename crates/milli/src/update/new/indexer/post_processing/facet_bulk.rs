@@ -3,11 +3,11 @@ use std::io::BufReader;
 use std::{iter, mem};
 
 use grenad::CompressionType;
-use heed::types::{Bytes, LazyDecode};
-use heed::{Database, RwTxn};
 use rayon::prelude::*;
 use roaring::MultiOps;
 use tempfile::tempfile;
+use zerodb_typed::types::{Bytes, LazyDecode};
+use zerodb_typed::{Database, RwTxn};
 
 use crate::facet::FacetType;
 use crate::heed_codec::facet::{FacetGroupKey, FacetGroupKeyCodec, FacetGroupValueCodec};
@@ -70,7 +70,7 @@ pub fn generate_facet_levels(
 /// Compute the groups of facets from the provided base level
 /// and write the content into different grenad files.
 fn compute_level(
-    wtxn: &heed::RwTxn,
+    wtxn: &zerodb_typed::RwTxn,
     db: Database<FacetGroupKeyCodec<BytesRefCodec>, LazyDecode<FacetGroupValueCodec>>,
     field_id: FieldId,
     base_level: u8,
@@ -78,7 +78,7 @@ fn compute_level(
     let thread_count = rayon::current_num_threads();
     let rtxns = iter::repeat_with(|| wtxn.nested_read_txn())
         .take(thread_count)
-        .collect::<heed::Result<Vec<_>>>()?;
+        .collect::<zerodb_typed::Result<Vec<_>>>()?;
 
     let range = {
         // Based on the first possible value for the base level up to
@@ -129,7 +129,7 @@ fn compute_level(
                     }
 
                     // Lazily decode the bitmaps we are interested in.
-                    let value = lazy_value.decode().map_err(heed::Error::Decoding)?;
+                    let value = lazy_value.decode().map_err(zerodb_typed::Error::Decoding)?;
                     group_docids.push(value.bitmap);
                 }
             }
@@ -155,7 +155,7 @@ fn clear_levels(
     db: Database<FacetGroupKeyCodec<BytesRefCodec>, LazyDecode<FacetGroupValueCodec>>,
     wtxn: &mut RwTxn<'_>,
     field_id: FieldId,
-) -> heed::Result<()> {
+) -> zerodb_typed::Result<()> {
     let left = FacetGroupKey::<&[u8]> { field_id, level: 1, left_bound: &[] };
     let right = FacetGroupKey::<&[u8]> { field_id, level: u8::MAX, left_bound: &[] };
     let range = left..=right;

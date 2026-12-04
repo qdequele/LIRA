@@ -5,8 +5,8 @@ use h3o::{
     CellIndex, Resolution,
     geom::{ContainmentMode, TilerBuilder},
 };
-use heed::TxnRead;
 use roaring::RoaringBitmap;
+use zerodb_typed::TxnRead;
 use zerometry::RelationBetweenShapes;
 
 use crate::{Cellulite, Result};

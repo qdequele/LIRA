@@ -6,7 +6,7 @@
 //! versions. On ZeroDB they can only meet data that LIRA wrote, so they are
 //! kept compiling rather than redesigned (IRBench design 05, section 4.4).
 
-use meilisearch_types::heed::{self, Env, RoTxn, RwTxn};
+use meilisearch_types::zerodb_typed::{self, Env, RoTxn, RwTxn};
 
 /// The outcome of a closure: commit the transaction, or abort it.
 pub enum CommitOrAbort<C, A> {
@@ -33,7 +33,7 @@ pub trait EnvExt {
         f: impl FnOnce(&'e Env, &mut RwTxn<'e>) -> Result<CommitOrAbort<C, A>, E>,
     ) -> Result<CommitOrAbort<C, A>, E>
     where
-        E: From<heed::Error>;
+        E: From<zerodb_typed::Error>;
 
     /// Runs `f` with the read transaction. ZeroDB handles need no commit.
     fn open_databases_and_commit<'e, C, A, E>(
@@ -50,7 +50,7 @@ impl EnvExt for Env {
         f: impl FnOnce(&'e Env, &mut RwTxn<'e>) -> Result<CommitOrAbort<C, A>, E>,
     ) -> Result<CommitOrAbort<C, A>, E>
     where
-        E: From<heed::Error>,
+        E: From<zerodb_typed::Error>,
     {
         let outcome = f(self, &mut wtxn)?;
         match outcome {

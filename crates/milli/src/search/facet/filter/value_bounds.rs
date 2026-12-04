@@ -91,13 +91,13 @@ pub fn to_str_bounds(bounds: &(Bound<String>, Bound<String>)) -> (Bound<&str>, B
 }
 
 pub fn evaluate_equal(
-    rtxn: &impl heed::TxnRead,
+    rtxn: &impl zerodb_typed::TxnRead,
     field_id: u16,
-    numbers_db: heed::Database<
+    numbers_db: zerodb_typed::Database<
         FacetGroupKeyCodec<crate::heed_codec::facet::OrderedF64Codec>,
         FacetGroupValueCodec,
     >,
-    strings_db: heed::Database<
+    strings_db: zerodb_typed::Database<
         FacetGroupKeyCodec<crate::heed_codec::StrRefCodec>,
         FacetGroupValueCodec,
     >,

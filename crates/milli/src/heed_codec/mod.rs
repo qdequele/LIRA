@@ -14,9 +14,9 @@ mod synonyms_key_codec;
 pub mod version;
 
 pub use byte_slice_ref::BytesRefCodec;
-use heed::BoxedError;
 pub use str_ref::StrRefCodec;
 use thiserror::Error;
+use zerodb_typed::BoxedError;
 
 pub use self::beu16_str_codec::BEU16StrCodec;
 pub use self::beu32_str_codec::BEU32StrCodec;

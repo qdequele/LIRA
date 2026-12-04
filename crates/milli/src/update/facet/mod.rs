@@ -82,11 +82,11 @@ use std::io::BufReader;
 use std::ops::Bound;
 
 use grenad::Merger;
-use heed::types::{Bytes, DecodeIgnore};
-use heed::BytesDecode as _;
 use roaring::RoaringBitmap;
 use time::OffsetDateTime;
 use tracing::debug;
+use zerodb_typed::types::{Bytes, DecodeIgnore};
+use zerodb_typed::BytesDecode as _;
 
 use self::incremental::FacetsUpdateIncremental;
 use super::settings::{InnerIndexSettings, InnerIndexSettingsDiff};
@@ -112,7 +112,7 @@ pub mod new_incremental;
 /// a bulk update method or an incremental update method.
 pub struct FacetsUpdate<'i> {
     index: &'i Index,
-    database: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    database: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     facet_type: FacetType,
     delta_data: Merger<BufReader<File>, MergeDeladdCboRoaringBitmaps>,
     normalized_delta_data: Option<Merger<BufReader<File>, MergeDeladdBtreesetString>>,
@@ -153,7 +153,7 @@ impl<'i> FacetsUpdate<'i> {
 
     pub fn execute(
         self,
-        wtxn: &mut heed::RwTxn<'_>,
+        wtxn: &mut zerodb_typed::RwTxn<'_>,
         new_settings: &InnerIndexSettings,
     ) -> Result<()> {
         if self.data_size == 0 {
@@ -202,7 +202,7 @@ impl<'i> FacetsUpdate<'i> {
 }
 
 fn index_facet_search(
-    wtxn: &mut heed::RwTxn<'_>,
+    wtxn: &mut zerodb_typed::RwTxn<'_>,
     normalized_delta_data: Merger<BufReader<File>, MergeDeladdBtreesetString>,
     index: &Index,
 ) -> Result<()> {
@@ -300,8 +300,8 @@ fn index_facet_search(
 
 /// Clear all the levels greater than 0 for given field ids.
 pub fn clear_facet_levels<'a, I>(
-    wtxn: &mut heed::RwTxn<'_>,
-    db: &heed::Database<FacetGroupKeyCodec<BytesRefCodec>, DecodeIgnore>,
+    wtxn: &mut zerodb_typed::RwTxn<'_>,
+    db: &zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, DecodeIgnore>,
     field_ids: I,
 ) -> Result<()>
 where
@@ -318,7 +318,7 @@ where
 }
 
 pub fn clear_facet_levels_based_on_settings_diff(
-    wtxn: &mut heed::RwTxn<'_>,
+    wtxn: &mut zerodb_typed::RwTxn<'_>,
     index: &Index,
     settings_diff: &InnerIndexSettingsDiff,
 ) -> Result<()> {
@@ -354,9 +354,9 @@ pub(crate) mod test_helpers {
     use std::rc::Rc;
 
     use grenad::MergerBuilder;
-    use heed::types::Bytes;
-    use heed::{BytesDecode, BytesEncode, Env, RwTxn, TxnRead};
     use roaring::RoaringBitmap;
+    use zerodb_typed::types::Bytes;
+    use zerodb_typed::{BytesDecode, BytesEncode, Env, RwTxn, TxnRead};
 
     use super::bulk::FacetsUpdateBulkInner;
     use crate::heed_codec::facet::{
@@ -394,7 +394,8 @@ pub(crate) mod test_helpers {
             BytesEncode<'a> + BytesDecode<'a, DItem = <BoundCodec as BytesEncode<'a>>::EItem>,
     {
         pub env: Env,
-        pub content: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+        pub content:
+            zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
         pub group_size: Cell<u8>,
         pub min_level_size: Cell<u8>,
         pub max_group_size: Cell<u8>,
@@ -415,13 +416,13 @@ pub(crate) mod test_helpers {
             let group_size = group_size.clamp(2, 127);
             let max_group_size = std::cmp::min(127, std::cmp::max(group_size * 2, max_group_size)); // 2*group_size <= x <= 127
             let min_level_size = std::cmp::max(1, min_level_size); // 1 <= x <= inf
-            let options = heed::EnvOpenOptions::new();
+            let options = zerodb_typed::EnvOpenOptions::new();
             let mut options = options;
             let options = options.map_size(4096 * 4 * 1000 * 100);
             let tempdir = tempfile::TempDir::new().unwrap();
             let env = unsafe { options.open(tempdir.path()) }.unwrap();
             let mut wtxn = env.write_txn().unwrap();
-            let content = heed::Database::create(&env, &mut wtxn, None).unwrap();
+            let content = zerodb_typed::Database::create(&env, &mut wtxn, None).unwrap();
             wtxn.commit().unwrap();
 
             FacetIndex {
@@ -671,7 +672,7 @@ mod comparison_bench {
 /// 7. max_level is < 255
 pub(crate) fn sanity_checks(
     index: &Index,
-    rtxn: &impl heed::TxnRead,
+    rtxn: &impl zerodb_typed::TxnRead,
     field_id: FieldId,
     facet_type: FacetType,
     group_size: usize,

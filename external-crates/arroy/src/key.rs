@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::mem::size_of;
 
 use byteorder::{BigEndian, ByteOrder};
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 
 use crate::{NodeId, NodeMode};
 
@@ -53,7 +53,7 @@ impl Key {
 /// The heed codec used internally to encode/decoding the internal key type.
 pub enum KeyCodec {}
 
-impl<'a> heed::BytesEncode<'a> for KeyCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for KeyCodec {
     type EItem = Key;
 
     fn bytes_encode(item: &'a Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {
@@ -67,7 +67,7 @@ impl<'a> heed::BytesEncode<'a> for KeyCodec {
     }
 }
 
-impl heed::BytesDecode<'_> for KeyCodec {
+impl zerodb_typed::BytesDecode<'_> for KeyCodec {
     type DItem = Key;
 
     fn bytes_decode(bytes: &[u8]) -> Result<Self::DItem, BoxedError> {
@@ -111,7 +111,7 @@ impl Prefix {
 
 pub enum PrefixCodec {}
 
-impl<'a> heed::BytesEncode<'a> for PrefixCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for PrefixCodec {
     type EItem = Prefix;
 
     fn bytes_encode(item: &'a Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {
@@ -129,7 +129,7 @@ impl<'a> heed::BytesEncode<'a> for PrefixCodec {
 
 #[cfg(test)]
 mod test {
-    use heed::BytesEncode;
+    use zerodb_typed::BytesEncode;
 
     use super::*;
 

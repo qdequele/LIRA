@@ -2,12 +2,12 @@
 pub mod community_edition;
 #[cfg(feature = "enterprise")]
 pub mod enterprise_edition;
-use heed::TxnRead;
 use std::collections::BTreeSet;
+use zerodb_typed::TxnRead;
 
-use heed::types::{Bytes, DecodeIgnore, Str};
-use heed::{Database, RwTxn};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::{Bytes, DecodeIgnore, Str};
+use zerodb_typed::{Database, RwTxn};
 
 use crate::{CboRoaringBitmapCodec, Index, Result};
 

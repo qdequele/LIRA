@@ -72,7 +72,7 @@ pub enum MeilisearchHttpError {
     #[error(transparent)]
     SerdeJson(#[from] serde_json::Error),
     #[error(transparent)]
-    HeedError(#[from] meilisearch_types::heed::Error),
+    HeedError(#[from] meilisearch_types::zerodb_typed::Error),
     #[error(transparent)]
     IndexScheduler(#[from] index_scheduler::Error),
     #[error("{}", match .index_name {

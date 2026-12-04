@@ -7,12 +7,12 @@ use std::str;
 use std::str::FromStr;
 
 use hmac::{Hmac, Mac};
-use meilisearch_types::heed::BoxedError;
 use meilisearch_types::index_uid_pattern::IndexUidPattern;
 use meilisearch_types::keys::KeyId;
-use meilisearch_types::milli::heed;
-use meilisearch_types::milli::heed::types::{Bytes, DecodeIgnore, SerdeJson};
-use meilisearch_types::milli::heed::{Database, Env, EnvOpenOptions, RwTxn};
+use meilisearch_types::milli::zerodb_typed;
+use meilisearch_types::milli::zerodb_typed::types::{Bytes, DecodeIgnore, SerdeJson};
+use meilisearch_types::milli::zerodb_typed::{Database, Env, EnvOpenOptions, RwTxn};
+use meilisearch_types::zerodb_typed::BoxedError;
 use sha2::Sha256;
 use thiserror::Error;
 use time::OffsetDateTime;
@@ -33,7 +33,7 @@ pub struct HeedAuthStore {
     action_keyid_index_expiration: Database<KeyIdActionCodec, SerdeJson<Option<OffsetDateTime>>>,
 }
 
-pub fn open_auth_store_env(path: &Path) -> heed::Result<Env> {
+pub fn open_auth_store_env(path: &Path) -> zerodb_typed::Result<Env> {
     let options = EnvOpenOptions::new();
     let mut options = options;
     options.map_size(AUTH_STORE_SIZE); // 1GB
@@ -317,7 +317,7 @@ impl HeedAuthStore {
 /// optionally on a specific index, for a given key.
 pub struct KeyIdActionCodec;
 
-impl<'a> heed::BytesDecode<'a> for KeyIdActionCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for KeyIdActionCodec {
     type DItem = (KeyId, Action, Option<&'a [u8]>);
 
     fn bytes_decode(bytes: &'a [u8]) -> StdResult<Self::DItem, BoxedError> {
@@ -334,7 +334,7 @@ impl<'a> heed::BytesDecode<'a> for KeyIdActionCodec {
     }
 }
 
-impl<'a> heed::BytesEncode<'a> for KeyIdActionCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for KeyIdActionCodec {
     type EItem = (&'a KeyId, &'a Action, Option<&'a [u8]>);
 
     fn bytes_encode(

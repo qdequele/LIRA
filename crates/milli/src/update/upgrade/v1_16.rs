@@ -1,5 +1,5 @@
-use heed::types::{SerdeJson, Str};
-use heed::RwTxn;
+use zerodb_typed::types::{SerdeJson, Str};
+use zerodb_typed::RwTxn;
 
 use super::UpgradeIndex;
 use crate::update::upgrade::UpgradeParams;

@@ -4,10 +4,10 @@ use std::iter;
 use std::num::NonZeroU32;
 
 use hashbrown::HashMap;
-use heed::types::{Bytes, DecodeIgnore};
-use heed::{Database, RwTxn};
 use rayon::iter::{IndexedParallelIterator as _, IntoParallelIterator, ParallelIterator as _};
 use roaring::MultiOps;
+use zerodb_typed::types::{Bytes, DecodeIgnore};
+use zerodb_typed::{Database, RwTxn};
 
 use crate::heed_codec::StrBEU16Codec;
 use crate::update::new::indexer::MiniString;
@@ -28,7 +28,7 @@ impl WordPrefixDocids {
 
     fn execute(
         self,
-        wtxn: &mut heed::RwTxn,
+        wtxn: &mut zerodb_typed::RwTxn,
         prefix_to_compute: &BTreeSet<MiniString>,
         prefix_to_delete: &BTreeSet<MiniString>,
     ) -> Result<()> {
@@ -49,7 +49,7 @@ impl WordPrefixDocids {
         let thread_count = rayon::current_num_threads();
         let rtxns = iter::repeat_with(|| wtxn.nested_read_txn())
             .take(thread_count)
-            .collect::<heed::Result<Vec<_>>>()?;
+            .collect::<zerodb_typed::Result<Vec<_>>>()?;
 
         let outputs = rtxns
             .into_par_iter()
@@ -137,7 +137,7 @@ impl WordPrefixIntegerDocids {
 
     fn execute(
         self,
-        wtxn: &mut heed::RwTxn,
+        wtxn: &mut zerodb_typed::RwTxn,
         prefix_to_compute: &BTreeSet<MiniString>,
         prefix_to_delete: &BTreeSet<MiniString>,
     ) -> Result<()> {
@@ -163,7 +163,7 @@ impl WordPrefixIntegerDocids {
         let thread_count = rayon::current_num_threads();
         let rtxns = iter::repeat_with(|| wtxn.nested_read_txn())
             .take(thread_count)
-            .collect::<heed::Result<Vec<_>>>()?;
+            .collect::<zerodb_typed::Result<Vec<_>>>()?;
 
         let outputs = rtxns
             .into_par_iter()

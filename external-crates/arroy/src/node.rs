@@ -4,8 +4,8 @@ use std::mem::size_of;
 
 use bytemuck::{bytes_of, cast_slice, pod_read_unaligned};
 use byteorder::{ByteOrder, NativeEndian};
-use heed::{BoxedError, BytesDecode, BytesEncode};
 use roaring::RoaringBitmap;
+use zerodb_typed::{BoxedError, BytesDecode, BytesEncode};
 
 use crate::distance::Distance;
 use crate::unaligned_vector::UnalignedVector;

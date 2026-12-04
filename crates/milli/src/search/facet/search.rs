@@ -6,9 +6,9 @@ use charabia::normalizer::NormalizerOption;
 use charabia::{Language, Normalize, StrDetection, Token};
 use fst::automaton::{Automaton, Str};
 use fst::{IntoStreamer, Streamer};
-use heed::RoTxn;
 use roaring::RoaringBitmap;
 use tracing::error;
+use zerodb_typed::RoTxn;
 
 use crate::error::UserError;
 use crate::filterable_attributes_rules::{filtered_matching_patterns, matching_features};

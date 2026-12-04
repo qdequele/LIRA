@@ -1,9 +1,9 @@
 use std::collections::VecDeque;
 
-use heed::types::{Bytes, Unit};
-use heed::{RoPrefix, RoTxn};
 use roaring::RoaringBitmap;
 use rstar::RTree;
+use zerodb_typed::types::{Bytes, Unit};
+use zerodb_typed::{RoPrefix, RoTxn};
 
 use crate::heed_codec::facet::{FieldDocIdFacetCodec, OrderedF64Codec};
 use crate::search::new::{facet_string_values, facet_values_prefix_key};

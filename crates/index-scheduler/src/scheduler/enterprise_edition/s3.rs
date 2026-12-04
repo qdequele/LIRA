@@ -3,11 +3,11 @@
 // Use of this source code is governed by the Business Source License 1.1,
 // as found in the LICENSE-EE file or at <https://mariadb.com/bsl11>
 
-use meilisearch_types::heed::Env;
 use meilisearch_types::index_uid::AnyIndex;
 use meilisearch_types::milli;
 use meilisearch_types::milli::progress::Progress;
 use meilisearch_types::tasks::{Status, Task};
+use meilisearch_types::zerodb_typed::Env;
 
 use crate::{Error, IndexScheduler, Result};
 
@@ -372,7 +372,7 @@ where
 
     let mut temp_file = tempfile::tempfile()?;
 
-    env.copy_to_file(&mut temp_file, meilisearch_types::heed::CompactionOption::Disabled)?;
+    env.copy_to_file(&mut temp_file, meilisearch_types::zerodb_typed::CompactionOption::Disabled)?;
 
     temp_file.flush()?;
     temp_file.seek(std::io::SeekFrom::Start(0))?;

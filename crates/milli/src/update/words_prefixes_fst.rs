@@ -2,7 +2,7 @@ use std::iter::{repeat_with, FromIterator};
 use std::str;
 
 use fst::{SetBuilder, Streamer};
-use heed::RwTxn;
+use zerodb_typed::RwTxn;
 
 use crate::{Index, Result, SmallString32};
 

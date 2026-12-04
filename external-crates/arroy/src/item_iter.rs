@@ -4,7 +4,7 @@ use crate::node::Leaf;
 use crate::{ItemId, Node, NodeCodec, Result};
 
 pub struct ItemIter<'t, D: Distance> {
-    pub(crate) inner: heed::RoPrefix<'t, KeyCodec, NodeCodec<D>>,
+    pub(crate) inner: zerodb_typed::RoPrefix<'t, KeyCodec, NodeCodec<D>>,
 }
 
 impl<D: Distance> Iterator for ItemIter<'_, D> {

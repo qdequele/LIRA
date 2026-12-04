@@ -1,7 +1,7 @@
 use std::fs::File;
 use std::io::{self, BufReader};
 
-use heed::{BytesDecode, BytesEncode};
+use zerodb_typed::{BytesDecode, BytesEncode};
 
 use super::helpers::{
     create_sorter, sorter_into_reader, GrenadParameters, MergeDeladdCboRoaringBitmaps,

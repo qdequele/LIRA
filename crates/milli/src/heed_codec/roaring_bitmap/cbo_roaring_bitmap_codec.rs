@@ -3,8 +3,8 @@ use std::io::{self, Cursor};
 use std::mem::size_of;
 
 use byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use heed::BoxedError;
 use roaring::RoaringBitmap;
+use zerodb_typed::BoxedError;
 
 use crate::heed_codec::BytesDecodeOwned;
 use crate::update::del_add::{DelAdd, KvReaderDelAdd};
@@ -157,7 +157,7 @@ impl CboRoaringBitmapCodec {
     }
 }
 
-impl heed::BytesDecode<'_> for CboRoaringBitmapCodec {
+impl zerodb_typed::BytesDecode<'_> for CboRoaringBitmapCodec {
     type DItem = RoaringBitmap;
 
     fn bytes_decode(bytes: &[u8]) -> Result<Self::DItem, BoxedError> {
@@ -173,7 +173,7 @@ impl BytesDecodeOwned for CboRoaringBitmapCodec {
     }
 }
 
-impl heed::BytesEncode<'_> for CboRoaringBitmapCodec {
+impl zerodb_typed::BytesEncode<'_> for CboRoaringBitmapCodec {
     type EItem = RoaringBitmap;
 
     fn bytes_encode(item: &Self::EItem) -> Result<Cow<'_, [u8]>, BoxedError> {
@@ -187,7 +187,7 @@ impl heed::BytesEncode<'_> for CboRoaringBitmapCodec {
 mod tests {
     use std::iter::FromIterator;
 
-    use heed::{BytesDecode, BytesEncode};
+    use zerodb_typed::{BytesDecode, BytesEncode};
 
     use super::*;
 

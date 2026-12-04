@@ -8,9 +8,9 @@ use crate::heed_compat::{CommitOrAbort, EnvExt};
 use std::path::Path;
 
 use anyhow::Context;
-use meilisearch_types::heed::types::Str;
-use meilisearch_types::heed::{Database, EnvOpenOptions};
 use meilisearch_types::milli::index::db_name;
+use meilisearch_types::zerodb_typed::types::Str;
+use meilisearch_types::zerodb_typed::{Database, EnvOpenOptions};
 
 use crate::uuid_codec::UuidCodec;
 use crate::{try_opening_database, try_opening_poly_database};

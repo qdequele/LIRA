@@ -5,12 +5,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
-use heed::types::{Bytes, DecodeIgnore, Unit};
-use heed::{MdbError, PutFlags, RwTxn, TxnRead};
 use rand::{Rng, SeedableRng};
 use rayon::iter::repeat_n;
 use rayon::prelude::*;
 use roaring::RoaringBitmap;
+use zerodb_typed::types::{Bytes, DecodeIgnore, Unit};
+use zerodb_typed::{MdbError, PutFlags, RwTxn, TxnRead};
 
 use crate::distance::Distance;
 use crate::internals::{KeyCodec, Side};
@@ -112,7 +112,7 @@ impl<'a, D: Distance, R: Rng + SeedableRng> ArroyBuilder<'a, D, R> {
     ///
     /// ```no_run
     /// # use arroy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
     /// let mut rng = StdRng::seed_from_u64(13);
@@ -133,7 +133,7 @@ impl<'a, D: Distance, R: Rng + SeedableRng> ArroyBuilder<'a, D, R> {
     ///
     /// ```no_run
     /// # use arroy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
     /// let mut rng = StdRng::seed_from_u64(92);
@@ -157,7 +157,7 @@ impl<'a, D: Distance, R: Rng + SeedableRng> ArroyBuilder<'a, D, R> {
     ///
     /// ```no_run
     /// # use arroy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
     /// let mut rng = StdRng::seed_from_u64(92);
@@ -182,7 +182,7 @@ impl<'a, D: Distance, R: Rng + SeedableRng> ArroyBuilder<'a, D, R> {
     ///
     /// ```no_run
     /// # use arroy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
     /// use std::sync::atomic::{AtomicBool, Ordering};
@@ -210,7 +210,7 @@ impl<'a, D: Distance, R: Rng + SeedableRng> ArroyBuilder<'a, D, R> {
     ///
     /// ```no_run
     /// # use arroy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
     /// use std::sync::atomic::{AtomicBool, Ordering};
@@ -235,7 +235,7 @@ impl<'a, D: Distance, R: Rng + SeedableRng> ArroyBuilder<'a, D, R> {
     ///
     /// ```no_run
     /// # use arroy::{Writer, distances::Euclidean};
-    /// # let (writer, wtxn): (Writer<Euclidean>, heed::RwTxn) = todo!();
+    /// # let (writer, wtxn): (Writer<Euclidean>, zerodb_typed::RwTxn) = todo!();
     /// use rand::rngs::StdRng;
     /// use rand::SeedableRng;
     /// let mut rng = StdRng::seed_from_u64(92);
@@ -299,7 +299,7 @@ impl<D: Distance> Writer<D> {
                         });
                     }
                 }
-                Ok((Key { .. }, _)) | Err(heed::Error::Decoding(_)) => {
+                Ok((Key { .. }, _)) | Err(zerodb_typed::Error::Decoding(_)) => {
                     // Every other entry that fails to decode can be considered as something
                     // else than an item, is useless for the conversion and is deleted.
                     iter.del_current()?;
@@ -449,7 +449,9 @@ impl<D: Distance> Writer<D> {
         let key = Key::item(self.index, item);
         match self.database.put_with_flags(wtxn, PutFlags::APPEND, &key, &Node::Leaf(leaf)) {
             Ok(()) => (),
-            Err(heed::Error::Mdb(MdbError::KeyExist)) => return Err(Error::InvalidItemAppend),
+            Err(zerodb_typed::Error::Mdb(MdbError::KeyExist)) => {
+                return Err(Error::InvalidItemAppend)
+            }
             Err(e) => return Err(e.into()),
         }
         // We cannot append here because the items appear after the updated keys
@@ -1227,7 +1229,7 @@ impl<D: Distance> Writer<D> {
     }
 
     // Fetches the item's ids, not the tree nodes ones.
-    fn item_indices(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<RoaringBitmap> {
+    fn item_indices(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<RoaringBitmap> {
         let mut indices = RoaringBitmap::new();
         for result in self
             .database

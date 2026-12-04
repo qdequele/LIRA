@@ -1,11 +1,11 @@
-use heed::TxnRead;
 use std::fs::File;
 use std::io::BufReader;
+use zerodb_typed::TxnRead;
 
 use grenad::{CompressionType, Merger};
-use heed::types::Bytes;
-use heed::{BytesDecode, BytesEncode, Error, PutFlags, RwTxn};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{BytesDecode, BytesEncode, Error, PutFlags, RwTxn};
 
 use super::{clear_facet_levels, FACET_GROUP_SIZE, FACET_MIN_LEVEL_SIZE};
 use crate::facet::FacetType;
@@ -68,7 +68,7 @@ impl<'i> FacetsUpdateBulk<'i> {
     }
 
     #[tracing::instrument(level = "trace", skip_all, target = "indexing::facets::bulk")]
-    pub fn execute(self, wtxn: &mut heed::RwTxn<'_>) -> Result<()> {
+    pub fn execute(self, wtxn: &mut zerodb_typed::RwTxn<'_>) -> Result<()> {
         let Self { index, field_ids, group_size, min_level_size, facet_type, delta_data } = self;
 
         let db = match facet_type {
@@ -90,7 +90,7 @@ impl<'i> FacetsUpdateBulk<'i> {
 
 /// Implementation of `FacetsUpdateBulk` that is independent of milli's `Index` type
 pub(crate) struct FacetsUpdateBulkInner<R: std::io::Read + std::io::Seek> {
-    pub db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    pub db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     pub delta_data: Option<Merger<R, MergeDeladdCboRoaringBitmaps>>,
     pub group_size: u8,
     pub min_level_size: u8,

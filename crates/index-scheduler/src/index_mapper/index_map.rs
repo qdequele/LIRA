@@ -4,8 +4,8 @@ use std::path::Path;
 use std::str::FromStr;
 use std::time::Duration;
 
-use meilisearch_types::heed::{EnvClosingEvent, EnvFlags, EnvOpenOptions};
 use meilisearch_types::milli::{CreateOrOpen, Index, Result};
+use meilisearch_types::zerodb_typed::{EnvClosingEvent, EnvFlags, EnvOpenOptions};
 use time::OffsetDateTime;
 use uuid::Uuid;
 
@@ -342,8 +342,8 @@ fn create_or_open_index(
 #[cfg(test)]
 mod tests {
 
-    use meilisearch_types::heed::Env;
     use meilisearch_types::index_uid::UserIndex;
+    use meilisearch_types::zerodb_typed::Env;
     use meilisearch_types::Index;
     use uuid::Uuid;
 

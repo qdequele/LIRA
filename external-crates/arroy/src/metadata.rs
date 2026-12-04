@@ -4,7 +4,7 @@ use std::mem::size_of;
 
 use ::roaring::RoaringBitmap;
 use byteorder::{BigEndian, ByteOrder};
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 
 use crate::node::ItemIds;
 
@@ -18,7 +18,7 @@ pub struct Metadata<'a> {
 
 pub enum MetadataCodec {}
 
-impl<'a> heed::BytesEncode<'a> for MetadataCodec {
+impl<'a> zerodb_typed::BytesEncode<'a> for MetadataCodec {
     type EItem = Metadata<'a>;
 
     fn bytes_encode(item: &'a Self::EItem) -> Result<Cow<'a, [u8]>, BoxedError> {
@@ -43,7 +43,7 @@ impl<'a> heed::BytesEncode<'a> for MetadataCodec {
     }
 }
 
-impl<'a> heed::BytesDecode<'a> for MetadataCodec {
+impl<'a> zerodb_typed::BytesDecode<'a> for MetadataCodec {
     type DItem = Metadata<'a>;
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {
@@ -62,7 +62,7 @@ impl<'a> heed::BytesDecode<'a> for MetadataCodec {
 
 #[cfg(test)]
 mod test {
-    use heed::{BytesDecode, BytesEncode};
+    use zerodb_typed::{BytesDecode, BytesEncode};
 
     use super::*;
 

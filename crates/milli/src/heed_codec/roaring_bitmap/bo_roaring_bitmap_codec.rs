@@ -2,8 +2,8 @@ use std::borrow::Cow;
 use std::convert::TryInto;
 use std::mem::size_of;
 
-use heed::{BoxedError, BytesDecode};
 use roaring::RoaringBitmap;
+use zerodb_typed::{BoxedError, BytesDecode};
 
 use crate::heed_codec::BytesDecodeOwned;
 
@@ -39,7 +39,7 @@ impl BytesDecodeOwned for BoRoaringBitmapCodec {
     }
 }
 
-impl heed::BytesEncode<'_> for BoRoaringBitmapCodec {
+impl zerodb_typed::BytesEncode<'_> for BoRoaringBitmapCodec {
     type EItem = RoaringBitmap;
 
     fn bytes_encode(item: &Self::EItem) -> Result<Cow<'_, [u8]>, BoxedError> {

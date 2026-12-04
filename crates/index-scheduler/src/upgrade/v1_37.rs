@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use meilisearch_types::heed::types::{SerdeJson, Str};
-use meilisearch_types::heed::RwTxn;
+use meilisearch_types::zerodb_typed::types::{SerdeJson, Str};
+use meilisearch_types::zerodb_typed::RwTxn;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -53,7 +53,7 @@ pub struct MigrateNetwork;
 impl super::UpgradeIndexScheduler for MigrateNetwork {
     fn upgrade<'e>(
         &self,
-        dbo: &meilisearch_types::heed::Env,
+        dbo: &meilisearch_types::zerodb_typed::Env,
         wtxn: &mut RwTxn,
     ) -> anyhow::Result<()> {
         let Some(v1_30::Network { local, remotes, leader, version }) =
@@ -95,11 +95,11 @@ impl super::UpgradeIndexScheduler for MigrateNetwork {
 }
 
 fn set_network<'e>(
-    dbo: &meilisearch_types::heed::Env,
+    dbo: &meilisearch_types::zerodb_typed::Env,
     wtxn: &mut RwTxn,
     network: &Network,
 ) -> Result<()> {
-    let network_db = meilisearch_types::heed::Database::<Str, SerdeJson<Network>>::create(
+    let network_db = meilisearch_types::zerodb_typed::Database::<Str, SerdeJson<Network>>::create(
         dbo,
         wtxn,
         Some(db_name::EXPERIMENTAL_FEATURES),

@@ -1,14 +1,14 @@
-use heed::TxnRead;
 use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::iter;
+use zerodb_typed::TxnRead;
 
 use either::Either;
 use facet_bulk::generate_facet_levels;
 use fst::Streamer;
-use heed::types::{Bytes, DecodeIgnore, Str, Unit};
-use heed::RwTxn;
 use itertools::{merge_join_by, EitherOrBoth};
+use zerodb_typed::types::{Bytes, DecodeIgnore, Str, Unit};
+use zerodb_typed::RwTxn;
 
 use super::document_changes::IndexingContext;
 use crate::facet::FacetType;
@@ -264,7 +264,7 @@ fn compute_facet_search_database(
         txn: &'a impl TxnRead,
         index: &'a Index,
         facet_searchable_field_ids: &'a BTreeSet<FieldId>,
-    ) -> impl Iterator<Item = Result<(FacetGroupKey<&'a str>, ()), heed::Error>> + 'a {
+    ) -> impl Iterator<Item = Result<(FacetGroupKey<&'a str>, ()), zerodb_typed::Error>> + 'a {
         facet_searchable_field_ids.iter().flat_map(|&field_id| {
             index
                 .facet_id_string_docids

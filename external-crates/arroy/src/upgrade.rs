@@ -1,6 +1,6 @@
 //! Everything related to the upgrade process.
 
-use heed::{
+use zerodb_typed::{
     types::{Bytes, LazyDecode, Unit},
     RwTxn, TxnRead,
 };

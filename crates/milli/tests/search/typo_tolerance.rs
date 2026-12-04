@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use bumpalo::Bump;
-use heed::EnvOpenOptions;
 use http_client::policy::IpPolicy;
 use milli::documents::mmap_from_objects;
 use milli::progress::Progress;
@@ -15,6 +14,7 @@ use milli::{
 };
 use serde_json::{from_value, json};
 use tempfile::tempdir;
+use zerodb_typed::EnvOpenOptions;
 use Criterion::*;
 
 #[test]

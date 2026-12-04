@@ -20,7 +20,7 @@ pub const RESERVED_GEO_LNG_FIELD_NAME: &str = "_geo.lng";
 ///
 /// ZeroDB names it `zerodb.dat`, where LMDB named it `data.mdb`. Snapshots
 /// and compaction name the file, so they use this constant.
-pub const DATA_FILE_NAME: &str = crate::heed::DATA_FILE_NAME;
+pub const DATA_FILE_NAME: &str = crate::zerodb_typed::DATA_FILE_NAME;
 
 /// The name of the temporary compacted copy of [`DATA_FILE_NAME`].
 pub const DATA_FILE_COPY_NAME: &str = "zerodb.dat.cpy";

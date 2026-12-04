@@ -35,7 +35,7 @@ grenad = { version = "0.5.0", default-features = false, features = [
     "rayon",
     "tempfile",
 ] }
-heed = { workspace = true }
+zerodb-typed = { workspace = true }
 http-client = { path = "../http-client" }
 indexmap = { version = "2.14.0", features = ["serde", "rayon"] }
 json-depth-checker = { path = "../json-depth-checker" }

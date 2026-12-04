@@ -1041,7 +1041,7 @@ pub enum SecretPolicy {
 
 pub fn settings(
     index: &Index,
-    rtxn: &crate::heed::RoTxn,
+    rtxn: &crate::zerodb_typed::RoTxn,
     secret_policy: SecretPolicy,
 ) -> Result<Settings<Checked>, milli::Error> {
     let displayed_attributes =

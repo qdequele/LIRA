@@ -1,5 +1,5 @@
-use heed::BytesDecode;
 use roaring::RoaringBitmap;
+use zerodb_typed::BytesDecode;
 
 use super::logger::SearchLogger;
 use super::{RankingRule, RankingRuleOutput, RankingRuleQueryTrait, SearchContext};
@@ -57,7 +57,7 @@ pub struct Sort<'ctx, Query> {
 impl<'ctx, Query> Sort<'ctx, Query> {
     pub fn new(
         index: &Index,
-        rtxn: &'ctx heed::RoTxn<'ctx>,
+        rtxn: &'ctx zerodb_typed::RoTxn<'ctx>,
         fields_ids_map: &'ctx FieldsIdsMap,
         field_name: String,
         is_ascending: bool,
@@ -75,7 +75,11 @@ impl<'ctx, Query> Sort<'ctx, Query> {
         })
     }
 
-    fn must_redact(index: &Index, rtxn: &'ctx heed::RoTxn<'ctx>, field_name: &str) -> Result<bool> {
+    fn must_redact(
+        index: &Index,
+        rtxn: &'ctx zerodb_typed::RoTxn<'ctx>,
+        field_name: &str,
+    ) -> Result<bool> {
         let Some(displayed_fields) = index.displayed_fields(rtxn)? else {
             return Ok(false);
         };

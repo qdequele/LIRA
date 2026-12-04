@@ -2,9 +2,9 @@ use std::io::Write;
 
 use big_s::S;
 use bumpalo::Bump;
-use heed::EnvOpenOptions;
 use http_client::policy::IpPolicy;
 use maplit::{btreemap, hashset};
+use zerodb_typed::EnvOpenOptions;
 
 use crate::progress::Progress;
 use crate::sharding::Shards;

@@ -44,7 +44,7 @@ pub mod versioning;
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 pub type TaskId = u32;
 
-use meilisearch_types::heed::TxnRead;
+use meilisearch_types::zerodb_typed::TxnRead;
 use std::collections::{BTreeMap, HashMap};
 use std::env::VarError;
 use std::io::{self, BufReader, Read};
@@ -66,9 +66,6 @@ use meilisearch_types::error::AuthenticationError;
 use meilisearch_types::features::{
     ChatCompletionSettings, InstanceTogglableFeatures, RuntimeTogglableFeatures,
 };
-use meilisearch_types::heed::byteorder::BE;
-use meilisearch_types::heed::types::{DecodeIgnore, SerdeJson, Str, I128};
-use meilisearch_types::heed::{self, Database, Env, RoTxn, RwTxn, Unspecified};
 use meilisearch_types::index_uid::UserIndex;
 use meilisearch_types::milli::dynamic_search_rules::DsrFuel;
 use meilisearch_types::milli::sharding::Shards;
@@ -86,6 +83,9 @@ use meilisearch_types::tasks::network::{
 };
 use meilisearch_types::tasks::{KindWithContent, Task};
 use meilisearch_types::webhooks::{Webhook, WebhooksDumpView, WebhooksView};
+use meilisearch_types::zerodb_typed::byteorder::BE;
+use meilisearch_types::zerodb_typed::types::{DecodeIgnore, SerdeJson, Str, I128};
+use meilisearch_types::zerodb_typed::{self, Database, Env, RoTxn, RwTxn, Unspecified};
 use milli::vector::db::IndexEmbeddingConfig;
 pub use queue::Query;
 use queue::Queue;
@@ -382,7 +382,7 @@ impl IndexScheduler {
         };
 
         let env = unsafe {
-            let env_options = heed::EnvOpenOptions::new();
+            let env_options = zerodb_typed::EnvOpenOptions::new();
             let mut env_options = env_options;
 
             // You can find more details about this experimental
@@ -584,7 +584,9 @@ impl IndexScheduler {
 
     fn is_good_heed(tasks_path: &Path, map_size: usize) -> bool {
         if let Ok(env) = unsafe {
-            heed::EnvOpenOptions::new().map_size(clamp_to_page_size(map_size)).open(tasks_path)
+            zerodb_typed::EnvOpenOptions::new()
+                .map_size(clamp_to_page_size(map_size))
+                .open(tasks_path)
         } {
             env.prepare_for_closing().wait();
             true
@@ -1060,7 +1062,7 @@ impl IndexScheduler {
     /// Updates the first processing network task and returns it's ID.
     fn update_network_task<F, O>(
         &self,
-        wtxn: &mut heed::RwTxn<'_>,
+        wtxn: &mut zerodb_typed::RwTxn<'_>,
         network_change: &Origin,
         update_fn: F,
     ) -> Result<(TaskId, O), Error>

@@ -54,7 +54,7 @@ use meilisearch_types::tasks::KindWithContent;
 use meilisearch_types::versioning::{
     create_current_version_file, get_version, VersionFileError, VERSION_MINOR, VERSION_PATCH,
 };
-use meilisearch_types::{compression, heed, milli, VERSION_FILE_NAME};
+use meilisearch_types::{compression, milli, zerodb_typed, VERSION_FILE_NAME};
 pub use option::Opt;
 use option::ScheduleSnapshot;
 use search_queue::SearchQueue;
@@ -546,7 +546,7 @@ pub fn update_version_file_for_dumpless_upgrade(
     //    writing the version in the index-scheduler. See <https://github.com/meilisearch/meilisearch/issues/5280>
     if from_major == 1 && from_minor == 12 {
         let env = unsafe {
-            heed::EnvOpenOptions::new()
+            zerodb_typed::EnvOpenOptions::new()
                 .max_dbs(Versioning::nb_db())
                 .map_size(index_scheduler_opt.task_db_size)
                 .open(&index_scheduler_opt.tasks_path)

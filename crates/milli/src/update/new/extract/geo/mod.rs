@@ -5,9 +5,9 @@ use std::{iter, mem, result};
 
 use bumpalo::Bump;
 use bytemuck::{bytes_of, pod_read_unaligned, Pod, Zeroable};
-use heed::RoTxn;
 use serde_json::value::RawValue;
 use serde_json::Value;
+use zerodb_typed::RoTxn;
 
 use crate::error::GeoError;
 use crate::update::new::document::{Document, DocumentContext};

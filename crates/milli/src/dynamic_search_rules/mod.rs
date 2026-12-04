@@ -4,9 +4,9 @@
 
 use std::cmp::Ordering;
 
-use heed::{BytesDecode, RoTxn};
 use roaring::RoaringBitmap;
 use time::OffsetDateTime;
+use zerodb_typed::{BytesDecode, RoTxn};
 
 use crate::dynamic_search_rules::preview::RulePreviewWithId;
 use crate::heed_codec::facet::{FacetGroupKey, FacetGroupValue, OrderedF64Codec};

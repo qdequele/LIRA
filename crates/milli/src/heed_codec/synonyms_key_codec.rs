@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::marker::PhantomData;
 use std::{fmt, str};
 
-use heed::BoxedError;
+use zerodb_typed::BoxedError;
 
 /// This ascii character is used as a separator for fields and
 /// we use it as a way to separate the different words in synonyms.
@@ -12,7 +12,7 @@ const UNIT_SEPARATOR: u8 = b'\x1F';
 
 pub struct SynonymsKeyCodec<S>(PhantomData<S>);
 
-impl<'a, S> heed::BytesEncode<'a> for SynonymsKeyCodec<S>
+impl<'a, S> zerodb_typed::BytesEncode<'a> for SynonymsKeyCodec<S>
 where
     S: AsRef<str> + 'a,
 {
@@ -48,7 +48,7 @@ where
     }
 }
 
-impl<'a, S: 'a> heed::BytesDecode<'a> for SynonymsKeyCodec<S> {
+impl<'a, S: 'a> zerodb_typed::BytesDecode<'a> for SynonymsKeyCodec<S> {
     type DItem = Vec<&'a str>;
 
     fn bytes_decode(bytes: &'a [u8]) -> Result<Self::DItem, BoxedError> {

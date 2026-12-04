@@ -14,12 +14,12 @@
 //! # Examples
 //!
 //! Open an LMDB database, store some vectors in it and query the nearest item from some query vector. This is the most
-//! trivial way to use hannoy and it's fairly easy. Just do not forget to [`HannoyBuilder::build<M0,M>`] and [`heed::RwTxn::commit`]
+//! trivial way to use hannoy and it's fairly easy. Just do not forget to [`HannoyBuilder::build<M0,M>`] and [`zerodb_typed::RwTxn::commit`]
 //! when you are done inserting your items.
 //!
 //! ```rust
 //! use hannoy::{distances::Cosine, Database, Reader, Result, Writer};
-//! use heed::EnvOpenOptions;
+//! use zerodb_typed::EnvOpenOptions;
 //! use rand::{rngs::StdRng, SeedableRng};
 //!
 //! fn main() -> Result<()> {
@@ -34,7 +34,7 @@
 //!     .unwrap();
 //!
 //!     let mut wtxn = env.write_txn()?;
-//!     let db: Database<Cosine> = heed::Database::create(&env, &mut wtxn, None)?;
+//!     let db: Database<Cosine> = zerodb_typed::Database::create(&env, &mut wtxn, None)?;
 //!     wtxn.commit()?;
 //!     let writer: Writer<Cosine> = Writer::new(db, 0, DIM);
 //!
@@ -131,7 +131,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// ZeroDB port: `zerodb_typed::Database` has no lifetime (ADR-0049). The
 /// alias keeps an unused `'t` so that code naming `Database<'t, D>` (hannoy,
 /// and milli's `hannoy::Database<'static, _>`) compiles unchanged.
-pub type Database<'t, D> = heed::Database<internals::KeyCodec, NodeCodec<D>>;
+pub type Database<'t, D> = zerodb_typed::Database<internals::KeyCodec, NodeCodec<D>>;
 
 /// An identifier for the items stored in the database.
 pub type ItemId = u32;

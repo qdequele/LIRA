@@ -7,14 +7,14 @@ use std::path::Path;
 
 use cellulite::Cellulite;
 use charabia::Tokenizer;
-use heed::types::{SerdeJson, *};
-use heed::{
-    CompactionOption, CopyToFile, Database, DatabaseStat, RoTxn, RwTxn, TxnRead, Unspecified,
-};
 use indexmap::IndexMap;
 use roaring::RoaringBitmap;
 use rstar::RTree;
 use serde::{Deserialize, Serialize};
+use zerodb_typed::types::{SerdeJson, *};
+use zerodb_typed::{
+    CompactionOption, CopyToFile, Database, DatabaseStat, RoTxn, RwTxn, TxnRead, Unspecified,
+};
 
 use crate::constants::{self, RESERVED_GEO_FIELD_NAME, RESERVED_VECTORS_FIELD_NAME};
 use crate::database_stats::DatabaseStats;
@@ -131,7 +131,7 @@ const NUMBER_OF_DBS: u32 = 27 + Cellulite::nb_dbs();
 #[derive(Clone)]
 pub struct Index {
     /// The LMDB environment which this index is associated with.
-    pub(crate) env: heed::Env,
+    pub(crate) env: zerodb_typed::Env,
 
     /// Contains many different types (e.g. the fields ids map).
     pub(crate) main: Database<Unspecified, Unspecified>,
@@ -146,7 +146,7 @@ pub struct Index {
     pub exact_word_docids: Database<Str, CboRoaringBitmapCodec>,
 
     /// A list of words and the list of synonyms associated to it.
-    pub synonyms: heed::Database<SynonymsKeyCodec<String>, SerdeJson<AssociatedSynonyms>>,
+    pub synonyms: zerodb_typed::Database<SynonymsKeyCodec<String>, SerdeJson<AssociatedSynonyms>>,
 
     /// A prefix of word and all the documents ids containing this prefix.
     pub word_prefix_docids: Database<Str, CboRoaringBitmapCodec>,
@@ -218,7 +218,7 @@ impl CreateOrOpen {
 
 impl Index {
     pub fn new_with_creation_dates<P: AsRef<Path>>(
-        mut options: heed::EnvOpenOptions,
+        mut options: zerodb_typed::EnvOpenOptions,
         path: P,
         created_at: time::OffsetDateTime,
         updated_at: time::OffsetDateTime,
@@ -266,7 +266,7 @@ impl Index {
                 &self,
                 wtxn: &mut RwTxn<'_>,
                 (major, minor, patch): (u32, u32, u32),
-            ) -> heed::Result<()> {
+            ) -> zerodb_typed::Result<()> {
                 self.main.remap_types::<Str, VersionCodec>().put(
                     wtxn,
                     main_key::VERSION_KEY,
@@ -275,7 +275,10 @@ impl Index {
             }
 
             /// Get the version of the database. `None` if it was never set.
-            fn get_version(&self, rtxn: &impl TxnRead) -> heed::Result<Option<(u32, u32, u32)>> {
+            fn get_version(
+                &self,
+                rtxn: &impl TxnRead,
+            ) -> zerodb_typed::Result<Option<(u32, u32, u32)>> {
                 self.main.remap_types::<Str, VersionCodec>().get(rtxn, main_key::VERSION_KEY)
             }
 
@@ -485,7 +488,7 @@ impl Index {
     }
 
     pub fn new<P: AsRef<Path>>(
-        options: heed::EnvOpenOptions,
+        options: zerodb_typed::EnvOpenOptions,
         path: P,
         create_or_open: CreateOrOpen,
     ) -> Result<Index> {
@@ -495,7 +498,7 @@ impl Index {
 
     /// Attempts to rollback the index at `path` to the version specified by `requested_version`.
     pub fn rollback<P: AsRef<Path>>(
-        mut options: heed::EnvOpenOptions,
+        mut options: zerodb_typed::EnvOpenOptions,
         path: P,
         requested_version: (u32, u32, u32),
     ) -> Result<RollbackOutcome> {
@@ -532,7 +535,7 @@ impl Index {
         drop(env);
 
         // really need to rollback then...
-        options.flags(heed::EnvFlags::PREV_SNAPSHOT);
+        options.flags(zerodb_typed::EnvFlags::PREV_SNAPSHOT);
         let env = unsafe { options.open(path) }?;
         let mut wtxn = env.write_txn()?;
         let outcome = (|| -> Result<Option<RollbackOutcome>> {
@@ -591,11 +594,11 @@ impl Index {
     }
 
     fn set_creation_dates(
-        env: &heed::Env,
+        env: &zerodb_typed::Env,
         main: Database<Unspecified, Unspecified>,
         created_at: time::OffsetDateTime,
         updated_at: time::OffsetDateTime,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         let mut txn = env.write_txn()?;
         // The db was just created, we update its metadata with the relevant information.
         let main = main.remap_types::<Str, SerdeJson<OffsetDateTime>>();
@@ -608,17 +611,17 @@ impl Index {
     }
 
     /// Create a write transaction to be able to write into the index.
-    pub fn write_txn(&self) -> heed::Result<RwTxn<'_>> {
+    pub fn write_txn(&self) -> zerodb_typed::Result<RwTxn<'_>> {
         self.env.write_txn()
     }
 
     /// Create a read transaction to be able to read the index.
-    pub fn read_txn(&self) -> heed::Result<RoTxn<'_>> {
+    pub fn read_txn(&self) -> zerodb_typed::Result<RoTxn<'_>> {
         self.env.read_txn()
     }
 
     /// Create a static read transaction to be able to read the index without keeping a reference to it.
-    pub fn static_read_txn(&self) -> heed::Result<RoTxn<'static>> {
+    pub fn static_read_txn(&self) -> zerodb_typed::Result<RoTxn<'static>> {
         self.env.clone().static_read_txn()
     }
 
@@ -713,7 +716,7 @@ impl Index {
         self.env.info().map_size as usize
     }
 
-    pub fn try_clone_inner_file(&self) -> heed::Result<File> {
+    pub fn try_clone_inner_file(&self) -> zerodb_typed::Result<File> {
         self.env.try_clone_inner_file()
     }
 
@@ -736,7 +739,7 @@ impl Index {
     ///
     /// Make sure that you drop all the copies of `Index`es you have, env closing are triggered
     /// when all references are dropped, the last one will eventually close the environment.
-    pub fn prepare_for_closing(self) -> heed::EnvClosingEvent {
+    pub fn prepare_for_closing(self) -> zerodb_typed::EnvClosingEvent {
         self.env.prepare_for_closing()
     }
 
@@ -747,7 +750,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         (major, minor, patch): (u32, u32, u32),
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, VersionCodec>().put(
             wtxn,
             main_key::VERSION_KEY,
@@ -756,7 +759,10 @@ impl Index {
     }
 
     /// Get the version of the database. `None` if it was never set.
-    pub fn get_version(&self, rtxn: &impl TxnRead) -> heed::Result<Option<(u32, u32, u32)>> {
+    pub fn get_version(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Option<(u32, u32, u32)>> {
         self.main.remap_types::<Str, VersionCodec>().get(rtxn, main_key::VERSION_KEY)
     }
 
@@ -788,7 +794,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         docids: &RoaringBitmap,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, RoaringBitmapCodec>().put(
             wtxn,
             main_key::DOCUMENTS_IDS_KEY,
@@ -797,7 +803,7 @@ impl Index {
     }
 
     /// Returns the internal documents ids.
-    pub fn documents_ids(&self, rtxn: &impl TxnRead) -> heed::Result<RoaringBitmap> {
+    pub fn documents_ids(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<RoaringBitmap> {
         Ok(self
             .main
             .remap_types::<Str, RoaringBitmapCodec>()
@@ -819,7 +825,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         stats: DatabaseStats,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<DatabaseStats>>().put(
             wtxn,
             main_key::DOCUMENTS_STATS,
@@ -828,7 +834,10 @@ impl Index {
     }
 
     /// Returns the stats of the documents database.
-    pub fn documents_stats(&self, rtxn: &impl TxnRead) -> heed::Result<Option<DatabaseStats>> {
+    pub fn documents_stats(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Option<DatabaseStats>> {
         self.main
             .remap_types::<Str, SerdeJson<DatabaseStats>>()
             .get(rtxn, main_key::DOCUMENTS_STATS)
@@ -841,18 +850,18 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         primary_key: &str,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.set_updated_at(wtxn, &time::OffsetDateTime::now_utc())?;
         self.main.remap_types::<Str, Str>().put(wtxn, main_key::PRIMARY_KEY_KEY, primary_key)
     }
 
     /// Deletes the primary key of the documents, this can be done to reset indexes settings.
-    pub(crate) fn delete_primary_key(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_primary_key(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::PRIMARY_KEY_KEY)
     }
 
     /// Returns the documents primary key, `None` if it hasn't been defined.
-    pub fn primary_key<'t>(&self, rtxn: &'t impl TxnRead) -> heed::Result<Option<&'t str>> {
+    pub fn primary_key<'t>(&self, rtxn: &'t impl TxnRead) -> zerodb_typed::Result<Option<&'t str>> {
         self.main.remap_types::<Str, Str>().get(rtxn, main_key::PRIMARY_KEY_KEY)
     }
 
@@ -872,7 +881,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         map: &FieldsIdsMap,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<FieldsIdsMap>>().put(
             wtxn,
             main_key::FIELDS_IDS_MAP_KEY,
@@ -882,7 +891,7 @@ impl Index {
 
     /// Returns the fields ids map which associate the documents keys with an internal field id
     /// (i.e. `u8`), this field id is used to identify fields in the obkv documents.
-    pub fn fields_ids_map(&self, rtxn: &impl TxnRead) -> heed::Result<FieldsIdsMap> {
+    pub fn fields_ids_map(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<FieldsIdsMap> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<FieldsIdsMap>>()
@@ -912,7 +921,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         map: &FieldidsWeightsMap,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(
             wtxn,
             main_key::FIELDIDS_WEIGHTS_MAP_KEY,
@@ -925,7 +934,7 @@ impl Index {
         &self,
         rtxn: &RoTxn<'_>,
         fields_ids_map: &FieldsIdsMap,
-    ) -> heed::Result<FieldidsWeightsMap> {
+    ) -> zerodb_typed::Result<FieldidsWeightsMap> {
         self.main
             .remap_types::<Str, SerdeJson<_>>()
             .get(rtxn, main_key::FIELDIDS_WEIGHTS_MAP_KEY)?
@@ -936,7 +945,7 @@ impl Index {
     }
 
     /// Delete the fieldsids weights map
-    pub fn delete_fieldids_weights_map(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub fn delete_fieldids_weights_map(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::FIELDIDS_WEIGHTS_MAP_KEY)
     }
 
@@ -983,7 +992,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         rtree: &RTree<GeoPoint>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<RTree<GeoPoint>>>().put(
             wtxn,
             main_key::GEO_RTREE_KEY,
@@ -992,7 +1001,7 @@ impl Index {
     }
 
     /// Delete the `rtree` which associates coordinates to documents ids.
-    pub(crate) fn delete_geo_rtree(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_geo_rtree(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::GEO_RTREE_KEY)
     }
 
@@ -1015,7 +1024,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         docids: &RoaringBitmap,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, RoaringBitmapCodec>().put(
             wtxn,
             main_key::GEO_FACETED_DOCUMENTS_IDS_KEY,
@@ -1027,12 +1036,15 @@ impl Index {
     pub(crate) fn delete_geo_faceted_documents_ids(
         &self,
         wtxn: &mut RwTxn<'_>,
-    ) -> heed::Result<bool> {
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::GEO_FACETED_DOCUMENTS_IDS_KEY)
     }
 
     /// Retrieve all the documents ids that are faceted with a _geo field.
-    pub fn geo_faceted_documents_ids(&self, rtxn: &impl TxnRead) -> heed::Result<RoaringBitmap> {
+    pub fn geo_faceted_documents_ids(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<RoaringBitmap> {
         match self
             .main
             .remap_types::<Str, RoaringBitmapCodec>()
@@ -1050,7 +1062,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         distribution: &FieldDistribution,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<FieldDistribution>>().put(
             wtxn,
             main_key::FIELD_DISTRIBUTION_KEY,
@@ -1060,7 +1072,10 @@ impl Index {
 
     /// Returns the field distribution which associates every field name with
     /// the number of times it occurs in the documents.
-    pub fn field_distribution(&self, rtxn: &impl TxnRead) -> heed::Result<FieldDistribution> {
+    pub fn field_distribution(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<FieldDistribution> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<FieldDistribution>>()
@@ -1076,7 +1091,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fields: &[&str],
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<&[&str]>>().put(
             wtxn,
             main_key::DISPLAYED_FIELDS_KEY,
@@ -1086,7 +1101,10 @@ impl Index {
 
     /// Deletes the displayed fields ids, this will make the engine to display
     /// all the documents attributes in the order of the `FieldsIdsMap`.
-    pub(crate) fn delete_displayed_fields(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_displayed_fields(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::DISPLAYED_FIELDS_KEY)
     }
 
@@ -1095,7 +1113,7 @@ impl Index {
     pub fn displayed_fields<'t>(
         &self,
         rtxn: &'t impl TxnRead,
-    ) -> heed::Result<Option<Vec<&'t str>>> {
+    ) -> zerodb_typed::Result<Option<Vec<&'t str>>> {
         self.main
             .remap_types::<Str, SerdeBincode<Vec<&'t str>>>()
             .get(rtxn, main_key::DISPLAYED_FIELDS_KEY)
@@ -1170,7 +1188,10 @@ impl Index {
         Ok(())
     }
 
-    pub(crate) fn delete_all_searchable_fields(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_all_searchable_fields(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         let did_delete_searchable = self.delete_searchable_fields(wtxn)?;
         let did_delete_user_defined = self.delete_user_defined_searchable_fields(wtxn)?;
         self.delete_fieldids_weights_map(wtxn)?;
@@ -1178,7 +1199,11 @@ impl Index {
     }
 
     /// Writes the searchable fields, when this list is specified, only these are indexed.
-    fn put_searchable_fields(&self, wtxn: &mut RwTxn<'_>, fields: &[&str]) -> heed::Result<()> {
+    fn put_searchable_fields(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        fields: &[&str],
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<&[&str]>>().put(
             wtxn,
             main_key::SEARCHABLE_FIELDS_KEY,
@@ -1187,7 +1212,7 @@ impl Index {
     }
 
     /// Deletes the searchable fields, when no fields are specified, all fields are indexed.
-    fn delete_searchable_fields(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    fn delete_searchable_fields(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::SEARCHABLE_FIELDS_KEY)
     }
 
@@ -1196,7 +1221,7 @@ impl Index {
         &self,
         rtxn: &'t RoTxn<'_>,
         fields_ids_map: &FieldsIdsMap,
-    ) -> heed::Result<Vec<Cow<'t, str>>> {
+    ) -> zerodb_typed::Result<Vec<Cow<'t, str>>> {
         self.main
             .remap_types::<Str, SerdeBincode<Vec<&'t str>>>()
             .get(rtxn, main_key::SEARCHABLE_FIELDS_KEY)?
@@ -1231,7 +1256,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fields: &[&str],
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<_>>().put(
             wtxn,
             main_key::USER_DEFINED_SEARCHABLE_FIELDS_KEY,
@@ -1243,7 +1268,7 @@ impl Index {
     pub(crate) fn delete_user_defined_searchable_fields(
         &self,
         wtxn: &mut RwTxn<'_>,
-    ) -> heed::Result<bool> {
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::USER_DEFINED_SEARCHABLE_FIELDS_KEY)
     }
 
@@ -1251,7 +1276,7 @@ impl Index {
     pub fn user_defined_searchable_fields<'t>(
         &self,
         rtxn: &'t impl TxnRead,
-    ) -> heed::Result<Option<Vec<&'t str>>> {
+    ) -> zerodb_typed::Result<Option<Vec<&'t str>>> {
         self.main
             .remap_types::<Str, SerdeBincode<Vec<_>>>()
             .get(rtxn, main_key::USER_DEFINED_SEARCHABLE_FIELDS_KEY)
@@ -1284,7 +1309,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fields: &[FilterableAttributesRule],
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(
             wtxn,
             main_key::FILTERABLE_FIELDS_KEY,
@@ -1296,7 +1321,7 @@ impl Index {
     pub(crate) fn delete_filterable_attributes_rules(
         &self,
         wtxn: &mut RwTxn<'_>,
-    ) -> heed::Result<bool> {
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::FILTERABLE_FIELDS_KEY)
     }
 
@@ -1304,7 +1329,7 @@ impl Index {
     pub fn filterable_attributes_rules(
         &self,
         rtxn: &impl TxnRead,
-    ) -> heed::Result<Vec<FilterableAttributesRule>> {
+    ) -> zerodb_typed::Result<Vec<FilterableAttributesRule>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<_>>()
@@ -1319,7 +1344,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fields: &HashSet<String>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(
             wtxn,
             main_key::SORTABLE_FIELDS_KEY,
@@ -1328,12 +1353,15 @@ impl Index {
     }
 
     /// Deletes the sortable fields ids in the database.
-    pub(crate) fn delete_sortable_fields(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_sortable_fields(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::SORTABLE_FIELDS_KEY)
     }
 
     /// Returns the sortable fields names.
-    pub fn sortable_fields(&self, rtxn: &impl TxnRead) -> heed::Result<HashSet<String>> {
+    pub fn sortable_fields(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<HashSet<String>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeJson<_>>()
@@ -1398,7 +1426,7 @@ impl Index {
         &self,
         rtxn: &impl TxnRead,
         field_id: FieldId,
-    ) -> heed::Result<RoaringBitmap> {
+    ) -> zerodb_typed::Result<RoaringBitmap> {
         match self.facet_id_is_null_docids.get(rtxn, &field_id)? {
             Some(docids) => Ok(docids),
             None => Ok(RoaringBitmap::new()),
@@ -1410,7 +1438,7 @@ impl Index {
         &self,
         rtxn: &impl TxnRead,
         field_id: FieldId,
-    ) -> heed::Result<RoaringBitmap> {
+    ) -> zerodb_typed::Result<RoaringBitmap> {
         match self.facet_id_is_empty_docids.get(rtxn, &field_id)? {
             Some(docids) => Ok(docids),
             None => Ok(RoaringBitmap::new()),
@@ -1422,7 +1450,7 @@ impl Index {
         &self,
         rtxn: &impl TxnRead,
         field_id: FieldId,
-    ) -> heed::Result<RoaringBitmap> {
+    ) -> zerodb_typed::Result<RoaringBitmap> {
         match self.facet_id_exists_docids.get(rtxn, &field_id)? {
             Some(docids) => Ok(docids),
             None => Ok(RoaringBitmap::new()),
@@ -1435,15 +1463,18 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         distinct_field: &str,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, Str>().put(wtxn, main_key::DISTINCT_FIELD_KEY, distinct_field)
     }
 
-    pub fn distinct_field<'a>(&self, rtxn: &'a impl TxnRead) -> heed::Result<Option<&'a str>> {
+    pub fn distinct_field<'a>(
+        &self,
+        rtxn: &'a impl TxnRead,
+    ) -> zerodb_typed::Result<Option<&'a str>> {
         self.main.remap_types::<Str, Str>().get(rtxn, main_key::DISTINCT_FIELD_KEY)
     }
 
-    pub(crate) fn delete_distinct_field(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_distinct_field(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::DISTINCT_FIELD_KEY)
     }
 
@@ -1453,7 +1484,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         criteria: &[Criterion],
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<&[Criterion]>>().put(
             wtxn,
             main_key::CRITERIA_KEY,
@@ -1461,11 +1492,11 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_criteria(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_criteria(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::CRITERIA_KEY)
     }
 
-    pub fn criteria(&self, rtxn: &impl TxnRead) -> heed::Result<Vec<Criterion>> {
+    pub fn criteria(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<Vec<Criterion>> {
         match self
             .main
             .remap_types::<Str, SerdeJson<Vec<Criterion>>>()
@@ -1483,7 +1514,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fst: &fst::Set<A>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, Bytes>().put(
             wtxn,
             main_key::WORDS_FST_KEY,
@@ -1505,7 +1536,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fst: &fst::Set<A>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, Bytes>().put(
             wtxn,
             main_key::STOP_WORDS_KEY,
@@ -1513,7 +1544,7 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_stop_words(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_stop_words(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::STOP_WORDS_KEY)
     }
 
@@ -1530,7 +1561,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         set: &BTreeSet<String>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<_>>().put(
             wtxn,
             main_key::NON_SEPARATOR_TOKENS_KEY,
@@ -1538,7 +1569,10 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_non_separator_tokens(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_non_separator_tokens(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::NON_SEPARATOR_TOKENS_KEY)
     }
 
@@ -1555,7 +1589,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         set: &BTreeSet<String>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<_>>().put(
             wtxn,
             main_key::SEPARATOR_TOKENS_KEY,
@@ -1563,7 +1597,10 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_separator_tokens(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_separator_tokens(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::SEPARATOR_TOKENS_KEY)
     }
 
@@ -1600,11 +1637,11 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         set: &BTreeSet<String>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<_>>().put(wtxn, main_key::DICTIONARY_KEY, set)
     }
 
-    pub(crate) fn delete_dictionary(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_dictionary(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::DICTIONARY_KEY)
     }
 
@@ -1620,7 +1657,7 @@ impl Index {
     pub fn user_defined_synonyms(
         &self,
         rtxn: &impl TxnRead,
-    ) -> heed::Result<BTreeMap<String, Vec<String>>> {
+    ) -> zerodb_typed::Result<BTreeMap<String, Vec<String>>> {
         Ok(self
             .main
             .remap_types::<Str, SerdeBincode<_>>()
@@ -1632,7 +1669,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         user_defined_synonyms: &BTreeMap<String, Vec<String>>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<_>>().put(
             wtxn,
             main_key::USER_DEFINED_SYNONYMS_KEY,
@@ -1640,7 +1677,7 @@ impl Index {
         )
     }
 
-    pub fn delete_user_defined_synonyms(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub fn delete_user_defined_synonyms(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::USER_DEFINED_SYNONYMS_KEY)
     }
 
@@ -1651,7 +1688,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         fst: &fst::Set<A>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, Bytes>().put(
             wtxn,
             main_key::WORDS_PREFIXES_FST_KEY,
@@ -1659,7 +1696,10 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_words_prefixes_fst(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_words_prefixes_fst(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::WORDS_PREFIXES_FST_KEY)
     }
 
@@ -1678,7 +1718,11 @@ impl Index {
 
     /// Returns the number of documents ids associated with the given word,
     /// it is much faster than deserializing the bitmap and getting the length of it.
-    pub fn word_documents_count(&self, rtxn: &RoTxn<'_>, word: &str) -> heed::Result<Option<u64>> {
+    pub fn word_documents_count(
+        &self,
+        rtxn: &RoTxn<'_>,
+        word: &str,
+    ) -> zerodb_typed::Result<Option<u64>> {
         self.word_docids.remap_data_type::<RoaringBitmapLenCodec>().get(rtxn, word)
     }
 
@@ -1802,7 +1846,7 @@ impl Index {
         &self,
         wtxn: &mut RwTxn<'_>,
         time: &time::OffsetDateTime,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<OffsetDateTime>>().put(
             wtxn,
             main_key::UPDATED_AT_KEY,
@@ -1810,7 +1854,7 @@ impl Index {
         )
     }
 
-    pub fn authorize_typos(&self, txn: &impl TxnRead) -> heed::Result<bool> {
+    pub fn authorize_typos(&self, txn: &impl TxnRead) -> zerodb_typed::Result<bool> {
         // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
@@ -1820,7 +1864,11 @@ impl Index {
         }
     }
 
-    pub(crate) fn put_authorize_typos(&self, txn: &mut RwTxn<'_>, flag: bool) -> heed::Result<()> {
+    pub(crate) fn put_authorize_typos(
+        &self,
+        txn: &mut RwTxn<'_>,
+        flag: bool,
+    ) -> zerodb_typed::Result<()> {
         // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
@@ -1829,7 +1877,7 @@ impl Index {
         Ok(())
     }
 
-    pub fn min_word_len_one_typo(&self, txn: &impl TxnRead) -> heed::Result<u8> {
+    pub fn min_word_len_one_typo(&self, txn: &impl TxnRead) -> zerodb_typed::Result<u8> {
         // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
@@ -1844,7 +1892,7 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: u8,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
@@ -1852,7 +1900,7 @@ impl Index {
         Ok(())
     }
 
-    pub fn min_word_len_two_typos(&self, txn: &impl TxnRead) -> heed::Result<u8> {
+    pub fn min_word_len_two_typos(&self, txn: &impl TxnRead) -> zerodb_typed::Result<u8> {
         // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
@@ -1867,7 +1915,7 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: u8,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         // It is not possible to put a bool in heed with OwnedType, so we put a u8 instead. We
         // identify 0 as being false, and anything else as true. The absence of a value is true,
         // because by default, we authorize typos.
@@ -1929,11 +1977,14 @@ impl Index {
     }
 
     /// Clears the exact attributes from the store.
-    pub(crate) fn delete_exact_attributes(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_exact_attributes(
+        &self,
+        txn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::EXACT_ATTRIBUTES)
     }
 
-    pub fn max_values_per_facet(&self, txn: &RoTxn<'_>) -> heed::Result<Option<u64>> {
+    pub fn max_values_per_facet(&self, txn: &RoTxn<'_>) -> zerodb_typed::Result<Option<u64>> {
         self.main.remap_types::<Str, BEU64>().get(txn, main_key::MAX_VALUES_PER_FACET)
     }
 
@@ -1941,15 +1992,18 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: u64,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, BEU64>().put(txn, main_key::MAX_VALUES_PER_FACET, &val)
     }
 
-    pub(crate) fn delete_max_values_per_facet(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_max_values_per_facet(
+        &self,
+        txn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::MAX_VALUES_PER_FACET)
     }
 
-    pub fn sort_facet_values_by(&self, txn: &impl TxnRead) -> heed::Result<OrderByMap> {
+    pub fn sort_facet_values_by(&self, txn: &impl TxnRead) -> zerodb_typed::Result<OrderByMap> {
         let orders = self
             .main
             .remap_types::<Str, SerdeJson<OrderByMap>>()
@@ -1962,15 +2016,18 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: &OrderByMap,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(txn, main_key::SORT_FACET_VALUES_BY, &val)
     }
 
-    pub(crate) fn delete_sort_facet_values_by(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_sort_facet_values_by(
+        &self,
+        txn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::SORT_FACET_VALUES_BY)
     }
 
-    pub fn pagination_max_total_hits(&self, txn: &RoTxn<'_>) -> heed::Result<Option<u64>> {
+    pub fn pagination_max_total_hits(&self, txn: &RoTxn<'_>) -> zerodb_typed::Result<Option<u64>> {
         self.main.remap_types::<Str, BEU64>().get(txn, main_key::PAGINATION_MAX_TOTAL_HITS)
     }
 
@@ -1978,21 +2035,21 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: u64,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, BEU64>().put(txn, main_key::PAGINATION_MAX_TOTAL_HITS, &val)
     }
 
     pub(crate) fn delete_pagination_max_total_hits(
         &self,
         txn: &mut RwTxn<'_>,
-    ) -> heed::Result<bool> {
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::PAGINATION_MAX_TOTAL_HITS)
     }
 
     pub fn proximity_precision(
         &self,
         txn: &impl TxnRead,
-    ) -> heed::Result<Option<ProximityPrecision>> {
+    ) -> zerodb_typed::Result<Option<ProximityPrecision>> {
         self.main
             .remap_types::<Str, SerdeBincode<ProximityPrecision>>()
             .get(txn, main_key::PROXIMITY_PRECISION)
@@ -2002,7 +2059,7 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: ProximityPrecision,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<ProximityPrecision>>().put(
             txn,
             main_key::PROXIMITY_PRECISION,
@@ -2010,11 +2067,14 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_proximity_precision(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_proximity_precision(
+        &self,
+        txn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::PROXIMITY_PRECISION)
     }
 
-    pub fn prefix_search(&self, txn: &impl TxnRead) -> heed::Result<Option<PrefixSearch>> {
+    pub fn prefix_search(&self, txn: &impl TxnRead) -> zerodb_typed::Result<Option<PrefixSearch>> {
         self.main.remap_types::<Str, SerdeBincode<PrefixSearch>>().get(txn, main_key::PREFIX_SEARCH)
     }
 
@@ -2022,7 +2082,7 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: PrefixSearch,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<PrefixSearch>>().put(
             txn,
             main_key::PREFIX_SEARCH,
@@ -2030,26 +2090,30 @@ impl Index {
         )
     }
 
-    pub(crate) fn delete_prefix_search(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_prefix_search(&self, txn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::PREFIX_SEARCH)
     }
 
-    pub fn facet_search(&self, txn: &impl TxnRead) -> heed::Result<bool> {
+    pub fn facet_search(&self, txn: &impl TxnRead) -> zerodb_typed::Result<bool> {
         self.main
             .remap_types::<Str, SerdeBincode<bool>>()
             .get(txn, main_key::FACET_SEARCH)
             .map(|v| v.unwrap_or(true))
     }
 
-    pub(crate) fn put_facet_search(&self, txn: &mut RwTxn<'_>, val: bool) -> heed::Result<()> {
+    pub(crate) fn put_facet_search(
+        &self,
+        txn: &mut RwTxn<'_>,
+        val: bool,
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeBincode<bool>>().put(txn, main_key::FACET_SEARCH, &val)
     }
 
-    pub(crate) fn delete_facet_search(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_facet_search(&self, txn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::FACET_SEARCH)
     }
 
-    pub fn chat_config(&self, txn: &impl TxnRead) -> heed::Result<ChatConfig> {
+    pub fn chat_config(&self, txn: &impl TxnRead) -> zerodb_typed::Result<ChatConfig> {
         self.main
             .remap_types::<Str, SerdeJson<_>>()
             .get(txn, main_key::CHAT)
@@ -2060,18 +2124,18 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: &ChatConfig,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<_>>().put(txn, main_key::CHAT, &val)
     }
 
-    pub(crate) fn delete_chat_config(&self, txn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_chat_config(&self, txn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::CHAT)
     }
 
     pub fn localized_attributes_rules(
         &self,
         rtxn: &impl TxnRead,
-    ) -> heed::Result<Option<Vec<LocalizedAttributesRule>>> {
+    ) -> zerodb_typed::Result<Option<Vec<LocalizedAttributesRule>>> {
         self.main
             .remap_types::<Str, SerdeJson<Vec<LocalizedAttributesRule>>>()
             .get(rtxn, main_key::LOCALIZED_ATTRIBUTES_RULES)
@@ -2081,7 +2145,7 @@ impl Index {
         &self,
         txn: &mut RwTxn<'_>,
         val: Vec<LocalizedAttributesRule>,
-    ) -> heed::Result<()> {
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, SerdeJson<Vec<LocalizedAttributesRule>>>().put(
             txn,
             main_key::LOCALIZED_ATTRIBUTES_RULES,
@@ -2092,11 +2156,15 @@ impl Index {
     pub(crate) fn delete_localized_attributes_rules(
         &self,
         txn: &mut RwTxn<'_>,
-    ) -> heed::Result<bool> {
+    ) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::LOCALIZED_ATTRIBUTES_RULES)
     }
 
-    pub(crate) fn put_search_cutoff(&self, wtxn: &mut RwTxn<'_>, cutoff: u64) -> heed::Result<()> {
+    pub(crate) fn put_search_cutoff(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        cutoff: u64,
+    ) -> zerodb_typed::Result<()> {
         self.main.remap_types::<Str, BEU64>().put(wtxn, main_key::SEARCH_CUTOFF, &cutoff)
     }
 
@@ -2111,7 +2179,7 @@ impl Index {
         })
     }
 
-    pub(crate) fn delete_search_cutoff(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+    pub(crate) fn delete_search_cutoff(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::SEARCH_CUTOFF)
     }
 
@@ -2192,7 +2260,7 @@ impl Index {
     pub fn database_sizes(
         &self,
         rtxn: &impl TxnRead,
-    ) -> heed::Result<IndexMap<&'static str, usize>> {
+    ) -> zerodb_typed::Result<IndexMap<&'static str, usize>> {
         let Self {
             env: _,
             main,

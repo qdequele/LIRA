@@ -7,7 +7,7 @@ use meilisearch_types::milli::index::RollbackOutcome;
 use meilisearch_types::milli::DocumentId;
 use meilisearch_types::tasks::network::{ReceiveImportFinishedError, ReceiveTaskError};
 use meilisearch_types::tasks::{Kind, Status};
-use meilisearch_types::{heed, milli};
+use meilisearch_types::{milli, zerodb_typed};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -147,7 +147,7 @@ pub enum Error {
     #[error(transparent)]
     Dump(#[from] dump::Error),
     #[error(transparent)]
-    Heed(#[from] heed::Error),
+    Heed(#[from] zerodb_typed::Error),
     #[error("{}", match .index_uid {
         Some(uid) if !uid.is_empty() => format!("Index `{}`: {error}", uid),
         _ => format!("{error}")
@@ -197,7 +197,7 @@ pub enum Error {
         package_version: (u32, u32, u32),
     },
     #[error(transparent)]
-    HeedTransaction(heed::Error),
+    HeedTransaction(zerodb_typed::Error),
 
     #[error("No network topology change task is currently enqueued or processing")]
     ImportTaskWithoutNetworkTask,

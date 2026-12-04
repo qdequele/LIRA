@@ -13,10 +13,10 @@ use bbqueue::framed::{FrameGrantR, FrameProducer};
 use bbqueue::BBBuffer;
 use bytemuck::{checked, CheckedBitPattern, NoUninit};
 use flume::{RecvTimeoutError, SendError};
-use heed::types::Bytes;
-use heed::{BytesDecode, MdbError};
 use memmap2::{Mmap, MmapMut};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{BytesDecode, MdbError};
 
 use super::extract::FacetKind;
 use super::ref_cell_ext::RefCellExt;
@@ -501,7 +501,7 @@ pub enum Database {
 }
 
 impl Database {
-    pub fn database(&self, index: &Index) -> heed::Database<Bytes, Bytes> {
+    pub fn database(&self, index: &Index) -> zerodb_typed::Database<Bytes, Bytes> {
         match self {
             Database::Main => index.main.remap_types(),
             Database::Documents => index.documents.remap_types(),

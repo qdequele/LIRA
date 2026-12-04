@@ -6,7 +6,7 @@ use aweb::http::header;
 use aweb::rt::task::JoinError;
 use convert_case::Casing;
 use milli::cellulite;
-use milli::heed::{Error as HeedError, MdbError};
+use milli::zerodb_typed::{Error as HeedError, MdbError};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 

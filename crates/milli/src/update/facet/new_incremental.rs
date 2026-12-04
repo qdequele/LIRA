@@ -1,8 +1,8 @@
 use std::ops::Bound;
 
-use heed::types::{Bytes, DecodeIgnore};
-use heed::{BytesDecode as _, Database, RwTxn};
 use roaring::RoaringBitmap;
+use zerodb_typed::types::{Bytes, DecodeIgnore};
+use zerodb_typed::{BytesDecode as _, Database, RwTxn};
 
 use crate::facet::FacetType;
 use crate::heed_codec::facet::{
@@ -408,7 +408,7 @@ impl FacetsUpdateIncrementalInner {
             let (k, _) = el?;
             to_delete.push(
                 FacetGroupKeyCodec::<BytesRefCodec>::bytes_decode(k)
-                    .map_err(heed::Error::Encoding)?
+                    .map_err(zerodb_typed::Error::Encoding)?
                     .into_owned(),
             );
         }
@@ -442,7 +442,7 @@ impl FacetsUpdateIncrementalInner {
             for _ in 0..self.group_size {
                 let (key_bytes, value_i) = groups_iter.next().unwrap()?;
                 let key_i = FacetGroupKeyCodec::<BytesRefCodec>::bytes_decode(key_bytes)
-                    .map_err(heed::Error::Encoding)?;
+                    .map_err(zerodb_typed::Error::Encoding)?;
 
                 if first_key.is_none() {
                     first_key = Some(key_i);
@@ -465,7 +465,7 @@ impl FacetsUpdateIncrementalInner {
             for _ in 0..nbr_leftover_elements {
                 let (key_bytes, value_i) = groups_iter.next().unwrap()?;
                 let key_i = FacetGroupKeyCodec::<BytesRefCodec>::bytes_decode(key_bytes)
-                    .map_err(heed::Error::Encoding)?;
+                    .map_err(zerodb_typed::Error::Encoding)?;
 
                 if first_key.is_none() {
                     first_key = Some(key_i);

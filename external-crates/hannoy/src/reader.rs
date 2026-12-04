@@ -3,10 +3,10 @@ use std::collections::BinaryHeap;
 use std::marker;
 use std::num::NonZeroUsize;
 
-use heed::types::DecodeIgnore;
-use heed::{Env, RoTxn, TxnRead};
 use min_max_heap::MinMaxHeap;
 use roaring::RoaringBitmap;
+use zerodb_typed::types::DecodeIgnore;
+use zerodb_typed::{Env, RoTxn, TxnRead};
 
 use crate::distance::Distance;
 use crate::hnsw::ScoredLink;
@@ -75,7 +75,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     ///
     /// ```no_run
     /// # use hannoy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// reader.nns(20).by_item(&rtxn, 5);
     /// ```
     pub fn by_item(&self, rtxn: &impl TxnRead, item: ItemId) -> Result<Option<Searched>> {
@@ -97,7 +97,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     ///
     /// ```no_run
     /// # use hannoy::{Reader, distances::Euclidean, Searched};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// use std::time::{Instant, Duration};
     ///
     /// let later = Instant::now().checked_add(Duration::from_secs(1)).unwrap();
@@ -126,7 +126,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     ///
     /// ```no_run
     /// # use hannoy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// reader.nns(20).by_vector(&rtxn, &[1.25854, -0.75598, 0.58524]);
     /// ```
     pub fn by_vector(&self, rtxn: &impl TxnRead, vector: &'a [f32]) -> Result<Searched> {
@@ -156,7 +156,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     ///
     /// ```no_run
     /// # use hannoy::{Reader, distances::Euclidean, Searched};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// use std::time::{Instant, Duration};
     ///
     /// let later = Instant::now().checked_add(Duration::from_secs(1)).unwrap();
@@ -193,7 +193,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     ///
     /// ```no_run
     /// # use hannoy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// let candidates = roaring::RoaringBitmap::from_iter([1, 3, 4, 5, 6, 7, 8, 9, 15, 16]);
     /// reader.nns(20).candidates(&candidates).by_item(&rtxn, 6);
     /// ```
@@ -211,7 +211,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     ///
     /// ```no_run
     /// # use hannoy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// reader.nns(20).ef_search(21).by_item(&rtxn, 6);
     /// ```
     pub fn ef_search(&mut self, ef: usize) -> &mut Self {
@@ -228,7 +228,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     ///
     /// ```no_run
     /// # use hannoy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// reader.nns(20).linear_below(500).by_item(&rtxn, 6);
     /// ```
     pub fn linear_below(&mut self, threshold: usize) -> &mut Self {
@@ -246,7 +246,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     ///
     /// ```no_run
     /// # use hannoy::{Reader, distances::Euclidean};
-    /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
+    /// # let (reader, rtxn): (Reader<Euclidean>, zerodb_typed::RoTxn) = todo!();
     /// reader.nns(20).linear_below_ratio(0.1).by_item(&rtxn, 6);
     /// ```
     pub fn linear_below_ratio(&mut self, ratio: f32) -> &mut Self {
@@ -458,9 +458,9 @@ impl<'e, D: Distance> Reader<'e, D> {
         use std::collections::VecDeque;
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        use heed::types::Bytes;
         use madvise::AccessPattern;
         use tracing::warn;
+        use zerodb_typed::types::Bytes;
 
         use crate::unaligned_vector::UnalignedVectorCodec;
 
@@ -632,7 +632,7 @@ impl<'e, D: Distance> Reader<'e, D> {
     /// # Examples
     /// ```no_run
     /// # use hannoy::{Reader, distances::Euclidean};
-    /// # use heed::Env;
+    /// # use zerodb_typed::Env;
     /// # let (reader, env): (Reader<Euclidean>, Env) = todo!();
     /// reader.by_items(&env, &[5, 6, 7], 10, 200);
     /// ```

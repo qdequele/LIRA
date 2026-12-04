@@ -8,7 +8,7 @@
 //! # Examples
 //!
 //! Open an LMDB database, store some vectors in it and query the top 20 nearest items from the first vector. This is the most
-//! trivial way to use arroy and it's fairly easy. Just do not forget to [`ArroyBuilder::build`] and [`heed::RwTxn::commit`]
+//! trivial way to use arroy and it's fairly easy. Just do not forget to [`ArroyBuilder::build`] and [`zerodb_typed::RwTxn::commit`]
 //! when you are done inserting your items.
 //!
 //! ```
@@ -24,11 +24,11 @@
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
 //! let dir = tempfile::tempdir()?;
-//! let env = unsafe { heed::EnvOpenOptions::new().map_size(TWENTY_HUNDRED_MIB).open(dir.path()) }?;
+//! let env = unsafe { zerodb_typed::EnvOpenOptions::new().map_size(TWENTY_HUNDRED_MIB).open(dir.path()) }?;
 //!
 //! // we will open the default LMDB unnamed database
 //! let mut wtxn = env.write_txn()?;
-//! let db: ArroyDatabase<Euclidean> = heed::Database::create(&env, &mut wtxn, None)?;
+//! let db: ArroyDatabase<Euclidean> = zerodb_typed::Database::create(&env, &mut wtxn, None)?;
 //! wtxn.commit()?;
 //!
 //! let mut wtxn = env.write_txn()?;
@@ -158,7 +158,7 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// ZeroDB port: `zerodb_typed::Database` has no lifetime (ADR-0049). The
 /// alias keeps an unused `'t` so that code naming `Database<'t, D>` (milli's
 /// `arroy::Database<'static, _>`) compiles unchanged.
-pub type Database<'t, D> = heed::Database<internals::KeyCodec, NodeCodec<D>>;
+pub type Database<'t, D> = zerodb_typed::Database<internals::KeyCodec, NodeCodec<D>>;
 
 /// An identifier for the items stored in the database.
 pub type ItemId = u32;

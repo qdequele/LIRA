@@ -8,7 +8,7 @@ fn from_0_3_0() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::copy("tests/assets/v0_3_0.mdb/data.mdb", dir.path().join("data.mdb")).unwrap();
     let env = unsafe {
-        heed::EnvOpenOptions::new()
+        zerodb_typed::EnvOpenOptions::new()
             .map_size(1024 * 1024 * 1024)
             .max_dbs(Cellulite::nb_dbs())
             .open(dir.path())

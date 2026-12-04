@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use heed::EnvOpenOptions;
 use insta::assert_snapshot;
 use rand::seq::SliceRandom;
 use rand::RngExt as _;
+use zerodb_typed::EnvOpenOptions;
 
 use super::{create_database, rng};
 use crate::distance::{BinaryQuantizedCosine, Cosine, DotProduct, Euclidean};
@@ -18,7 +18,8 @@ fn clear_small_database() {
         unsafe { EnvOpenOptions::new().map_size(200 * 1024 * 1024).open(dir.path()) }.unwrap();
 
     let mut wtxn = env.write_txn().unwrap();
-    let database: Database<DotProduct> = heed::Database::create(&env, &mut wtxn, None).unwrap();
+    let database: Database<DotProduct> =
+        zerodb_typed::Database::create(&env, &mut wtxn, None).unwrap();
     wtxn.commit().unwrap();
 
     let mut wtxn = env.write_txn().unwrap();

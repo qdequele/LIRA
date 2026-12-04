@@ -1,8 +1,8 @@
 #![allow(clippy::result_large_err)]
 
 use crate::heed_compat::{CommitOrAbort, EnvExt};
-use meilisearch_types::heed::Env;
-use meilisearch_types::heed::TxnRead;
+use meilisearch_types::zerodb_typed::Env;
+use meilisearch_types::zerodb_typed::TxnRead;
 use std::fs::{read_dir, read_to_string, remove_file, File};
 use std::io::{BufWriter, Write as _};
 use std::path::PathBuf;
@@ -14,8 +14,6 @@ use dump::{DumpWriter, IndexMetadata};
 use file_store::FileStore;
 use meilisearch_auth::{open_auth_store_env, AuthController};
 use meilisearch_types::batches::Batch;
-use meilisearch_types::heed::types::{Bytes, SerdeJson, Str};
-use meilisearch_types::heed::{CompactionOption, Database, EnvOpenOptions, RwTxn, Unspecified};
 use meilisearch_types::milli::constants::RESERVED_VECTORS_FIELD_NAME;
 use meilisearch_types::milli::documents::{obkv_to_object, DocumentsBatchReader};
 use meilisearch_types::milli::index::EmbeddingsWithMetadata;
@@ -23,6 +21,10 @@ use meilisearch_types::milli::vector::parsed_vectors::{ExplicitVectors, VectorOr
 use meilisearch_types::milli::{obkv_to_json, CreateOrOpen, BEU32};
 use meilisearch_types::tasks::{Status, Task};
 use meilisearch_types::versioning::{get_version, parse_version};
+use meilisearch_types::zerodb_typed::types::{Bytes, SerdeJson, Str};
+use meilisearch_types::zerodb_typed::{
+    CompactionOption, Database, EnvOpenOptions, RwTxn, Unspecified,
+};
 use meilisearch_types::Index;
 use serde_json::Value::Object;
 use time::macros::format_description;

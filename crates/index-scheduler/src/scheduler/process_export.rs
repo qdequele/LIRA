@@ -868,7 +868,7 @@ impl ExportOptions<'_> {
 
 pub(super) struct ExportContext<'a> {
     pub(super) index: &'a meilisearch_types::milli::Index,
-    pub(super) index_rtxn: &'a milli::heed::RoTxn<'a>,
+    pub(super) index_rtxn: &'a milli::zerodb_typed::RoTxn<'a>,
     pub(super) universe: &'a RoaringBitmap,
     pub(super) progress: &'a Progress,
     pub(super) agent: &'a http_client::ureq::Agent,

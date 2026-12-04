@@ -1,5 +1,5 @@
-use heed::Result;
 use roaring::RoaringBitmap;
+use zerodb_typed::Result;
 
 use super::{get_first_facet_value, get_highest_level};
 use crate::heed_codec::facet::{
@@ -30,8 +30,8 @@ use crate::heed_codec::BytesRefCodec;
 /// ```
 /// Note that once a document id is returned by the iterator, it is never returned again.
 pub fn ascending_facet_sort<'t>(
-    rtxn: &'t heed::RoTxn<'t>,
-    db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    rtxn: &'t zerodb_typed::RoTxn<'t>,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     field_id: u16,
     candidates: RoaringBitmap,
 ) -> Result<impl Iterator<Item = Result<(RoaringBitmap, &'t [u8])>> + 't> {
@@ -52,13 +52,15 @@ pub fn ascending_facet_sort<'t>(
 }
 
 struct AscendingFacetSort<'t, 'e> {
-    rtxn: &'t heed::RoTxn<'e>,
-    db: heed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+    rtxn: &'t zerodb_typed::RoTxn<'e>,
+    db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     field_id: u16,
     #[allow(clippy::type_complexity)]
     stack: Vec<(
         RoaringBitmap,
-        std::iter::Take<heed::RoRange<'t, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>>,
+        std::iter::Take<
+            zerodb_typed::RoRange<'t, FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
+        >,
     )>,
 }
 

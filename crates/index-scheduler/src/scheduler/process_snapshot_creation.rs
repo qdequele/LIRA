@@ -2,15 +2,15 @@ use std::ffi::OsStr;
 use std::fs;
 use std::sync::atomic::Ordering;
 
-use meilisearch_types::heed::{CompactionOption, CopyToFile};
 use meilisearch_types::index_uid::AnyIndex;
 use meilisearch_types::milli::progress::{Progress, VariableNameStep};
 use meilisearch_types::tasks::{Status, Task};
+use meilisearch_types::zerodb_typed::{CompactionOption, CopyToFile};
 use meilisearch_types::{compression, milli, VERSION_FILE_NAME};
 
-use crate::heed::EnvOpenOptions;
 use crate::processing::{AtomicUpdateFileStep, SnapshotCreationProgress};
 use crate::queue::TaskQueue;
+use crate::zerodb_typed::EnvOpenOptions;
 use crate::{clamp_to_page_size, Error, IndexScheduler, Result};
 
 pub(crate) const UPDATE_FILES_DIR_NAME: &str = "update_files";

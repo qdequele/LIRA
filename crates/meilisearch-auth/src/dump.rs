@@ -2,7 +2,7 @@ use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::Path;
 
-use meilisearch_types::heed::Env;
+use meilisearch_types::zerodb_typed::Env;
 use serde_json::Deserializer;
 
 use crate::{AuthController, HeedAuthStore, Result};
