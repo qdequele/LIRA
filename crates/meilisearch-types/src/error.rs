@@ -739,6 +739,12 @@ InvalidSettingsPrefixSearch                    , InvalidRequest       , BAD_REQU
 InvalidSettingsStemming                        , InvalidRequest       , BAD_REQUEST,
 "The `stemming` index setting value is invalid. It should be a boolean or set to `null`." ;
 
+InvalidSettingsExperimentalStemmingRankAsExact , InvalidRequest       , BAD_REQUEST,
+"The `experimentalStemmingRankAsExact` index setting value is invalid. It should be a boolean or set to `null`." ;
+
+InvalidSettingsExperimentalStemmingMaxVariants , InvalidRequest       , BAD_REQUEST,
+"The `experimentalStemmingMaxVariants` index setting value is invalid. It should be an integer between 1 and 100 or set to `null`." ;
+
 InvalidSettingsFaceting                        , InvalidRequest       , BAD_REQUEST,
 "The [`faceting`](/reference/api/settings/update-faceting) index setting is invalid." ;
 
@@ -1310,6 +1316,9 @@ impl ErrorCode for milli::Error {
                 UserError::SortError { search: true, .. } => Code::InvalidSearchSort,
                 UserError::SortError { search: false, .. } => Code::InvalidDocumentSort,
                 UserError::InvalidMinTypoWordLenSetting(_, _) => Code::InvalidSettingsTypoTolerance,
+                UserError::InvalidStemmingMaxVariants(_) => {
+                    Code::InvalidSettingsExperimentalStemmingMaxVariants
+                }
                 UserError::InvalidSearchEmbedder(_) => Code::InvalidSearchEmbedder,
                 UserError::InvalidSimilarEmbedder(_) => Code::InvalidSimilarEmbedder,
                 UserError::VectorEmbeddingError(_) | UserError::DocumentEmbeddingError(_) => {

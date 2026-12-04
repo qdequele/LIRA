@@ -470,6 +470,26 @@ pub struct Settings<T> {
     )]
     pub stemming: Setting<bool>,
 
+    /// Experimental: when true, the words sharing their stem with a query word rank like the query word itself instead of like the words one typo away from it.
+    #[request(
+        error = DeserrJsonError<InvalidSettingsExperimentalStemmingRankAsExact>,
+        schema_type = Option<bool>,
+        schema_default = false,
+        example = json!(true),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub experimental_stemming_rank_as_exact: Setting<bool>,
+
+    /// Experimental: the maximum number of words sharing its stem a query word is expanded with, between 1 and 100. When there are more, the words found in the most documents are kept.
+    #[request(
+        error = DeserrJsonError<InvalidSettingsExperimentalStemmingMaxVariants>,
+        schema_type = Option<usize>,
+        schema_default = 50,
+        example = json!(10),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub experimental_stemming_max_variants: Setting<usize>,
+
     /// [Chat (conversation)](https://www.meilisearch.com/docs/learn/chat/getting_started_with_chat) settings: index description, document template, and search parameters used when the LLM queries this index.
     ///
     /// Requires the `chatCompletions` experimental feature. See [how to enable experimental features](https://www.meilisearch.com/docs/capabilities/platform/management/experimental_features).
@@ -555,6 +575,8 @@ impl Settings<Checked> {
             facet_search: Setting::Reset,
             prefix_search: Setting::Reset,
             stemming: Setting::Reset,
+            experimental_stemming_rank_as_exact: Setting::Reset,
+            experimental_stemming_max_variants: Setting::Reset,
             chat: Setting::Reset,
             _kind: PhantomData,
         }
@@ -585,6 +607,8 @@ impl Settings<Checked> {
             facet_search,
             prefix_search,
             stemming,
+            experimental_stemming_rank_as_exact,
+            experimental_stemming_max_variants,
             chat,
             _kind,
         } = self;
@@ -613,6 +637,8 @@ impl Settings<Checked> {
             facet_search,
             prefix_search,
             stemming,
+            experimental_stemming_rank_as_exact,
+            experimental_stemming_max_variants,
             chat,
             _kind: PhantomData,
         }
@@ -667,6 +693,8 @@ impl Settings<Unchecked> {
             facet_search: self.facet_search,
             prefix_search: self.prefix_search,
             stemming: self.stemming,
+            experimental_stemming_rank_as_exact: self.experimental_stemming_rank_as_exact,
+            experimental_stemming_max_variants: self.experimental_stemming_max_variants,
             chat: self.chat,
             _kind: PhantomData,
         }
@@ -769,6 +797,12 @@ impl Settings<Unchecked> {
             facet_search: other.facet_search.or(self.facet_search),
             prefix_search: other.prefix_search.or(self.prefix_search),
             stemming: other.stemming.or(self.stemming),
+            experimental_stemming_rank_as_exact: other
+                .experimental_stemming_rank_as_exact
+                .or(self.experimental_stemming_rank_as_exact),
+            experimental_stemming_max_variants: other
+                .experimental_stemming_max_variants
+                .or(self.experimental_stemming_max_variants),
             chat: other.chat.clone().or(self.chat.clone()),
             _kind: PhantomData,
         }
@@ -811,6 +845,8 @@ pub fn apply_settings_to_builder(
         facet_search,
         prefix_search,
         stemming,
+        experimental_stemming_rank_as_exact,
+        experimental_stemming_max_variants,
         chat,
         _kind,
     } = settings;
@@ -1043,6 +1079,18 @@ pub fn apply_settings_to_builder(
         Setting::NotSet => (),
     }
 
+    match experimental_stemming_rank_as_exact {
+        Setting::Set(value) => builder.set_stemming_rank_as_exact(*value),
+        Setting::Reset => builder.reset_stemming_rank_as_exact(),
+        Setting::NotSet => (),
+    }
+
+    match experimental_stemming_max_variants {
+        Setting::Set(value) => builder.set_stemming_max_variants(*value),
+        Setting::Reset => builder.reset_stemming_max_variants(),
+        Setting::NotSet => (),
+    }
+
     match facet_search {
         Setting::Set(facet_search) => builder.set_facet_search(*facet_search),
         Setting::Reset => builder.reset_facet_search(),
@@ -1163,6 +1211,8 @@ pub fn settings(
     let prefix_search = index.prefix_search(rtxn)?.map(PrefixSearchSettings::from);
     let facet_search = index.facet_search(rtxn)?;
     let stemming = index.stemming(rtxn)?;
+    let stemming_rank_as_exact = index.stemming_rank_as_exact(rtxn)?;
+    let stemming_max_variants = index.stemming_max_variants(rtxn)?;
     let chat = index.chat_config(rtxn).map(ChatSettings::from)?;
 
     let mut settings = Settings {
@@ -1208,6 +1258,16 @@ pub fn settings(
         // Left out when disabled, so that the settings of an index without stemming
         // are the same as before the setting existed (dumps, snapshots, clients).
         stemming: if stemming { Setting::Set(true) } else { Setting::NotSet },
+        // Experimental settings are only shown once set.
+        experimental_stemming_rank_as_exact: if stemming_rank_as_exact {
+            Setting::Set(true)
+        } else {
+            Setting::NotSet
+        },
+        experimental_stemming_max_variants: match stemming_max_variants {
+            Some(max) => Setting::Set(max),
+            None => Setting::NotSet,
+        },
         chat: Setting::Set(chat),
         _kind: PhantomData,
     };
@@ -1459,6 +1519,8 @@ pub(crate) mod test {
             facet_search: Setting::NotSet,
             prefix_search: Setting::NotSet,
             stemming: Setting::NotSet,
+            experimental_stemming_rank_as_exact: Setting::NotSet,
+            experimental_stemming_max_variants: Setting::NotSet,
             chat: Setting::NotSet,
             _kind: PhantomData::<Unchecked>,
         };
@@ -1494,6 +1556,8 @@ pub(crate) mod test {
             facet_search: Setting::NotSet,
             prefix_search: Setting::NotSet,
             stemming: Setting::NotSet,
+            experimental_stemming_rank_as_exact: Setting::NotSet,
+            experimental_stemming_max_variants: Setting::NotSet,
             chat: Setting::NotSet,
 
             _kind: PhantomData::<Unchecked>,

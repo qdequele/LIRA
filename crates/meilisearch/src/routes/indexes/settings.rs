@@ -530,6 +530,30 @@ make_setting_routes!(
         analytics: StemmingAnalytics
     },
     {
+        route: "/experimental-stemming-rank-as-exact",
+        update_verb: put,
+        value_type: bool,
+        err_type: meilisearch_types::deserr::DeserrJsonError<
+            meilisearch_types::error::deserr_codes::InvalidSettingsExperimentalStemmingRankAsExact,
+        >,
+        attr: experimental_stemming_rank_as_exact,
+        camelcase_attr: "experimentalStemmingRankAsExact",
+        body_example: json!(true),
+        analytics: ExperimentalStemmingRankAsExactAnalytics
+    },
+    {
+        route: "/experimental-stemming-max-variants",
+        update_verb: put,
+        value_type: usize,
+        err_type: meilisearch_types::deserr::DeserrJsonError<
+            meilisearch_types::error::deserr_codes::InvalidSettingsExperimentalStemmingMaxVariants,
+        >,
+        attr: experimental_stemming_max_variants,
+        camelcase_attr: "experimentalStemmingMaxVariants",
+        body_example: json!(10),
+        analytics: ExperimentalStemmingMaxVariantsAnalytics
+    },
+    {
         route: "/chat",
         update_verb: patch,
         value_type: ChatSettings,
@@ -653,6 +677,12 @@ pub async fn update_all(
             facet_search: FacetSearchAnalytics::new(new_settings.facet_search.as_ref().set()),
             prefix_search: PrefixSearchAnalytics::new(new_settings.prefix_search.as_ref().set()),
             stemming: StemmingAnalytics::new(new_settings.stemming.as_ref().set()),
+            experimental_stemming_rank_as_exact: ExperimentalStemmingRankAsExactAnalytics::new(
+                new_settings.experimental_stemming_rank_as_exact.as_ref().set(),
+            ),
+            experimental_stemming_max_variants: ExperimentalStemmingMaxVariantsAnalytics::new(
+                new_settings.experimental_stemming_max_variants.as_ref().set(),
+            ),
             chat: ChatAnalytics::new(new_settings.chat.as_ref().set()),
         },
         &req,

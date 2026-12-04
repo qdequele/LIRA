@@ -21,6 +21,9 @@ use crate::update::del_add::DelAdd;
 use crate::update::new::fst_merger_builder::FstMergerBuilder;
 use crate::{Index, Result};
 
+/// The largest value of the `experimentalStemmingMaxVariants` setting.
+pub const MAX_VARIANTS_SETTING: usize = 100;
+
 /// Separates the stem from the word in the entries of the stems FST.
 const SEPARATOR: u8 = 0;
 

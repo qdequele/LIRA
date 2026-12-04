@@ -180,6 +180,16 @@ test_setting_routes!(
         default_value: null
     },
     {
+        setting: experimental_stemming_rank_as_exact,
+        update_verb: put,
+        default_value: null
+    },
+    {
+        setting: experimental_stemming_max_variants,
+        update_verb: put,
+        default_value: null
+    },
+    {
         setting: proximity_precision,
         update_verb: put,
         default_value: "byWord"

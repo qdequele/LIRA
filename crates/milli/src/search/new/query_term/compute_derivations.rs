@@ -238,8 +238,14 @@ pub fn partially_initialized_term_from_word(
         })
         .collect();
 
+    let stems = if ctx.stemming_rank_as_exact {
+        stem_variants(ctx, word_interned, is_ngram, is_prefix, zero_typo.is_some())?
+    } else {
+        BTreeSet::new()
+    };
+
     let zero_typo =
-        ZeroTypoTerm { phrase: None, exact: zero_typo, prefix_of, synonyms, use_prefix_db };
+        ZeroTypoTerm { phrase: None, exact: zero_typo, prefix_of, synonyms, use_prefix_db, stems };
 
     Ok(QueryTerm {
         original: word_interned,
@@ -255,7 +261,7 @@ pub fn partially_initialized_term_from_word(
 /// Minimum number of characters a query word must have to be stemmed.
 const MIN_STEMMED_WORD_LEN: usize = 3;
 
-/// Finds the indexed words that share their stem with the original word of the given term.
+/// Finds the indexed words that share their stem with the given query word.
 ///
 /// The word is not stemmed when:
 /// - the term is an ngram: ngrams are the concatenation of multiple query words, not real words;
@@ -264,19 +270,18 @@ const MIN_STEMMED_WORD_LEN: usize = 3;
 /// - the word is one of the `exactWords` of the index;
 /// - the term is a prefix and the typed word is not itself an indexed word: the user has not
 ///   finished typing it, so its stem is meaningless.
-fn find_stem_variants(
+///
+/// When there are more than `experimentalStemmingMaxVariants` of them, the most frequent are kept.
+fn stem_variants(
     ctx: &mut SearchContext<'_>,
-    term: Interned<QueryTerm>,
+    original: Interned<String>,
+    is_ngram: bool,
+    is_prefix: bool,
+    is_indexed_word: bool,
 ) -> Result<BTreeSet<Interned<String>>> {
-    if ctx.stemmers.is_empty() {
+    if ctx.stemmers.is_empty() || is_ngram || (is_prefix && !is_indexed_word) {
         return Ok(BTreeSet::new());
     }
-
-    let QueryTerm { original, ngram_words, is_prefix, zero_typo, .. } = ctx.term_interner.get(term);
-    if ngram_words.is_some() || (*is_prefix && zero_typo.exact.is_none()) {
-        return Ok(BTreeSet::new());
-    }
-    let original = *original;
 
     let word = ctx.word_interner.get(original).as_str();
     if word.chars().count() < MIN_STEMMED_WORD_LEN || word.chars().any(|c| c.is_numeric()) {
@@ -293,9 +298,24 @@ fn find_stem_variants(
         ctx.index,
         ctx.txn,
         variants,
-        limits::MAX_STEM_VARIANT_COUNT,
+        ctx.stemming_max_variants,
     )?;
     Ok(variants.into_iter().map(|variant| ctx.word_interner.insert(variant)).collect())
+}
+
+/// The stem variants of the given term that rank like the words one typo away from it.
+fn find_one_typo_stem_variants(
+    ctx: &mut SearchContext<'_>,
+    term: Interned<QueryTerm>,
+) -> Result<BTreeSet<Interned<String>>> {
+    if ctx.stemming_rank_as_exact {
+        // They were computed with the zero typo derivations.
+        return Ok(BTreeSet::new());
+    }
+    let QueryTerm { original, ngram_words, is_prefix, zero_typo, .. } = ctx.term_interner.get(term);
+    let (original, is_ngram, is_prefix, is_indexed_word) =
+        (*original, ngram_words.is_some(), *is_prefix, zero_typo.exact.is_some());
+    stem_variants(ctx, original, is_ngram, is_prefix, is_indexed_word)
 }
 
 fn find_split_words(ctx: &mut SearchContext<'_>, word: &str) -> Result<Option<Interned<Phrase>>> {
@@ -355,7 +375,7 @@ impl Interned<QueryTerm> {
         } else {
             split_words
         };
-        let stems = find_stem_variants(ctx, self)?;
+        let stems = find_one_typo_stem_variants(ctx, self)?;
         let self_mut = ctx.term_interner.get_mut(self);
         let one_typo = OneTypoTerm { split_words, one_typo: one_typo_words, stems };
 
@@ -391,7 +411,7 @@ impl Interned<QueryTerm> {
         }
 
         let split_words = find_split_words(ctx, original_str.as_str())?;
-        let stems = find_stem_variants(ctx, self)?;
+        let stems = find_one_typo_stem_variants(ctx, self)?;
         let self_mut = ctx.term_interner.get_mut(self);
 
         let one_typo = OneTypoTerm { one_typo: one_typo_words, split_words, stems };

@@ -8,6 +8,8 @@ This module tests the stemming setting:
 - the stems are kept in sync with the indexed words
 - with several locales, the query is stemmed in each of them
 - when a word has too many variants, the most frequent ones are kept
+- experimental: the other forms of the word can rank like the word itself, and their number
+  can be capped
 - some query words are never stemmed: short words, words with digits, exact words,
   and prefixes that are not indexed words
 */
@@ -296,4 +298,67 @@ fn the_most_frequent_variants_are_kept() {
     assert_eq!(kept(3), vec!["connections", "connected", "connect"]);
     // Under the limit, all the variants are kept, in word order.
     assert_eq!(kept(10), vec!["connect", "connected", "connecting", "connections"]);
+}
+
+#[test]
+fn experimental_rank_as_exact() {
+    let index = TempIndex::new();
+    index
+        .update_settings(|s| {
+            s.set_primary_key("id".to_owned());
+            s.set_stemming(true);
+        })
+        .unwrap();
+    index
+        .add_documents(documents!([
+            { "id": 0, "title": "Running shoes" },
+            { "id": 1, "title": "Run far away" },
+            { "id": 2, "title": "Every morning before work he runs" },
+        ]))
+        .unwrap();
+    assert_eq!(search(&index, "runs", |_| ()), vec![2, 0, 1]);
+
+    // The other forms no longer cost a typo: the word position decides.
+    index.update_settings(|s| s.set_stemming_rank_as_exact(true)).unwrap();
+    assert_eq!(search(&index, "runs", |_| ()), vec![0, 1, 2]);
+    assert_eq!(search(&index, "running", |_| ()), vec![0, 1, 2]);
+    // The guards still apply.
+    assert_eq!(search(&index, "runnin", |_| ()), vec![0]);
+
+    index.update_settings(|s| s.reset_stemming_rank_as_exact()).unwrap();
+    assert_eq!(search(&index, "runs", |_| ()), vec![2, 0, 1]);
+}
+
+#[test]
+fn experimental_max_variants() {
+    let index = TempIndex::new();
+    index
+        .update_settings(|s| {
+            s.set_primary_key("id".to_owned());
+            s.set_searchable_fields(vec!["title".to_owned()]);
+            s.set_authorize_typos(false);
+            s.set_stemming(true);
+        })
+        .unwrap();
+    index
+        .add_documents(documents!([
+            { "id": 0, "title": "connections" },
+            { "id": 1, "title": "connected connections" },
+            { "id": 2, "title": "connecting connections connected" },
+            { "id": 3, "title": "connect" },
+        ]))
+        .unwrap();
+    assert_eq!(search(&index, "connecting", |_| ()), vec![2, 0, 1, 3]);
+
+    // Only "connections", the most frequent other form, is kept.
+    index.update_settings(|s| s.set_stemming_max_variants(1)).unwrap();
+    assert_eq!(search(&index, "connecting", |_| ()), vec![2, 0, 1]);
+
+    for invalid in [0, crate::stemming::MAX_VARIANTS_SETTING + 1] {
+        let error = index.update_settings(|s| s.set_stemming_max_variants(invalid)).unwrap_err();
+        assert!(error.to_string().contains("experimentalStemmingMaxVariants"), "{error}");
+    }
+
+    index.update_settings(|s| s.reset_stemming_max_variants()).unwrap();
+    assert_eq!(search(&index, "connecting", |_| ()), vec![2, 0, 1, 3]);
 }

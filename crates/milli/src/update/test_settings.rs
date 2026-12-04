@@ -1008,6 +1008,8 @@ fn test_correct_settings_init() {
                 disable_on_numbers,
                 chat,
                 stemming,
+                stemming_rank_as_exact,
+                stemming_max_variants,
             } = settings;
             assert!(matches!(searchable_fields, Setting::NotSet));
             assert!(matches!(displayed_fields, Setting::NotSet));
@@ -1040,6 +1042,8 @@ fn test_correct_settings_init() {
             assert!(matches!(disable_on_numbers, Setting::NotSet));
             assert!(matches!(chat, Setting::NotSet));
             assert!(matches!(stemming, Setting::NotSet));
+            assert!(matches!(stemming_rank_as_exact, Setting::NotSet));
+            assert!(matches!(stemming_max_variants, Setting::NotSet));
         })
         .unwrap();
 }

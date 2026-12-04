@@ -92,6 +92,10 @@ pub struct SearchContext<'ctx> {
     pub prefix_search: PrefixSearch,
     /// The stemmers used to expand the query words with the words sharing their stem.
     pub stemmers: Stemmers,
+    /// Whether the words sharing the stem of a query word rank like the query word itself.
+    pub stemming_rank_as_exact: bool,
+    /// The maximum number of words sharing its stem a query word is expanded with.
+    pub stemming_max_variants: usize,
     pub vector_store_stats: Option<VectorStoreStats>,
 }
 
@@ -118,6 +122,9 @@ impl<'ctx> SearchContext<'ctx> {
 
         let prefix_search = index.prefix_search(txn)?.unwrap_or_default();
         let stemmers = Stemmers::new(&index.stemming_languages(txn)?);
+        let stemming_rank_as_exact = index.stemming_rank_as_exact(txn)?;
+        let stemming_max_variants =
+            index.stemming_max_variants(txn)?.unwrap_or(limits::MAX_STEM_VARIANT_COUNT);
 
         Ok(Self {
             index,
@@ -134,6 +141,8 @@ impl<'ctx> SearchContext<'ctx> {
             restricted_fids: None,
             prefix_search,
             stemmers,
+            stemming_rank_as_exact,
+            stemming_max_variants,
             vector_store_stats: None,
         })
     }

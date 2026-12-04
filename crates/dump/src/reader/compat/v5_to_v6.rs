@@ -430,6 +430,8 @@ impl<T> From<v5::Settings<T>> for v6::Settings<v6::Unchecked> {
             facet_search: v6::Setting::NotSet,
             prefix_search: v6::Setting::NotSet,
             stemming: v6::Setting::NotSet,
+            experimental_stemming_rank_as_exact: v6::Setting::NotSet,
+            experimental_stemming_max_variants: v6::Setting::NotSet,
             chat: v6::Setting::NotSet,
             _kind: std::marker::PhantomData,
         }

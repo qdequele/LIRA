@@ -231,6 +231,10 @@ pub struct Settings<'a, 't, 'i> {
     chat: Setting<ChatSettings>,
     /// Whether query words are expanded with the indexed words sharing their stem.
     stemming: Setting<bool>,
+    /// Experimental: whether the words sharing the stem rank like the query word itself.
+    stemming_rank_as_exact: Setting<bool>,
+    /// Experimental: the maximum number of words sharing the stem a query word is expanded with.
+    stemming_max_variants: Setting<usize>,
 }
 
 impl<'a, 't, 'i> Settings<'a, 't, 'i> {
@@ -273,6 +277,8 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
             facet_search: Setting::NotSet,
             chat: Setting::NotSet,
             stemming: Setting::NotSet,
+            stemming_rank_as_exact: Setting::NotSet,
+            stemming_max_variants: Setting::NotSet,
             indexer_config,
         }
     }
@@ -509,6 +515,22 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
 
     pub fn reset_stemming(&mut self) {
         self.stemming = Setting::Reset;
+    }
+
+    pub fn set_stemming_rank_as_exact(&mut self, value: bool) {
+        self.stemming_rank_as_exact = Setting::Set(value);
+    }
+
+    pub fn reset_stemming_rank_as_exact(&mut self) {
+        self.stemming_rank_as_exact = Setting::Reset;
+    }
+
+    pub fn set_stemming_max_variants(&mut self, value: usize) {
+        self.stemming_max_variants = Setting::Set(value);
+    }
+
+    pub fn reset_stemming_max_variants(&mut self) {
+        self.stemming_max_variants = Setting::Reset;
     }
 
     pub fn set_prefix_search(&mut self, value: PrefixSearch) {
@@ -1131,6 +1153,32 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         Ok(())
     }
 
+    /// Updates the experimental stemming settings, which are only used at search time.
+    fn update_experimental_stemming(&mut self) -> Result<()> {
+        match self.stemming_rank_as_exact {
+            Setting::Set(true) => self.index.put_stemming_rank_as_exact(self.wtxn, true)?,
+            Setting::Set(false) | Setting::Reset => {
+                self.index.delete_stemming_rank_as_exact(self.wtxn)?;
+            }
+            Setting::NotSet => (),
+        }
+
+        match self.stemming_max_variants {
+            Setting::Set(max) => {
+                if !(1..=crate::stemming::MAX_VARIANTS_SETTING).contains(&max) {
+                    return Err(UserError::InvalidStemmingMaxVariants(max).into());
+                }
+                self.index.put_stemming_max_variants(self.wtxn, max)?;
+            }
+            Setting::Reset => {
+                self.index.delete_stemming_max_variants(self.wtxn)?;
+            }
+            Setting::NotSet => (),
+        }
+
+        Ok(())
+    }
+
     fn update_prefix_search(&mut self) -> Result<bool> {
         let changed = match self.prefix_search {
             Setting::Set(new) => {
@@ -1591,6 +1639,7 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         self.update_facet_search()?;
         self.update_localized_attributes_rules()?;
         self.update_stemming(old_stemming_languages)?;
+        self.update_experimental_stemming()?;
         self.update_disabled_typos_terms()?;
         if self.update_word_position()? {
             return Err(UserError::UnsupportedSettingForLegacyIndexer {
@@ -1693,6 +1742,7 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         self.update_dictionary()?;
         self.update_localized_attributes_rules()?;
         self.update_stemming(old_stemming_languages)?;
+        self.update_experimental_stemming()?;
         // Make sure to update the synonyms *after* updating the dictionary
         // as the dictionary is used by the synonyms to correctly parse them.
         self.update_synonyms()?;

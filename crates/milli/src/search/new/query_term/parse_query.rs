@@ -353,6 +353,7 @@ impl PhraseBuilder {
                         prefix_of: BTreeSet::default(),
                         synonyms: BTreeSet::default(),
                         use_prefix_db: None,
+                        stems: BTreeSet::default(),
                     },
                     one_typo: Lazy::Uninit,
                     two_typo: Lazy::Uninit,

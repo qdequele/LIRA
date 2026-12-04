@@ -75,6 +75,8 @@ pub mod main_key {
     pub const WORDS_PREFIXES_FST_KEY: &str = "words-prefixes-fst";
     pub const STEMS_FST_KEY: &str = "stems-fst";
     pub const STEMMING: &str = "stemming";
+    pub const STEMMING_RANK_AS_EXACT: &str = "stemming-rank-as-exact";
+    pub const STEMMING_MAX_VARIANTS: &str = "stemming-max-variants";
     pub const CREATED_AT_KEY: &str = "created-at";
     pub const UPDATED_AT_KEY: &str = "updated-at";
     pub const AUTHORIZE_TYPOS: &str = "authorize-typos";
@@ -1547,6 +1549,54 @@ impl Index {
 
     pub(crate) fn delete_stemming(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(wtxn, main_key::STEMMING)
+    }
+
+    /// Experimental: returns `true` if the words sharing the stem of a query word are ranked
+    /// like the query word itself, instead of like the words that are one typo away from it.
+    pub fn stemming_rank_as_exact(&self, rtxn: &RoTxn<'_>) -> heed::Result<bool> {
+        Ok(self
+            .main
+            .remap_types::<Str, SerdeJson<bool>>()
+            .get(rtxn, main_key::STEMMING_RANK_AS_EXACT)?
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn put_stemming_rank_as_exact(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        val: bool,
+    ) -> heed::Result<()> {
+        self.main.remap_types::<Str, SerdeJson<bool>>().put(
+            wtxn,
+            main_key::STEMMING_RANK_AS_EXACT,
+            &val,
+        )
+    }
+
+    pub(crate) fn delete_stemming_rank_as_exact(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+        self.main.remap_key_type::<Str>().delete(wtxn, main_key::STEMMING_RANK_AS_EXACT)
+    }
+
+    /// Experimental: the maximum number of words sharing its stem a query word is expanded with,
+    /// if it is not the default.
+    pub fn stemming_max_variants(&self, rtxn: &RoTxn<'_>) -> heed::Result<Option<usize>> {
+        self.main.remap_types::<Str, SerdeJson<usize>>().get(rtxn, main_key::STEMMING_MAX_VARIANTS)
+    }
+
+    pub(crate) fn put_stemming_max_variants(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        val: usize,
+    ) -> heed::Result<()> {
+        self.main.remap_types::<Str, SerdeJson<usize>>().put(
+            wtxn,
+            main_key::STEMMING_MAX_VARIANTS,
+            &val,
+        )
+    }
+
+    pub(crate) fn delete_stemming_max_variants(&self, wtxn: &mut RwTxn<'_>) -> heed::Result<bool> {
+        self.main.remap_key_type::<Str>().delete(wtxn, main_key::STEMMING_MAX_VARIANTS)
     }
 
     /// Writes the FST that associates the stems to the words of the engine.

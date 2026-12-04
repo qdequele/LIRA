@@ -161,3 +161,52 @@ async fn invalid_value() {
     }
     "###);
 }
+
+#[actix_rt::test]
+async fn experimental_settings() {
+    let server = Server::new_shared();
+    let index = server.unique_index_with_prefix("test");
+
+    let (response, _code) = index.add_documents(DOCUMENTS.clone(), None).await;
+    server.wait_task(response.uid()).await.succeeded();
+    let (response, code) = index
+        .update_settings(json!({
+            "stemming": true,
+            "experimentalStemmingRankAsExact": true,
+            "experimentalStemmingMaxVariants": 1,
+        }))
+        .await;
+    assert_eq!("202", code.as_str(), "{response:?}");
+    server.wait_task(response.uid()).await.succeeded();
+
+    let (response, code) = index.settings().await;
+    snapshot!(code, @"200 OK");
+    snapshot!(json_string!(response["experimentalStemmingRankAsExact"]), @"true");
+    snapshot!(json_string!(response["experimentalStemmingMaxVariants"]), @"1");
+
+    // "Running" and "Run" are at the same position and rank the same; one variant is kept.
+    index
+        .search(json!({"q": "runs"}), |response, code| {
+            snapshot!(code, @"200 OK");
+            assert_eq!(ids(&response).len(), 2, "{response:?}");
+        })
+        .await;
+
+    let (response, code) =
+        index.update_settings(json!({ "experimentalStemmingMaxVariants": 0 })).await;
+    assert_eq!("202", code.as_str(), "{response:?}");
+    let task = server.wait_task(response.uid()).await.failed();
+    snapshot!(json_string!(task["error"]["code"]), @r###""invalid_settings_experimental_stemming_max_variants""###);
+
+    let (response, code) = index
+        .update_settings(json!({
+            "experimentalStemmingRankAsExact": null,
+            "experimentalStemmingMaxVariants": null,
+        }))
+        .await;
+    assert_eq!("202", code.as_str(), "{response:?}");
+    server.wait_task(response.uid()).await.succeeded();
+    let (response, _code) = index.settings().await;
+    assert!(response.get("experimentalStemmingRankAsExact").is_none(), "{response:?}");
+    assert!(response.get("experimentalStemmingMaxVariants").is_none(), "{response:?}");
+}
