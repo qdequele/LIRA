@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use h3o::CellIndex;
 use heed::{
-    RoTxn,
+    TxnRead,
     byteorder::{BE, BigEndian, ByteOrder},
     types::U64,
 };
@@ -101,7 +101,7 @@ pub enum KeyVariant {
 }
 
 pub(crate) fn retrieve_cell_and_belly(
-    rtxn: &RoTxn,
+    rtxn: &impl TxnRead,
     db: &CellDb,
     cell_index: CellIndex,
 ) -> Result<(Option<RoaringBitmap>, Option<RoaringBitmap>), heed::Error> {

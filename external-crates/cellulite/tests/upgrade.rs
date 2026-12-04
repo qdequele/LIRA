@@ -1,17 +1,12 @@
 use cellulite::Cellulite;
 use geo::polygon;
-use heed::CommitOrAbort;
 use steppe::NoProgress;
 
 #[test]
 #[ignore]
 fn from_0_3_0() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::copy(
-        "tests/assets/v0_3_0.mdb/data.mdb",
-        dir.path().join("data.mdb"),
-    )
-    .unwrap();
+    std::fs::copy("tests/assets/v0_3_0.mdb/data.mdb", dir.path().join("data.mdb")).unwrap();
     let env = unsafe {
         heed::EnvOpenOptions::new()
             .map_size(1024 * 1024 * 1024)
@@ -19,14 +14,10 @@ fn from_0_3_0() {
             .open(dir.path())
             .unwrap()
     };
-    let wtxn = env.write_txn().unwrap();
-    let cellulite = env
-        .create_databases_and_commit(wtxn, |dbo, wtxn| {
-            let cell = Cellulite::create_from_dbo(dbo, wtxn, "cellulite").unwrap();
-            Ok(CommitOrAbort::<_, ()>::Commit(cell))
-        })
-        .unwrap()
-        .unwrap_commit();
+    let mut wtxn = env.write_txn().unwrap();
+    // ZeroDB port: no `create_databases_and_commit`; create, then commit.
+    let cellulite = Cellulite::create_from_dbo(&env, &mut wtxn, "cellulite").unwrap();
+    wtxn.commit().unwrap();
 
     let mut wtxn = env.write_txn().unwrap();
     insta::assert_snapshot!(cellulite.get_version(&wtxn).unwrap(), @"0.3.0");
@@ -86,9 +77,7 @@ fn from_0_3_0() {
     assert!(shape.is_none());
 
     // We should also be able to query the new point we inserted in 0,0
-    let ret = cellulite
-        .in_circle(&wtxn, geo::Point::default(), 0.2, 20)
-        .unwrap();
+    let ret = cellulite.in_circle(&wtxn, geo::Point::default(), 0.2, 20).unwrap();
     insta::assert_debug_snapshot!(ret, @"RoaringBitmap<[1000]>");
     let shape = cellulite.item(&wtxn, 1000).unwrap().unwrap();
     assert!(shape.to_point().is_some());

@@ -125,9 +125,10 @@ pub trait Distance: Send + Sync + Sized + Clone + fmt::Debug + 'static {
 
     fn preprocess(
         _wtxn: &mut RwTxn,
-        _new_iter: impl for<'a> Fn(
-            &'a mut RwTxn,
-        ) -> heed::Result<RwPrefix<'a, KeyCodec, NodeCodec<Self>>>,
+        _new_iter: impl for<'a, 'e> Fn(
+            &'a mut RwTxn<'e>,
+        )
+            -> heed::Result<RwPrefix<'a, 'e, KeyCodec, NodeCodec<Self>>>,
     ) -> heed::Result<()> {
         Ok(())
     }

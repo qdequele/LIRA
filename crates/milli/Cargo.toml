@@ -35,10 +35,7 @@ grenad = { version = "0.5.0", default-features = false, features = [
     "rayon",
     "tempfile",
 ] }
-heed = { version = "0.23.0", default-features = false, features = [
-    "serde-json",
-    "serde-bincode",
-] }
+heed = { workspace = true }
 http-client = { path = "../http-client" }
 indexmap = { version = "2.14.0", features = ["serde", "rayon"] }
 json-depth-checker = { path = "../json-depth-checker" }
@@ -136,9 +133,9 @@ tikv-jemallocator = { workspace = true }
 [features]
 all-tokenizations = ["charabia/default"]
 
-# Use POSIX semaphores instead of SysV semaphores in LMDB
-# For more information on this feature, see heed's Cargo.toml
-lmdb-posix-sem = ["heed/posix-sem"]
+# Kept so that feature lists still parse: ZeroDB uses no semaphores, so the
+# LMDB POSIX-semaphore option has nothing to select.
+lmdb-posix-sem = []
 
 # allow chinese specialized tokenization
 chinese = ["charabia/chinese"]

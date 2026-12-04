@@ -4,7 +4,7 @@ use std::marker;
 use std::num::NonZeroUsize;
 
 use heed::types::DecodeIgnore;
-use heed::{Env, RoTxn, WithoutTls};
+use heed::{Env, RoTxn, TxnRead};
 use min_max_heap::MinMaxHeap;
 use roaring::RoaringBitmap;
 
@@ -78,7 +78,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
     /// reader.nns(20).by_item(&rtxn, 5);
     /// ```
-    pub fn by_item(&self, rtxn: &RoTxn, item: ItemId) -> Result<Option<Searched>> {
+    pub fn by_item(&self, rtxn: &impl TxnRead, item: ItemId) -> Result<Option<Searched>> {
         self.reader.nns_by_item(rtxn, item, self, || false).map(|res| match res {
             Some(Completion::Done(items)) => Some(Searched::new(items, false)),
             Some(Completion::Cancelled(_)) => {
@@ -107,7 +107,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     /// ```
     pub fn by_item_with_cancellation(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         item: ItemId,
         cancel_fn: impl Fn() -> bool,
     ) -> Result<Option<Searched>> {
@@ -129,7 +129,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
     /// reader.nns(20).by_vector(&rtxn, &[1.25854, -0.75598, 0.58524]);
     /// ```
-    pub fn by_vector(&self, rtxn: &RoTxn, vector: &'a [f32]) -> Result<Searched> {
+    pub fn by_vector(&self, rtxn: &impl TxnRead, vector: &'a [f32]) -> Result<Searched> {
         if vector.len() != self.reader.dimensions() {
             return Err(Error::InvalidVecDimension {
                 expected: self.reader.dimensions(),
@@ -166,7 +166,7 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
     /// ```
     pub fn by_vector_with_cancellation(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         vector: &'a [f32],
         cancel_fn: impl Fn() -> bool,
     ) -> Result<Searched> {
@@ -302,7 +302,7 @@ impl<'a> Visitor<'a> {
         &self,
         query: &Item<D>,
         reader: &Reader<D>,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         path: &mut RoaringBitmap,
         cancel_fn: &impl Fn() -> bool,
     ) -> Result<Completion<MinMaxHeap<ScoredLink>>> {
@@ -379,12 +379,17 @@ pub struct Reader<'e, D: Distance> {
     dimensions: usize,
     items: RoaringBitmap,
     version: Version,
-    _marker: marker::PhantomData<D>,
+    // ZeroDB port: `'e` was the database's lifetime; it is kept for callers.
+    _marker: marker::PhantomData<(&'e (), D)>,
 }
 
 impl<'e, D: Distance> Reader<'e, D> {
     /// Returns a reader over the database with the specified [`Distance`] type.
-    pub fn open(rtxn: &RoTxn<'e>, index: u16, database: Database<'e, D>) -> Result<Reader<'e, D>> {
+    pub fn open(
+        rtxn: &impl TxnRead,
+        index: u16,
+        database: Database<'e, D>,
+    ) -> Result<Reader<'e, D>> {
         let metadata_key = Key::metadata(index);
 
         let metadata = match database.remap_data_type::<MetadataCodec>().get(rtxn, &metadata_key)? {
@@ -432,7 +437,7 @@ impl<'e, D: Distance> Reader<'e, D> {
 
     #[cfg(windows)]
     fn prefetch_graph(
-        _rtxn: &RoTxn,
+        _rtxn: &impl TxnRead,
         _database: &Database<D>,
         _index: u16,
         _metadata: &Metadata,
@@ -445,7 +450,7 @@ impl<'e, D: Distance> Reader<'e, D> {
     /// to fail, it's not integral for search to work.
     #[cfg(not(windows))]
     fn prefetch_graph(
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         database: &Database<D>,
         index: u16,
         metadata: &Metadata,
@@ -573,12 +578,12 @@ impl<'e, D: Distance> Reader<'e, D> {
     }
 
     /// Returns the number of nodes in the index. Useful to run an exhaustive search.
-    pub fn n_nodes(&self, rtxn: &RoTxn) -> Result<Option<NonZeroUsize>> {
+    pub fn n_nodes(&self, rtxn: &impl TxnRead) -> Result<Option<NonZeroUsize>> {
         Ok(NonZeroUsize::new(self.database.len(rtxn)? as usize))
     }
 
     /// Returns the vector for item `i` that was previously added.
-    pub fn item_vector(&self, rtxn: &RoTxn, item_id: ItemId) -> Result<Option<Vec<f32>>> {
+    pub fn item_vector(&self, rtxn: &impl TxnRead, item_id: ItemId) -> Result<Option<Vec<f32>>> {
         Ok(get_item(self.database, self.index, rtxn, item_id)?.map(|item| {
             let mut vec = item.vector.to_vec();
             vec.truncate(self.dimensions());
@@ -587,12 +592,12 @@ impl<'e, D: Distance> Reader<'e, D> {
     }
 
     /// Returns `true` if the index is empty.
-    pub fn is_empty(&self, rtxn: &RoTxn) -> Result<bool> {
+    pub fn is_empty(&self, rtxn: &impl TxnRead) -> Result<bool> {
         self.iter(rtxn).map(|mut iter| iter.next().is_none())
     }
 
     /// Returns `true` if the database contains the given item.
-    pub fn contains_item(&self, rtxn: &RoTxn, item_id: ItemId) -> Result<bool> {
+    pub fn contains_item(&self, rtxn: &impl TxnRead, item_id: ItemId) -> Result<bool> {
         self.database
             .remap_data_type::<DecodeIgnore>()
             .get(rtxn, &Key::item(self.index, item_id))
@@ -601,7 +606,7 @@ impl<'e, D: Distance> Reader<'e, D> {
     }
 
     /// Returns an iterator over the items vector.
-    pub fn iter<'t>(&self, rtxn: &'t RoTxn) -> Result<ItemIter<'t, D>> {
+    pub fn iter<'t>(&self, rtxn: &'t impl TxnRead) -> Result<ItemIter<'t, D>> {
         ItemIter::new(self.database, self.index, self.dimensions, rtxn).map_err(Into::into)
     }
 
@@ -627,14 +632,14 @@ impl<'e, D: Distance> Reader<'e, D> {
     /// # Examples
     /// ```no_run
     /// # use hannoy::{Reader, distances::Euclidean};
-    /// # use heed::{Env, WithoutTls};
-    /// # let (reader, env): (Reader<Euclidean>, Env<WithoutTls>) = todo!();
+    /// # use heed::Env;
+    /// # let (reader, env): (Reader<Euclidean>, Env) = todo!();
     /// reader.by_items(&env, &[5, 6, 7], 10, 200);
     /// ```
 
     pub fn by_items(
         &self,
-        env: &Env<WithoutTls>,
+        env: &Env,
         items: &[ItemId],
         n: usize,
         ef_search: usize,
@@ -649,7 +654,7 @@ impl<'e, D: Distance> Reader<'e, D> {
         for _ in 0..num_threads {
             sender.try_send(env.read_txn()?).unwrap();
         }
-        let txns: thread_local::ThreadLocal<RoTxn<WithoutTls>> = thread_local::ThreadLocal::new();
+        let txns: thread_local::ThreadLocal<RoTxn> = thread_local::ThreadLocal::new();
         items
             .par_iter()
             .map(|&item| {
@@ -681,7 +686,7 @@ impl<'e, D: Distance> Reader<'e, D> {
 
     fn nns_by_vec(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         query: &Item<D>,
         opt: &QueryBuilder<D>,
         cancel_fn: impl Fn() -> bool,
@@ -708,7 +713,7 @@ impl<'e, D: Distance> Reader<'e, D> {
     fn brute_force_search(
         &self,
         query: &Item<D>,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         candidates: &RoaringBitmap,
         count: usize,
         cancel_fn: impl Fn() -> bool,
@@ -726,7 +731,9 @@ impl<'e, D: Distance> Reader<'e, D> {
                 break;
             }
 
-            let Some(vector) = self.item_vector(rtxn, item_id)? else { continue };
+            let Some(vector) = self.item_vector(rtxn, item_id)? else {
+                continue;
+            };
             let vector = UnalignedVector::from_vec(vector);
             let item = Item { header: D::new_header(&vector), vector };
             let distance = D::distance(&item, query);
@@ -762,7 +769,7 @@ impl<'e, D: Distance> Reader<'e, D> {
     fn hnsw_search(
         &self,
         query: &Item<D>,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         opt: &QueryBuilder<D>,
         cancel_fn: impl Fn() -> bool,
     ) -> Result<Completion<Vec<(ItemId, f32)>>> {
@@ -848,7 +855,7 @@ impl<'e, D: Distance> Reader<'e, D> {
     #[allow(clippy::type_complexity)]
     fn nns_by_item(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         item: ItemId,
         opt: &QueryBuilder<D>,
         cancel_fn: impl Fn() -> bool,
@@ -863,7 +870,9 @@ impl<'e, D: Distance> Reader<'e, D> {
             return Ok(None);
         }
 
-        let Some(vector) = self.item_vector(rtxn, item)? else { return Ok(None) };
+        let Some(vector) = self.item_vector(rtxn, item)? else {
+            return Ok(None);
+        };
         let vector = UnalignedVector::from_vec(vector);
         let query = Item { header: D::new_header(&vector), vector };
 
@@ -942,7 +951,7 @@ impl<'e, D: Distance> Reader<'e, D> {
     /// This function should always be called in tests and on the latest version of the database which means
     /// we don't need to care about the version.
     #[cfg(any(test, feature = "assert-reader-validity"))]
-    pub fn assert_validity(&self, rtxn: &RoTxn) -> Result<()> {
+    pub fn assert_validity(&self, rtxn: &impl TxnRead) -> Result<()> {
         // 1. Compare items in db with bitmap from metadata
         use crate::node::NodeCodec;
         let mut item_ids = RoaringBitmap::new();
@@ -991,7 +1000,7 @@ impl<'e, D: Distance> Reader<'e, D> {
 pub fn get_item<'a, D: Distance>(
     database: Database<D>,
     index: u16,
-    rtxn: &'a RoTxn,
+    rtxn: &'a impl TxnRead,
     item: ItemId,
 ) -> Result<Option<Item<'a, D>>> {
     match database.get(rtxn, &Key::item(index, item))? {
@@ -1002,7 +1011,7 @@ pub fn get_item<'a, D: Distance>(
 }
 
 pub fn get_links<'a, D: Distance>(
-    rtxn: &'a RoTxn,
+    rtxn: &'a impl TxnRead,
     database: Database<D>,
     index: u16,
     item_id: ItemId,

@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use heed::{RoTxn, RwTxn, WithoutTls};
+use heed::{NestedRoTxn, RwTxn};
 use roaring::RoaringBitmap;
 
 use crate::key::{Key, KeyCodec, Prefix, PrefixCodec};
@@ -9,8 +9,8 @@ use crate::node_id::NodeId;
 use crate::{Database, Distance, Error, ItemId, Result};
 
 pub(crate) struct FrozenReader<'t, D> {
-    rtxns_pool: crossbeam_channel::Receiver<RoTxn<'t, WithoutTls>>,
-    rtxns: thread_local::ThreadLocal<RoTxn<'t, WithoutTls>>,
+    rtxns_pool: crossbeam_channel::Receiver<NestedRoTxn<'t>>,
+    rtxns: thread_local::ThreadLocal<NestedRoTxn<'t>>,
     index: u16,
     database: Database<'t, D>,
 }

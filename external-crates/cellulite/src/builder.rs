@@ -9,7 +9,7 @@ use h3o::{
     CellIndex, LatLng, Resolution,
     geom::{ContainmentMode, PlotterBuilder, TilerBuilder},
 };
-use heed::{RoTxn, RwTxn};
+use heed::{RwTxn, TxnRead, types::Bytes};
 use intmap::IntMap;
 use rayon::iter::{ParallelBridge, ParallelIterator};
 use roaring::RoaringBitmap;
@@ -19,21 +19,39 @@ use zerometry::{InputRelation, RelationBetweenShapes, Zerometry};
 
 use crate::{Cellulite, Error, keys::Key};
 
-impl<'e> Cellulite<'e> {
-    fn retrieve_frozen_items<'a>(
+impl Cellulite {
+    /// ZeroDB port: copies every item into an owned, 64-bit aligned arena.
+    ///
+    /// Upstream borrows the items from the write transaction and transmutes
+    /// the borrow to `'static` so it survives the writes to the cell
+    /// database. ZeroDB keeps a write transaction's read borrows valid only
+    /// until its next mutation (SPEC 04 TXN-39): past the dirty limit a write
+    /// to any database spills dirty pages of the others and reuses their
+    /// frames (TXN-68, TXN-43), which would leave those borrows dangling.
+    /// The copy costs one pass over the item bytes and their size in memory.
+    fn retrieve_frozen_items(
         &self,
-        rtxn: &'a RoTxn,
+        rtxn: &impl TxnRead,
         cancel: impl Fn() -> bool + Send + Sync,
-    ) -> Result<FrozenItems<'a>> {
-        let mut items = IntMap::with_capacity(self.item.len(rtxn)? as usize);
-        for ret in self.item.iter(rtxn)? {
+    ) -> Result<FrozenItems> {
+        let mut frozen = FrozenItems {
+            arena: Vec::new(),
+            spans: IntMap::with_capacity(self.item.len(rtxn)? as usize),
+        };
+        for ret in self.item.remap_data_type::<Bytes>().iter(rtxn)? {
             if cancel() {
                 return Err(Error::BuildCanceled);
             }
             let (k, v) = ret?;
-            items.insert(k, v);
+            let start = frozen.arena.len();
+            frozen.arena.resize(start + v.len().div_ceil(8), 0);
+            bytemuck::cast_slice_mut::<u64, u8>(&mut frozen.arena[start..])[..v.len()]
+                .copy_from_slice(v);
+            frozen.spans.insert(k, (start, v.len()));
+            // Check the copy decodes, so `FrozenItems::get` cannot fail.
+            frozen.decode(start, v.len()).map_err(|e| heed::Error::Decoding(Box::new(e)))?;
         }
-        Ok(FrozenItems { items })
+        Ok(frozen)
     }
 
     fn retrieve_and_clear_updated_items(
@@ -95,9 +113,8 @@ impl<'e> Cellulite<'e> {
         }
 
         // 3.0
+        // ZeroDB port: owned copies, no transmute (see `retrieve_frozen_items`).
         let frozen_items = self.retrieve_frozen_items(wtxn, cancel)?;
-        // currently heed doesn't know that writing in a database doesn't invalidate the pointers in another
-        let frozen_items: FrozenItems<'static> = unsafe { std::mem::transmute(frozen_items) };
 
         // 3.1
         self.insert_items_at_level_zero(wtxn, cancel, progress, &inserted_items, &frozen_items)?;
@@ -109,10 +126,8 @@ impl<'e> Cellulite<'e> {
             if cancel() {
                 return Err(Error::BuildCanceled);
             }
-            let items_in_current_cell = self
-                .cell_db()
-                .get(wtxn, &Key::Cell(cell))?
-                .unwrap_or_default();
+            let items_in_current_cell =
+                self.cell_db().get(wtxn, &Key::Cell(cell))?.unwrap_or_default();
             // Awesome, we don't care about what's in the cell, wether it have multiple levels or not
             if items_in_current_cell.len() < self.threshold
                 || items_in_current_cell.is_disjoint(&inserted_items)
@@ -142,7 +157,7 @@ impl<'e> Cellulite<'e> {
         Ok(())
     }
 
-    fn does_cell_have_children(&self, rtxn: &RoTxn, cell: CellIndex) -> Result<bool> {
+    fn does_cell_have_children(&self, rtxn: &impl TxnRead, cell: CellIndex) -> Result<bool> {
         let Some(children) = get_children_cells(cell)? else {
             return Ok(false);
         };
@@ -202,13 +217,11 @@ impl<'e> Cellulite<'e> {
             let removed = len - bitmap.len();
             atomic.fetch_add(removed, Ordering::Relaxed);
 
-            // safe because everything is owned
-            unsafe {
-                if bitmap.is_empty() {
-                    iter.del_current()?;
-                } else {
-                    iter.put_current(&key, &bitmap)?;
-                }
+            // ZeroDB port: the typed write iterator is safe.
+            if bitmap.is_empty() {
+                iter.del_current()?;
+            } else {
+                iter.put_current(&key, &bitmap)?;
             }
         }
         drop(iter);
@@ -221,7 +234,7 @@ impl<'e> Cellulite<'e> {
         cancel: impl Fn() -> bool + Send + Sync,
         progress: &impl Progress,
         items: &RoaringBitmap,
-        frozen_items: &FrozenItems<'static>,
+        frozen_items: &FrozenItems,
     ) -> Result<()> {
         progress.update(BuildSteps::InsertItemsAtLevelZero);
         steppe::make_enum_progress! {
@@ -238,54 +251,41 @@ impl<'e> Cellulite<'e> {
         let tls_maps: ThreadLocal<RefCell<(HashMap<_, _>, HashMap<_, _>)>> = ThreadLocal::new();
         let tls_vecs: ThreadLocal<RefCell<(Vec<_>, Vec<_>)>> = ThreadLocal::new();
 
-        items
-            .iter()
-            .par_bridge()
-            .try_for_each(|item| -> Result<_> {
-                if cancel() {
-                    return Err(Error::BuildCanceled);
-                }
-                let (cells_map, belly_map) = &mut *tls_maps.get_or_default().borrow_mut();
-                let (cells_vec, belly_vec) = &mut *tls_vecs.get_or_default().borrow_mut();
-                cells_vec.clear();
-                belly_vec.clear();
+        items.iter().par_bridge().try_for_each(|item| -> Result<_> {
+            if cancel() {
+                return Err(Error::BuildCanceled);
+            }
+            let (cells_map, belly_map) = &mut *tls_maps.get_or_default().borrow_mut();
+            let (cells_vec, belly_vec) = &mut *tls_vecs.get_or_default().borrow_mut();
+            cells_vec.clear();
+            belly_vec.clear();
 
-                let shape = frozen_items
-                    .get(item)
-                    .ok_or_else(|| Error::InternalDocIdMissing(item, pos!()))?;
-                Self::explode_level_zero_geo(item, shape, cells_vec, belly_vec)?;
-                for cell in cells_vec {
-                    cells_map
-                        .entry(*cell)
-                        .or_insert_with(RoaringBitmap::new)
-                        .insert(item);
-                }
-                for cell in belly_vec {
-                    belly_map
-                        .entry(*cell)
-                        .or_insert_with(RoaringBitmap::new)
-                        .insert(item);
-                }
-                atomic.fetch_add(1, Ordering::Relaxed);
-                Ok(())
-            })?;
+            let shape =
+                frozen_items.get(item).ok_or_else(|| Error::InternalDocIdMissing(item, pos!()))?;
+            Self::explode_level_zero_geo(item, shape, cells_vec, belly_vec)?;
+            for cell in cells_vec {
+                cells_map.entry(*cell).or_insert_with(RoaringBitmap::new).insert(item);
+            }
+            for cell in belly_vec {
+                belly_map.entry(*cell).or_insert_with(RoaringBitmap::new).insert(item);
+            }
+            atomic.fetch_add(1, Ordering::Relaxed);
+            Ok(())
+        })?;
         progress.update(InsertItemsAtLevelZeroSteps::MergeCellsMap);
         let (to_insert, belly) = tls_maps
             .into_iter()
             .par_bridge()
             .map(|refcell| refcell.into_inner())
-            .reduce(
-                Default::default,
-                |(mut l_insert, mut l_belly), (r_insert, r_belly)| {
-                    for (k, v) in r_insert {
-                        *l_insert.entry(k).or_default() |= v;
-                    }
-                    for (k, v) in r_belly {
-                        *l_belly.entry(k).or_default() |= v;
-                    }
-                    (l_insert, l_belly)
-                },
-            );
+            .reduce(Default::default, |(mut l_insert, mut l_belly), (r_insert, r_belly)| {
+                for (k, v) in r_insert {
+                    *l_insert.entry(k).or_default() |= v;
+                }
+                for (k, v) in r_belly {
+                    *l_belly.entry(k).or_default() |= v;
+                }
+                (l_insert, l_belly)
+            });
         progress.update(InsertItemsAtLevelZeroSteps::WriteCellsToDatabase);
         let (atomic, step) = AtomicCellStep::new(to_insert.len() as u64 + belly.len() as u64);
         progress.update(step);
@@ -293,10 +293,7 @@ impl<'e> Cellulite<'e> {
             if cancel() {
                 return Err(Error::BuildCanceled);
             }
-            let mut bitmap = self
-                .cell_db()
-                .get(wtxn, &Key::Cell(cell))?
-                .unwrap_or_default();
+            let mut bitmap = self.cell_db().get(wtxn, &Key::Cell(cell))?.unwrap_or_default();
             bitmap |= items;
             self.cell_db().put(wtxn, &Key::Cell(cell), &bitmap)?;
             atomic.fetch_add(1, Ordering::Relaxed);
@@ -305,10 +302,7 @@ impl<'e> Cellulite<'e> {
             if cancel() {
                 return Err(Error::BuildCanceled);
             }
-            let mut bitmap = self
-                .cell_db()
-                .get(wtxn, &Key::Belly(cell))?
-                .unwrap_or_default();
+            let mut bitmap = self.cell_db().get(wtxn, &Key::Belly(cell))?.unwrap_or_default();
             bitmap |= items;
             self.cell_db().put(wtxn, &Key::Belly(cell), &bitmap)?;
             atomic.fetch_add(1, Ordering::Relaxed);
@@ -326,16 +320,13 @@ impl<'e> Cellulite<'e> {
     ) -> Result<()> {
         match shape {
             Zerometry::Point(point) => {
-                let cell = LatLng::new(point.lat(), point.lng())
-                    .unwrap()
-                    .to_cell(Resolution::Zero);
+                let cell = LatLng::new(point.lat(), point.lng()).unwrap().to_cell(Resolution::Zero);
                 cells.push(cell);
             }
             Zerometry::MultiPoints(multi_point) => {
                 for point in multi_point.points() {
-                    let cell = LatLng::new(point.lat(), point.lng())
-                        .unwrap()
-                        .to_cell(Resolution::Zero);
+                    let cell =
+                        LatLng::new(point.lat(), point.lng()).unwrap().to_cell(Resolution::Zero);
                     cells.push(cell);
                 }
             }
@@ -432,7 +423,7 @@ impl<'e> Cellulite<'e> {
         items_in_current_cell: RoaringBitmap,
         items_to_insert: RoaringBitmap,
         parent_cell: CellIndex,
-        frozen_items: &FrozenItems<'static>,
+        frozen_items: &FrozenItems,
     ) -> Result<()> {
         // 1. If we cannot increase the resolution, we are done
         let Some(children_cells) = get_children_cells(parent_cell)? else {
@@ -460,14 +451,11 @@ impl<'e> Cellulite<'e> {
                     },
                 );
                 if relation.strict_contains.unwrap_or_default() {
-                    let entry = to_insert_in_belly
-                        .entry(child_cell)
-                        .or_insert_with(RoaringBitmap::new);
+                    let entry =
+                        to_insert_in_belly.entry(child_cell).or_insert_with(RoaringBitmap::new);
                     entry.insert(item);
                 } else if relation.any_relation() {
-                    let entry = to_insert
-                        .entry(child_cell)
-                        .or_insert_with(RoaringBitmap::new);
+                    let entry = to_insert.entry(child_cell).or_insert_with(RoaringBitmap::new);
                     entry.insert(item);
                 }
             }
@@ -478,10 +466,7 @@ impl<'e> Cellulite<'e> {
             if cancel() {
                 return Err(Error::BuildCanceled);
             }
-            let mut bitmap = self
-                .cell_db()
-                .get(wtxn, &Key::Belly(cell))?
-                .unwrap_or_default();
+            let mut bitmap = self.cell_db().get(wtxn, &Key::Belly(cell))?.unwrap_or_default();
             bitmap |= items;
             self.cell_db().put(wtxn, &Key::Belly(cell), &bitmap)?;
         }
@@ -533,10 +518,8 @@ impl<'e> Cellulite<'e> {
                     }
                 }
 
-                let mut belly_cells = self
-                    .cell_db()
-                    .get(wtxn, &Key::Belly(cell))?
-                    .unwrap_or_default();
+                let mut belly_cells =
+                    self.cell_db().get(wtxn, &Key::Belly(cell))?.unwrap_or_default();
                 belly_cells |= belly_items;
                 self.cell_db().put(wtxn, &Key::Belly(cell), &belly_cells)?;
 
@@ -571,12 +554,25 @@ fn get_children_cells(cell: CellIndex) -> Result<Option<Vec<CellIndex>>, Error> 
     Ok(Some(center_child.grid_disk(2)))
 }
 
-struct FrozenItems<'a> {
-    items: IntMap<ItemId, Zerometry<'a>>,
+/// The items of the item database, copied out of the write transaction.
+struct FrozenItems {
+    /// Each item's bytes, starting on a `u64` word so they are 64-bit aligned.
+    arena: Vec<u64>,
+    /// Item → (first word in `arena`, length in bytes).
+    spans: IntMap<ItemId, (usize, usize)>,
 }
 
-impl<'a> FrozenItems<'a> {
-    pub fn get(&self, item: u32) -> Option<Zerometry<'a>> {
-        self.items.get(item).copied()
+impl FrozenItems {
+    fn decode(&self, start: usize, len: usize) -> std::io::Result<Zerometry<'_>> {
+        let bytes = &bytemuck::cast_slice::<u64, u8>(&self.arena[start..])[..len];
+        // SAFETY: the bytes are a copy of a value `ZerometryCodec` wrote with
+        // `write_from_geometry`, and they start a `u64` word of the arena.
+        unsafe { Zerometry::from_bytes(bytes) }
+    }
+
+    pub fn get(&self, item: u32) -> Option<Zerometry<'_>> {
+        let &(start, len) = self.spans.get(item)?;
+        // Every span decoded once in `retrieve_frozen_items`.
+        self.decode(start, len).ok()
     }
 }

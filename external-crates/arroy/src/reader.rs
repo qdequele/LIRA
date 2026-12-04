@@ -5,7 +5,7 @@ use std::marker;
 use std::num::NonZeroUsize;
 
 use heed::types::DecodeIgnore;
-use heed::RoTxn;
+use heed::TxnRead;
 use ordered_float::OrderedFloat;
 use roaring::RoaringBitmap;
 
@@ -40,7 +40,7 @@ impl<'a, D: Distance> QueryBuilder<'a, D> {
     /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
     /// reader.nns(20).by_item(&rtxn, 5);
     /// ```
-    pub fn by_item(&self, rtxn: &RoTxn, item: ItemId) -> Result<Option<Vec<(ItemId, f32)>>> {
+    pub fn by_item(&self, rtxn: &impl TxnRead, item: ItemId) -> Result<Option<Vec<(ItemId, f32)>>> {
         match item_leaf(self.reader.database, self.reader.index, rtxn, item)? {
             Some(leaf) => self.reader.nns_by_leaf(rtxn, &leaf, self).map(Some),
             None => Ok(None),
@@ -58,7 +58,7 @@ impl<'a, D: Distance> QueryBuilder<'a, D> {
     /// # let (reader, rtxn): (Reader<Euclidean>, heed::RoTxn) = todo!();
     /// reader.nns(20).by_vector(&rtxn, &[1.25854, -0.75598, 0.58524]);
     /// ```
-    pub fn by_vector(&self, rtxn: &RoTxn, vector: &'a [f32]) -> Result<Vec<(ItemId, f32)>> {
+    pub fn by_vector(&self, rtxn: &impl TxnRead, vector: &'a [f32]) -> Result<Vec<(ItemId, f32)>> {
         if vector.len() != self.reader.dimensions() {
             return Err(Error::InvalidVecDimension {
                 expected: self.reader.dimensions(),
@@ -134,7 +134,7 @@ pub struct Reader<'t, D: Distance> {
 impl<'t, D: Distance> Reader<'t, D> {
     /// Returns a reader over the database with the specified [`Distance`] type.
     pub fn open(
-        rtxn: &'t RoTxn,
+        rtxn: &'t impl TxnRead,
         index: u16,
         database: Database<'static, D>,
     ) -> Result<Reader<'t, D>> {
@@ -196,9 +196,9 @@ impl<'t, D: Distance> Reader<'t, D> {
     }
 
     /// Returns the stats of the trees of this database.
-    pub fn stats(&self, rtxn: &RoTxn) -> Result<Stats> {
+    pub fn stats(&self, rtxn: &impl TxnRead) -> Result<Stats> {
         fn recursive_depth<D: Distance>(
-            rtxn: &RoTxn,
+            rtxn: &impl TxnRead,
             database: Database<D>,
             index: u16,
             node_id: NodeId,
@@ -236,12 +236,12 @@ impl<'t, D: Distance> Reader<'t, D> {
     }
 
     /// Returns the number of nodes in the index. Useful to run an exhaustive search.
-    pub fn n_nodes(&self, rtxn: &'t RoTxn) -> Result<Option<NonZeroUsize>> {
+    pub fn n_nodes(&self, rtxn: &'t impl TxnRead) -> Result<Option<NonZeroUsize>> {
         Ok(NonZeroUsize::new(self.database.len(rtxn)? as usize))
     }
 
     /// Returns the vector for item `i` that was previously added.
-    pub fn item_vector(&self, rtxn: &'t RoTxn, item: ItemId) -> Result<Option<Vec<f32>>> {
+    pub fn item_vector(&self, rtxn: &'t impl TxnRead, item: ItemId) -> Result<Option<Vec<f32>>> {
         Ok(item_leaf(self.database, self.index, rtxn, item)?.map(|leaf| {
             let mut vec = leaf.vector.to_vec();
             vec.truncate(self.dimensions());
@@ -250,12 +250,12 @@ impl<'t, D: Distance> Reader<'t, D> {
     }
 
     /// Returns `true` if the index is empty.
-    pub fn is_empty(&self, rtxn: &RoTxn) -> Result<bool> {
+    pub fn is_empty(&self, rtxn: &impl TxnRead) -> Result<bool> {
         self.iter(rtxn).map(|mut iter| iter.next().is_none())
     }
 
     /// Returns `true` if the database contains the given item.
-    pub fn contains_item(&self, rtxn: &RoTxn, item: ItemId) -> Result<bool> {
+    pub fn contains_item(&self, rtxn: &impl TxnRead, item: ItemId) -> Result<bool> {
         self.database
             .remap_data_type::<DecodeIgnore>()
             .get(rtxn, &Key::item(self.index, item))
@@ -264,7 +264,7 @@ impl<'t, D: Distance> Reader<'t, D> {
     }
 
     /// Returns an iterator over the items vector.
-    pub fn iter(&self, rtxn: &'t RoTxn) -> Result<ItemIter<'t, D>> {
+    pub fn iter(&self, rtxn: &'t impl TxnRead) -> Result<ItemIter<'t, D>> {
         Ok(ItemIter {
             inner: self
                 .database
@@ -283,7 +283,7 @@ impl<'t, D: Distance> Reader<'t, D> {
 
     fn nns_by_leaf(
         &self,
-        rtxn: &'t RoTxn,
+        rtxn: &'t impl TxnRead,
         query_leaf: &Leaf<D>,
         opt: &QueryBuilder<D>,
     ) -> Result<Vec<(ItemId, f32)>> {
@@ -386,7 +386,7 @@ impl<'t, D: Distance> Reader<'t, D> {
     /// Write the internal arroy graph in dot format into the provided writer.
     pub fn plot_internals_tree_nodes(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         mut writer: impl std::io::Write,
     ) -> Result<()> {
         writeln!(writer, "digraph {{")?;
@@ -450,7 +450,7 @@ impl<'t, D: Distance> Reader<'t, D> {
     /// Return the number of nodes in a node.
     fn nb_sub_nodes(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         node_id: NodeId,
         cache: &mut std::collections::HashMap<NodeId, u64>,
     ) -> Result<u64> {
@@ -478,7 +478,7 @@ impl<'t, D: Distance> Reader<'t, D> {
     /// - No tree shares the same tree node.
     /// - We're effectively working with trees and not graphs (i.e., an item or tree node cannot be linked twice in the tree)
     #[cfg(any(test, feature = "assert-reader-validity"))]
-    pub fn assert_validity(&self, rtxn: &RoTxn) -> Result<()> {
+    pub fn assert_validity(&self, rtxn: &impl TxnRead) -> Result<()> {
         // First, get all the items
         let mut item_ids = RoaringBitmap::new();
         for result in self
@@ -521,7 +521,7 @@ impl<'t, D: Distance> Reader<'t, D> {
     #[cfg(any(test, feature = "assert-reader-validity"))]
     fn gather_items_and_tree_ids(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         node_id: NodeId,
     ) -> Result<(RoaringBitmap, RoaringBitmap)> {
         match self.database.get(rtxn, &Key::new(self.index, node_id))?.unwrap() {
@@ -558,7 +558,7 @@ impl<'t, D: Distance> Reader<'t, D> {
 pub fn item_leaf<'a, D: Distance>(
     database: Database<D>,
     index: u16,
-    rtxn: &'a RoTxn,
+    rtxn: &'a impl TxnRead,
     item: ItemId,
 ) -> Result<Option<Leaf<'a, D>>> {
     match database.get(rtxn, &Key::item(index, item))? {

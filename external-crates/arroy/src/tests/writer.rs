@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use heed::{CommitOrAbort, EnvOpenOptions};
+use heed::EnvOpenOptions;
 use insta::assert_snapshot;
 use rand::seq::SliceRandom;
 use rand::RngExt as _;
@@ -17,13 +17,9 @@ fn clear_small_database() {
     let env =
         unsafe { EnvOpenOptions::new().map_size(200 * 1024 * 1024).open(dir.path()) }.unwrap();
 
-    let wtxn = env.write_txn().unwrap();
-    let database: Database<DotProduct> = env
-        .create_databases_and_commit(wtxn, |dbo, wtxn| -> heed::Result<_> {
-            dbo.create_database(wtxn, None).map(CommitOrAbort::<_, ()>::Commit)
-        })
-        .unwrap()
-        .unwrap_commit();
+    let mut wtxn = env.write_txn().unwrap();
+    let database: Database<DotProduct> = heed::Database::create(&env, &mut wtxn, None).unwrap();
+    wtxn.commit().unwrap();
 
     let mut wtxn = env.write_txn().unwrap();
     let zero_writer = Writer::new(database, 0, 3);

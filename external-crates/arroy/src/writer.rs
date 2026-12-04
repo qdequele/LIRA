@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 use heed::types::{Bytes, DecodeIgnore, Unit};
-use heed::{MdbError, PutFlags, RoTxn, RwTxn};
+use heed::{MdbError, PutFlags, RwTxn, TxnRead};
 use rand::{Rng, SeedableRng};
 use rayon::iter::repeat_n;
 use rayon::prelude::*;
@@ -299,11 +299,11 @@ impl<D: Distance> Writer<D> {
                         });
                     }
                 }
-                Ok((Key { .. }, _)) | Err(heed::Error::Decoding(_)) => unsafe {
+                Ok((Key { .. }, _)) | Err(heed::Error::Decoding(_)) => {
                     // Every other entry that fails to decode can be considered as something
                     // else than an item, is useless for the conversion and is deleted.
                     iter.del_current()?;
-                },
+                }
                 // If there is another error (lmdb...), it is returned.
                 Err(e) => return Err(e.into()),
             }
@@ -341,14 +341,11 @@ impl<D: Distance> Writer<D> {
                         let vector = vector.to_vec();
                         let vector = UnalignedVector::from_vec(vector);
                         let new_leaf = Node::Leaf(Leaf { header: ND::new_header(&vector), vector });
-                        unsafe {
-                            // safety: We do not keep a reference to the current value, we own it.
-                            cursor.put_current_with_options::<NodeCodec<ND>>(
-                                PutFlags::empty(),
-                                &item_id,
-                                &new_leaf,
-                            )?
-                        };
+                        cursor.put_current_with_options::<NodeCodec<ND>>(
+                            PutFlags::EMPTY,
+                            &item_id,
+                            &new_leaf,
+                        )?;
                     }
                     Node::Descendants(_) | Node::SplitPlaneNormal(_) => panic!(),
                 }
@@ -368,7 +365,7 @@ impl<D: Distance> Writer<D> {
     }
 
     /// Returns an `Option`al vector previous stored in this database.
-    pub fn item_vector(&self, rtxn: &RoTxn, item: ItemId) -> Result<Option<Vec<f32>>> {
+    pub fn item_vector(&self, rtxn: &impl TxnRead, item: ItemId) -> Result<Option<Vec<f32>>> {
         Ok(item_leaf(self.database, self.index, rtxn, item)?.map(|leaf| {
             let mut vec = leaf.vector.to_vec();
             vec.truncate(self.dimensions);
@@ -377,12 +374,12 @@ impl<D: Distance> Writer<D> {
     }
 
     /// Returns `true` if the index is empty.
-    pub fn is_empty(&self, rtxn: &RoTxn) -> Result<bool> {
+    pub fn is_empty(&self, rtxn: &impl TxnRead) -> Result<bool> {
         self.iter(rtxn).map(|mut iter| iter.next().is_none())
     }
 
     /// Returns `true` if the index needs to be built before being able to read in it.
-    pub fn need_build(&self, rtxn: &RoTxn) -> Result<bool> {
+    pub fn need_build(&self, rtxn: &impl TxnRead) -> Result<bool> {
         Ok(self
             .database
             .remap_types::<PrefixCodec, DecodeIgnore>()
@@ -398,7 +395,7 @@ impl<D: Distance> Writer<D> {
     }
 
     /// Returns `true` if the database contains the given item.
-    pub fn contains_item(&self, rtxn: &RoTxn, item: ItemId) -> Result<bool> {
+    pub fn contains_item(&self, rtxn: &impl TxnRead, item: ItemId) -> Result<bool> {
         self.database
             .remap_data_type::<DecodeIgnore>()
             .get(rtxn, &Key::item(self.index, item))
@@ -407,7 +404,7 @@ impl<D: Distance> Writer<D> {
     }
 
     /// Returns an iterator over the items vector.
-    pub fn iter<'t>(&self, rtxn: &'t RoTxn) -> Result<ItemIter<'t, D>> {
+    pub fn iter<'t>(&self, rtxn: &'t impl TxnRead) -> Result<ItemIter<'t, D>> {
         Ok(ItemIter {
             inner: self
                 .database
@@ -485,14 +482,13 @@ impl<D: Distance> Writer<D> {
             .remap_types::<DecodeIgnore, DecodeIgnore>();
 
         while let Some((_id, _node)) = cursor.next().transpose()? {
-            // safety: we don't have any reference to the database
-            unsafe { cursor.del_current() }?;
+            cursor.del_current()?;
         }
 
         Ok(())
     }
 
-    fn used_tree_node(&self, rtxn: &RoTxn) -> Result<RoaringBitmap> {
+    fn used_tree_node(&self, rtxn: &impl TxnRead) -> Result<RoaringBitmap> {
         Ok(self
             .database
             .remap_key_type::<PrefixCodec>()
@@ -579,10 +575,7 @@ impl<D: Distance> Writer<D> {
                 .prefix_iter_mut(wtxn, &Prefix::updated(self.index))?
                 .remap_key_type::<KeyCodec>();
             while updated_iter.next().transpose()?.is_some() {
-                // Safe because we don't hold any reference to the database currently
-                unsafe {
-                    updated_iter.del_current()?;
-                }
+                updated_iter.del_current()?;
             }
             drop(updated_iter);
 
@@ -624,10 +617,7 @@ impl<D: Distance> Writer<D> {
             .remap_key_type::<KeyCodec>();
         while let Some((key, _)) = updated_iter.next().transpose()? {
             updated_items.try_push(key.node.item).expect("The keys should be sorted by LMDB");
-            // Safe because we don't hold any reference to the database currently
-            unsafe {
-                updated_iter.del_current()?;
-            }
+            updated_iter.del_current()?;
         }
         drop(updated_iter);
 
@@ -1295,8 +1285,7 @@ fn clear_tree_nodes<D: Distance>(
         .prefix_iter_mut(wtxn, &Prefix::tree(index))?
         .remap_key_type::<DecodeIgnore>();
     while let Some((_id, _node)) = cursor.next().transpose()? {
-        // safety: we keep no reference into the database between operations
-        unsafe { cursor.del_current()? };
+        cursor.del_current()?;
     }
 
     Ok(())

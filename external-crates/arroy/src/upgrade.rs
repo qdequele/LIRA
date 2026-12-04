@@ -2,7 +2,7 @@
 
 use heed::{
     types::{Bytes, LazyDecode, Unit},
-    RoTxn, RwTxn,
+    RwTxn, TxnRead,
 };
 
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
 
 /// Upgrade a cosine-based arroy database from v0.4 to v0.5 without rebuilding the trees.
 pub fn cosine_from_0_4_to_0_5(
-    rtxn: &RoTxn,
+    rtxn: &impl TxnRead,
     read_database: Database<Cosine>,
     wtxn: &mut RwTxn,
     write_database: Database<Cosine>,
@@ -123,7 +123,7 @@ pub fn cosine_from_0_4_to_0_5(
 
 /// Upgrade an arroy database from v0.5 to v0.6 without rebuilding the trees.
 pub fn from_0_5_to_0_6<C: Distance>(
-    rtxn: &RoTxn,
+    rtxn: &impl TxnRead,
     read_database: Database<C>,
     wtxn: &mut RwTxn,
     write_database: Database<C>,

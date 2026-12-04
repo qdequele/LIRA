@@ -6,7 +6,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 
 use heed::types::Bytes;
-use heed::{BytesDecode, BytesEncode, RoTxn};
+use heed::{BytesDecode, BytesEncode, TxnRead};
 use memmap2::Mmap;
 use nohash::{BuildNoHashHasher, IntMap};
 use rand::seq::index;
@@ -190,7 +190,7 @@ impl<'t, D: Distance> ImmutableLeafs<'t, D> {
     /// Creates the structure by fetching all the leaf pointers
     /// and keeping the transaction making the pointers valid.
     pub fn new(
-        rtxn: &'t RoTxn,
+        rtxn: &'t impl TxnRead,
         database: Database<D>,
         index: u16,
         nb_leafs: u64,
@@ -405,7 +405,7 @@ impl<'t, D: Distance> ImmutableTrees<'t, D> {
     /// Creates the structure by fetching all the root pointers
     /// and keeping the transaction making the pointers valid.
     pub fn new(
-        rtxn: &'t RoTxn,
+        rtxn: &'t impl TxnRead,
         database: Database<D>,
         index: u16,
         nb_trees: u64,

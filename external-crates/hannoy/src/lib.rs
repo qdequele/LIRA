@@ -19,7 +19,7 @@
 //!
 //! ```rust
 //! use hannoy::{distances::Cosine, Database, Reader, Result, Writer};
-//! use heed::{EnvOpenOptions, CommitOrAbort};
+//! use heed::EnvOpenOptions;
 //! use rand::{rngs::StdRng, SeedableRng};
 //!
 //! fn main() -> Result<()> {
@@ -33,10 +33,9 @@
 //!     }
 //!     .unwrap();
 //!
-//!     let wtxn = env.write_txn().unwrap();
-//!     let db: Database<Cosine> = env.create_databases_and_commit(wtxn, |dbo, wtxn| -> heed::Result<_> {
-//!         dbo.create_database(wtxn, None).map(CommitOrAbort::<_, ()>::Commit)
-//!     })?.unwrap_commit();
+//!     let mut wtxn = env.write_txn()?;
+//!     let db: Database<Cosine> = heed::Database::create(&env, &mut wtxn, None)?;
+//!     wtxn.commit()?;
 //!     let writer: Writer<Cosine> = Writer::new(db, 0, DIM);
 //!
 //!     let mut wtxn = env.write_txn().unwrap();
@@ -96,7 +95,6 @@ mod tests;
 mod ordered_float;
 mod unaligned_vector;
 
-
 pub use distance::Distance;
 pub use error::Error;
 use key::{Key, Prefix, PrefixCodec};
@@ -129,7 +127,11 @@ pub mod distances {
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// The database required by hannoy for reading or writing operations.
-pub type Database<'t, D> = heed::Database<'t, internals::KeyCodec, NodeCodec<D>>;
+///
+/// ZeroDB port: `zerodb_typed::Database` has no lifetime (ADR-0049). The
+/// alias keeps an unused `'t` so that code naming `Database<'t, D>` (hannoy,
+/// and milli's `hannoy::Database<'static, _>`) compiles unchanged.
+pub type Database<'t, D> = heed::Database<internals::KeyCodec, NodeCodec<D>>;
 
 /// An identifier for the items stored in the database.
 pub type ItemId = u32;

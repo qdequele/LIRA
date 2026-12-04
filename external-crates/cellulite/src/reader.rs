@@ -5,14 +5,14 @@ use h3o::{
     CellIndex, Resolution,
     geom::{ContainmentMode, TilerBuilder},
 };
-use heed::RoTxn;
+use heed::TxnRead;
 use roaring::RoaringBitmap;
 use zerometry::RelationBetweenShapes;
 
 use crate::{Cellulite, Result};
 
-impl Cellulite<'_> {
-    pub fn in_shape(&self, rtxn: &RoTxn, polygon: &Polygon) -> Result<RoaringBitmap> {
+impl Cellulite {
+    pub fn in_shape(&self, rtxn: &impl TxnRead, polygon: &Polygon) -> Result<RoaringBitmap> {
         self.in_shape_with_inspector(rtxn, polygon, &mut |_| ())
     }
 
@@ -27,7 +27,7 @@ impl Cellulite<'_> {
     //   - Otherwise, increase the precision and iterate on the range of cells => repeat step 2
     pub fn in_shape_with_inspector(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         polygon: &Polygon,
         mut inspector: impl FnMut((FilteringStep, CellIndex)),
     ) -> Result<RoaringBitmap> {
@@ -35,9 +35,8 @@ impl Cellulite<'_> {
         const BECOME_TOO_LARGE: usize = 60;
 
         let polygon = Haversine.densify(polygon, 1_000.0);
-        let mut tiler = TilerBuilder::new(Resolution::Zero)
-            .containment_mode(ContainmentMode::Covers)
-            .build();
+        let mut tiler =
+            TilerBuilder::new(Resolution::Zero).containment_mode(ContainmentMode::Covers).build();
         tiler.add(polygon.clone())?;
 
         let mut ret = RoaringBitmap::new();
@@ -143,7 +142,7 @@ impl Cellulite<'_> {
     /// See also [`in_circle_with_params`] for a more advanced version of this function.
     pub fn in_circle(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         center: Point,
         radius: f64,
         resolution: usize,
@@ -156,7 +155,7 @@ impl Cellulite<'_> {
     /// The resolution parameter controls the number of points used to approximate the circle.
     pub fn in_circle_with_inspector<Measure: Destination<f64>>(
         &self,
-        rtxn: &RoTxn,
+        rtxn: &impl TxnRead,
         center: Point,
         radius: f64,
         resolution: usize,

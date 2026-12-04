@@ -1,4 +1,4 @@
-use heed::RoTxn;
+use heed::TxnRead;
 
 use crate::distance::Distance;
 use crate::internals::KeyCodec;
@@ -17,7 +17,7 @@ impl<'t, D: Distance> ItemIter<'t, D> {
         database: Database<D>,
         index: u16,
         dimensions: usize,
-        rtxn: &'t RoTxn,
+        rtxn: &'t impl TxnRead,
     ) -> heed::Result<Self> {
         Ok(ItemIter {
             inner: database

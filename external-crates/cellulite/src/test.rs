@@ -3,21 +3,21 @@ use std::ops::Deref;
 use geo::{GeometryCollection, point, polygon};
 use geojson::{FeatureCollection, GeoJson};
 use h3o::LatLng;
-use heed::{CommitOrAbort, Env, EnvOpenOptions, RoTxn, WithTls};
+use heed::{Env, EnvOpenOptions, TxnRead};
 use steppe::NoProgress;
 use tempfile::TempDir;
 
 use crate::{Cellulite, Key};
 
 pub struct DatabaseHandle {
-    pub env: Env<WithTls>,
-    pub database: Cellulite<'static>,
+    pub env: Env,
+    pub database: Cellulite,
     #[allow(unused)]
     pub tempdir: TempDir,
 }
 
 impl Deref for DatabaseHandle {
-    type Target = Cellulite<'static>;
+    type Target = Cellulite;
 
     fn deref(&self) -> &Self::Target {
         &self.database
@@ -25,13 +25,10 @@ impl Deref for DatabaseHandle {
 }
 
 impl DatabaseHandle {
-    fn snap(&self, rtxn: &RoTxn) -> String {
+    fn snap(&self, rtxn: &impl TxnRead) -> String {
         let mut s = String::new();
 
-        s.push_str(&format!(
-            "# Version: {}\n",
-            self.database.get_version(rtxn).unwrap()
-        ));
+        s.push_str(&format!("# Version: {}\n", self.database.get_version(rtxn).unwrap()));
         s.push_str("# Items\n");
         let iter = self.database.item.iter(rtxn).unwrap();
         for ret in iter {
@@ -82,19 +79,11 @@ fn create_database() -> DatabaseHandle {
             .open(dir.path())
     }
     .unwrap();
-    let wtxn = env.write_txn().unwrap();
-    let cellulite = env
-        .create_databases_and_commit(wtxn, |dbo, wtxn| {
-            let cellulite = Cellulite::create_from_dbo(dbo, wtxn, "cellulite").unwrap();
-            Ok(CommitOrAbort::<_, ()>::Commit(cellulite))
-        })
-        .unwrap()
-        .unwrap_commit();
-    DatabaseHandle {
-        env,
-        database: cellulite,
-        tempdir: dir,
-    }
+    let mut wtxn = env.write_txn().unwrap();
+    // ZeroDB port: no `create_databases_and_commit`; create, then commit.
+    let cellulite = Cellulite::create_from_dbo(&env, &mut wtxn, "cellulite").unwrap();
+    wtxn.commit().unwrap();
+    DatabaseHandle { env, database: cellulite, tempdir: dir }
 }
 
 #[test]
@@ -102,9 +91,7 @@ fn basic_write() {
     let mut db = create_database();
     let mut wtxn = db.env.write_txn().unwrap();
     db.database.threshold = 3;
-    let point = GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![
-        0.0, 0.0,
-    ])));
+    let point = GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![0.0, 0.0])));
     db.add(&mut wtxn, 0, &point).unwrap();
 
     insta::assert_snapshot!(db.snap(&wtxn), @r###"
@@ -125,13 +112,9 @@ fn basic_write() {
     # Belly Cells
     "###);
 
-    let point = GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![
-        0.0, 1.0,
-    ])));
+    let point = GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![0.0, 1.0])));
     db.add(&mut wtxn, 1, &point).unwrap();
-    let point = GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![
-        0.0, 2.0,
-    ])));
+    let point = GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![0.0, 2.0])));
     db.add(&mut wtxn, 2, &point).unwrap();
 
     insta::assert_snapshot!(db.snap(&wtxn), @r###"
@@ -162,9 +145,7 @@ fn basic_write() {
     Cell { res: 1, center: (2.0979, 0.4995) }: RoaringBitmap<[]>
     "###);
 
-    let point = GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![
-        0.0, 3.0,
-    ])));
+    let point = GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![0.0, 3.0])));
     db.add(&mut wtxn, 3, &point).unwrap();
     db.build(&mut wtxn, &|| false, &NoProgress).unwrap();
 
@@ -256,13 +237,11 @@ fn query_points_on_transmeridian_cell() {
     // in two different function.
 
     // The lake is a transmeridian cell at res0 but not at res1
-    let lake = GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![
-        -172.36201, 64.42921,
-    ])));
+    let lake =
+        GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![-172.36201, 64.42921])));
     // The airport is a transmeridian cell at res0 and res1
-    let airport = GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![
-        -173.23841, 64.37949,
-    ])));
+    let airport =
+        GeoJson::from(geojson::Geometry::new(geojson::Value::Point(vec![-173.23841, 64.37949])));
     let contains_lake =
         polygon![(x: -172.37, y: 64.420), (x: -172.17, y: 64.420), (x: -172.17, y: 64.69)];
     let contains_airport =
@@ -325,14 +304,9 @@ fn store_all_kind_of_collection() {
         geojson::Value::Point(vec![6.0197316417968105, 49.63676497357687]),
     )]);
     let geometry = geojson::Geometry::new(geometry_collection.clone());
-    let feature = geojson::Feature {
-        geometry: Some(geometry.clone()),
-        ..Default::default()
-    };
-    let feature_collection = geojson::FeatureCollection {
-        features: vec![feature.clone()],
-        ..Default::default()
-    };
+    let feature = geojson::Feature { geometry: Some(geometry.clone()), ..Default::default() };
+    let feature_collection =
+        geojson::FeatureCollection { features: vec![feature.clone()], ..Default::default() };
     db.add(&mut wtxn, 0, &geometry.into()).unwrap();
     db.add(&mut wtxn, 1, &feature.into()).unwrap();
     db.add(&mut wtxn, 2, &feature_collection.into()).unwrap();
@@ -395,9 +369,7 @@ fn write_polygon_with_belly_cells_at_res0() {
     let mut wtxn = cellulite.env.write_txn().unwrap();
     cellulite.database.threshold = 2;
     let point = GeometryCollection::from(point! { x:-10.38791, y: 51.68380 });
-    cellulite
-        .add(&mut wtxn, 0, &FeatureCollection::from(&point).into())
-        .unwrap();
+    cellulite.add(&mut wtxn, 0, &FeatureCollection::from(&point).into()).unwrap();
     let shape = GeoJson::from(geojson::Geometry::new(geojson::Value::from(&polygon![
          (x: -36.80442428588867, y: 59.85004425048828),
          (x: -8.567954063415527, y: 65.76936340332031),
@@ -444,9 +416,7 @@ fn write_polygon_with_belly_cells_at_res1() {
     let mut wtxn = cellulite.env.write_txn().unwrap();
     cellulite.database.threshold = 2;
     let point = GeometryCollection::from(point! { x:-10.89288, y: 52.91525 });
-    cellulite
-        .add(&mut wtxn, 0, &FeatureCollection::from(&point).into())
-        .unwrap();
+    cellulite.add(&mut wtxn, 0, &FeatureCollection::from(&point).into()).unwrap();
     let shape = GeoJson::from(geojson::Geometry::new(geojson::Value::from(&polygon![
         (x: -22.350751876831055, y: 54.04570388793945),
         (x: -14.230262756347656, y: 57.86238098144531),
@@ -528,3 +498,71 @@ fn basic_nearest() {
         "###);
 }
 */
+
+/// ZeroDB port: a build whose write transaction spills dirty pages.
+///
+/// Upstream kept the items borrowed from the write transaction while it
+/// wrote the cells (a transmute to `'static`). Past the dirty limit ZeroDB
+/// spills dirty pages of every database and reuses their frames, so those
+/// borrows could dangle. With the items copied out, a spilling build must
+/// give the same answers as one that does not spill.
+#[test]
+fn build_that_spills_matches_one_that_does_not() {
+    fn run(max_dirty_bytes: Option<usize>) -> (u64, Vec<::roaring::RoaringBitmap>, String) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut options = EnvOpenOptions::new();
+        options.map_size(1024 * 1024 * 1024).max_dbs(Cellulite::nb_dbs());
+        if let Some(bytes) = max_dirty_bytes {
+            options.max_dirty_bytes(bytes);
+        }
+        let env = unsafe { options.open(dir.path()) }.unwrap();
+        let mut wtxn = env.write_txn().unwrap();
+        let cellulite = Cellulite::create_from_dbo(&env, &mut wtxn, "cellulite").unwrap();
+        // Polygons on a grid: many items and cells, all in one transaction.
+        let mut id = 0;
+        for i in 0..60 {
+            for j in 0..60 {
+                let (x, y) = (-30.0 + i as f64, -30.0 + j as f64);
+                let ring = vec![
+                    vec![x, y],
+                    vec![x + 0.5, y],
+                    vec![x + 0.5, y + 0.5],
+                    vec![x, y + 0.5],
+                    vec![x, y],
+                ];
+                let geo = GeoJson::Geometry(geojson::Value::Polygon(vec![ring]).into());
+                cellulite.add(&mut wtxn, id, &geo).unwrap();
+                id += 1;
+            }
+        }
+        cellulite.build(&mut wtxn, &|| false, &NoProgress).unwrap();
+        let spills = wtxn.spill_count();
+        let queries = [
+            polygon![(x: -5.0, y: -5.0), (x: 5.0, y: -5.0), (x: 5.0, y: 5.0), (x: -5.0, y: 5.0)],
+            polygon![(x: 10.2, y: 10.2), (x: 10.4, y: 10.2), (x: 10.4, y: 10.4), (x: 10.2, y: 10.4)],
+            polygon![(x: -40.0, y: -40.0), (x: 40.0, y: -40.0), (x: 40.0, y: 40.0), (x: -40.0, y: 40.0)],
+        ];
+        let answers = queries.iter().map(|q| cellulite.in_shape(&wtxn, q).unwrap()).collect();
+        let stats = format!("{:?}", cellulite.stats(&wtxn).unwrap());
+        wtxn.commit().unwrap();
+        (spills, answers, stats)
+    }
+
+    let (spills_unbounded, unbounded, unbounded_stats) = run(None);
+    // ZeroDB's smallest dirty limit: 128 pages.
+    let (spills_bounded, bounded, bounded_stats) = run(Some(0));
+    assert_eq!(spills_unbounded, 0);
+    assert!(spills_bounded > 0, "the bounded build must spill");
+    assert_eq!(bounded, unbounded);
+    assert_eq!(bounded_stats, unbounded_stats);
+    // The answers upstream cellulite 0.4.0 gives on heed 0.23 / LMDB for the
+    // same data (run in the port's notes, not in this crate).
+    assert_eq!(unbounded[0].len(), 103);
+    assert_eq!(unbounded[1].iter().collect::<Vec<_>>(), [2440]);
+    assert_eq!(unbounded[2].len(), 3596);
+    assert_eq!(
+        unbounded_stats,
+        "Stats { total_cells: 98, total_belly_cells: 0, total_items: 3600, \
+         cells_by_resolution: {Zero: 16, One: 82}, belly_cells_by_resolution: {} }"
+    );
+}

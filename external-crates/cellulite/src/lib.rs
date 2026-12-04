@@ -9,7 +9,7 @@ use geo::{Densify, Geometry, Haversine};
 use geojson::GeoJson;
 use h3o::{CellIndex, Resolution};
 use heed::{
-    DatabaseOpener, DatabaseStat, OnCommit, RoTxn, RwTxn, Unspecified,
+    DatabaseStat, Env, RwTxn, TxnRead, Unspecified,
     byteorder::BE,
     types::{Bytes, U32},
 };
@@ -30,10 +30,10 @@ mod test;
 pub use crate::error::Error;
 use crate::{roaring::RoaringBitmapCodec, zerometry::ZerometryCodec};
 
-pub type ItemDb<'t> = heed::Database<'t, ItemKeyCodec, ZerometryCodec>;
-pub type CellDb<'t> = heed::Database<'t, CellKeyCodec, RoaringBitmapCodec>;
-pub type UpdateDb<'t> = heed::Database<'t, U32<BE>, UpdateType>;
-pub type MetadataDb<'t> = heed::Database<'t, MetadataKey, Unspecified>;
+pub type ItemDb = heed::Database<ItemKeyCodec, ZerometryCodec>;
+pub type CellDb = heed::Database<CellKeyCodec, RoaringBitmapCodec>;
+pub type UpdateDb = heed::Database<U32<BE>, UpdateType>;
+pub type MetadataDb = heed::Database<MetadataKey, Unspecified>;
 pub type ItemId = u32;
 
 steppe::make_enum_progress! {
@@ -54,40 +54,40 @@ type Result<O, E = Error> = std::result::Result<O, E>;
 
 /// The entry-point of the lib. It contains all the database required to write and read stuff.
 #[derive(Clone)]
-pub struct Cellulite<'e> {
+pub struct Cellulite {
     /// Links the item IDs with their Zerometry
-    pub(crate) item: ItemDb<'e>,
+    pub(crate) item: ItemDb,
     /// Links both the normal and belly `CellIndex` with a roaring bitmap of the items they contains.
-    pub(crate) cell: CellDb<'e>,
+    pub(crate) cell: CellDb,
     /// Temporary database holding the operation (addition or deletion) made on the items.
     /// It's in a temporary database so we can clear it quiclky.
-    pub(crate) update: UpdateDb<'e>,
+    pub(crate) update: UpdateDb,
     /// Contains all the metadata related to the database.
-    pub(crate) metadata: MetadataDb<'e>,
+    pub(crate) metadata: MetadataDb,
 
     /// After how many elements should we break a cell into sub-cells
     /// This is only available for the test and visualizing tools to use it.
     pub threshold: u64,
 }
 
-impl<'e> Cellulite<'e> {
+impl Cellulite {
     pub const fn nb_dbs() -> u32 {
         4
     }
 
-    pub fn item_db_stats(&self, rtxn: &RoTxn) -> heed::Result<DatabaseStat> {
+    pub fn item_db_stats(&self, rtxn: &impl TxnRead) -> heed::Result<DatabaseStat> {
         self.item.stat(rtxn)
     }
 
-    pub fn cell_db_stats(&self, rtxn: &RoTxn) -> heed::Result<DatabaseStat> {
+    pub fn cell_db_stats(&self, rtxn: &impl TxnRead) -> heed::Result<DatabaseStat> {
         self.cell.stat(rtxn)
     }
 
-    pub fn update_db_stats(&self, rtxn: &RoTxn) -> heed::Result<DatabaseStat> {
+    pub fn update_db_stats(&self, rtxn: &impl TxnRead) -> heed::Result<DatabaseStat> {
         self.update.stat(rtxn)
     }
 
-    pub fn metadata_db_stats(&self, rtxn: &RoTxn) -> heed::Result<DatabaseStat> {
+    pub fn metadata_db_stats(&self, rtxn: &impl TxnRead) -> heed::Result<DatabaseStat> {
         self.metadata.stat(rtxn)
     }
 
@@ -97,66 +97,35 @@ impl<'e> Cellulite<'e> {
 
     /// Create all the databases required for cellulite to work.
     /// The prefix lets you to hold multiple cellulite database in a single environment.
-    pub fn create_from_dbo<Tls>(
-        dbo: &DatabaseOpener<'e, Tls>,
-        wtxn: &mut RwTxn<'e>,
-        prefix: &str,
-    ) -> Result<Self> {
-        let item = dbo.create_database(wtxn, Some(&format!("{prefix}-item")))?;
-        let cell = dbo.create_database(wtxn, Some(&format!("{prefix}-cell")))?;
-        let update = dbo.create_database(wtxn, Some(&format!("{prefix}-update")))?;
-        let metadata = dbo.create_database(wtxn, Some(&format!("{prefix}-metadata")))?;
-        Ok(Self {
-            item,
-            cell,
-            update,
-            metadata,
-            threshold: Self::default_threshold(),
-        })
+    ///
+    /// ZeroDB port: takes the environment instead of heed's `DatabaseOpener`.
+    pub fn create_from_dbo(env: &Env, wtxn: &mut RwTxn, prefix: &str) -> Result<Self> {
+        let item = heed::Database::create(env, wtxn, Some(&format!("{prefix}-item")))?;
+        let cell = heed::Database::create(env, wtxn, Some(&format!("{prefix}-cell")))?;
+        let update = heed::Database::create(env, wtxn, Some(&format!("{prefix}-update")))?;
+        let metadata = heed::Database::create(env, wtxn, Some(&format!("{prefix}-metadata")))?;
+        Ok(Self { item, cell, update, metadata, threshold: Self::default_threshold() })
     }
 
     /// Open all the databases required for cellulite to work, return an error if any of the required database doesn't exists.
     /// The prefix lets you to hold multiple cellulite database in a single environment.
-    pub fn open_from_dbo<Tls>(
-        env: &DatabaseOpener<'e, Tls>,
-        rtxn: &RoTxn<'e>,
-        prefix: &str,
-    ) -> Result<Self> {
-        let item = env
-            .open_database(rtxn, Some(&format!("{prefix}-item")))?
+    ///
+    /// ZeroDB port: takes the environment instead of heed's `DatabaseOpener`.
+    pub fn open_from_dbo(env: &Env, rtxn: &impl TxnRead, prefix: &str) -> Result<Self> {
+        let item = heed::Database::open(env, rtxn, Some(&format!("{prefix}-item")))?
             .ok_or(Error::DatabaseDoesntExists)?;
-        let cell = env
-            .open_database(rtxn, Some(&format!("{prefix}-cell")))?
+        let cell = heed::Database::open(env, rtxn, Some(&format!("{prefix}-cell")))?
             .ok_or(Error::DatabaseDoesntExists)?;
-        let update = env
-            .open_database(rtxn, Some(&format!("{prefix}-update")))?
+        let update = heed::Database::open(env, rtxn, Some(&format!("{prefix}-update")))?
             .ok_or(Error::DatabaseDoesntExists)?;
-        let metadata = env
-            .open_database(rtxn, Some(&format!("{prefix}-metadata")))?
+        let metadata = heed::Database::open(env, rtxn, Some(&format!("{prefix}-metadata")))?
             .ok_or(Error::DatabaseDoesntExists)?;
-        Ok(Self {
-            item,
-            cell,
-            update,
-            metadata,
-            threshold: Self::default_threshold(),
-        })
+        Ok(Self { item, cell, update, metadata, threshold: Self::default_threshold() })
     }
 
     /// Create the cellulite struct from already opened databases.
-    pub fn from_dbs(
-        item: ItemDb<'e>,
-        cell: CellDb<'e>,
-        update: UpdateDb<'e>,
-        metadata: MetadataDb<'e>,
-    ) -> Self {
-        Self {
-            item,
-            cell,
-            update,
-            metadata,
-            threshold: Self::default_threshold(),
-        }
+    pub fn from_dbs(item: ItemDb, cell: CellDb, update: UpdateDb, metadata: MetadataDb) -> Self {
+        Self { item, cell, update, metadata, threshold: Self::default_threshold() }
     }
 
     /// Clear all the databases.
@@ -169,17 +138,17 @@ impl<'e> Cellulite<'e> {
     }
 
     #[inline]
-    fn item_db(&self) -> ItemDb<'e> {
+    fn item_db(&self) -> ItemDb {
         self.item
     }
 
     #[inline]
-    fn cell_db(&self) -> CellDb<'e> {
+    fn cell_db(&self) -> CellDb {
         self.cell
     }
 
     /// Return the version of the cellulite database.
-    pub fn get_version(&self, rtxn: &RoTxn) -> heed::Result<Version> {
+    pub fn get_version(&self, rtxn: &impl TxnRead) -> heed::Result<Version> {
         self.metadata
             .remap_data_type::<VersionCodec>()
             .get(rtxn, &MetadataKey::Version)
@@ -189,15 +158,13 @@ impl<'e> Cellulite<'e> {
     }
 
     fn set_version(&self, wtxn: &mut RwTxn, version: &Version) -> heed::Result<()> {
-        self.metadata
-            .remap_data_type::<VersionCodec>()
-            .put(wtxn, &MetadataKey::Version, version)
+        self.metadata.remap_data_type::<VersionCodec>().put(wtxn, &MetadataKey::Version, version)
     }
 
     /// Return all the cells used internally in the database
     pub fn inner_db_cells<'a>(
         &self,
-        rtxn: &'a RoTxn,
+        rtxn: &'a impl TxnRead,
     ) -> Result<impl Iterator<Item = Result<(CellIndex, RoaringBitmap), heed::Error>> + 'a> {
         Ok(self
             .cell
@@ -218,7 +185,7 @@ impl<'e> Cellulite<'e> {
     /// Return all the belly cells used internally in the database
     pub fn inner_belly_cells<'a>(
         &self,
-        rtxn: &'a RoTxn,
+        rtxn: &'a impl TxnRead,
     ) -> Result<impl Iterator<Item = Result<(CellIndex, RoaringBitmap), heed::Error>> + 'a> {
         Ok(self
             .cell
@@ -230,23 +197,21 @@ impl<'e> Cellulite<'e> {
             })
             .map(|res| {
                 res.map(|(key, bitmap)| {
-                    let Key::Belly(cell) = key else {
-                        unreachable!()
-                    };
+                    let Key::Belly(cell) = key else { unreachable!() };
                     (cell, bitmap)
                 })
             }))
     }
 
     /// Return the coordinates of the items rounded down to 50cm if this id exists in the DB. Returns `None` otherwise.
-    pub fn item<'a>(&self, rtxn: &'a RoTxn, item: ItemId) -> Result<Option<Zerometry<'a>>> {
+    pub fn item<'a>(&self, rtxn: &'a impl TxnRead, item: ItemId) -> Result<Option<Zerometry<'a>>> {
         self.item_db().get(rtxn, &item).map_err(Error::from)
     }
 
     /// Iterate over all the items in the database
     pub fn items<'a>(
         &self,
-        rtxn: &'a RoTxn,
+        rtxn: &'a impl TxnRead,
     ) -> Result<impl Iterator<Item = Result<(ItemId, Zerometry<'a>), heed::Error>> + 'a> {
         Ok(self.item.iter(rtxn)?)
     }
@@ -263,9 +228,7 @@ impl<'e> Cellulite<'e> {
     /// The `geo` must be a valid `Zerometry` otherwise the database will be corrupted.
     /// For the item to be searchable you must [`Self::build`] the database afterward.
     pub fn add_raw_zerometry(&self, wtxn: &mut RwTxn, item: ItemId, geo: &[u8]) -> Result<()> {
-        self.item_db()
-            .remap_data_type::<Bytes>()
-            .put(wtxn, &item, geo)?;
+        self.item_db().remap_data_type::<Bytes>().put(wtxn, &item, geo)?;
         self.update.put(wtxn, &item, &UpdateType::Insert)?;
         Ok(())
     }
@@ -278,7 +241,7 @@ impl<'e> Cellulite<'e> {
     }
 
     /// Return stats of all the entries in the database.
-    pub fn stats(&self, rtxn: &RoTxn) -> Result<Stats> {
+    pub fn stats(&self, rtxn: &impl TxnRead) -> Result<Stats> {
         let total_items = self.items(rtxn)?.count();
         let mut total_cells = 0;
         let mut cells_by_resolution = BTreeMap::new();
@@ -295,9 +258,7 @@ impl<'e> Cellulite<'e> {
         for entry in self.inner_belly_cells(rtxn)? {
             let (cell, _) = entry?;
             total_belly_cells += 1;
-            *belly_cells_by_resolution
-                .entry(cell.resolution())
-                .or_default() += 1;
+            *belly_cells_by_resolution.entry(cell.resolution()).or_default() += 1;
         }
 
         Ok(Stats {
@@ -307,27 +268,6 @@ impl<'e> Cellulite<'e> {
             total_belly_cells,
             belly_cells_by_resolution,
         })
-    }
-}
-
-impl OnCommit for Cellulite<'_> {
-    type Committed = Cellulite<'static>;
-
-    fn on_commit(self, token: &heed::CommitToken) -> Self::Committed {
-        let Self {
-            item,
-            cell,
-            update,
-            metadata,
-            threshold,
-        } = self;
-        Cellulite {
-            item: item.on_commit(token),
-            cell: cell.on_commit(token),
-            update: update.on_commit(token),
-            metadata: metadata.on_commit(token),
-            threshold,
-        }
     }
 }
 

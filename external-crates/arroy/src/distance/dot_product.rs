@@ -117,9 +117,10 @@ impl Distance for DotProduct {
 
     fn preprocess(
         wtxn: &mut RwTxn,
-        new_iter: impl for<'a> Fn(
-            &'a mut RwTxn,
-        ) -> heed::Result<RwPrefix<'a, KeyCodec, NodeCodec<Self>>>,
+        new_iter: impl for<'a, 'e> Fn(
+            &'a mut RwTxn<'e>,
+        )
+            -> heed::Result<RwPrefix<'a, 'e, KeyCodec, NodeCodec<Self>>>,
     ) -> heed::Result<()> {
         // Highly inspired by the DotProduct::preprocess function:
         // https://github.com/spotify/annoy/blob/2be37c9e015544be2cf60c431f0cccc076151a2d/src/annoylib.h#L661-L694
@@ -129,7 +130,8 @@ impl Distance for DotProduct {
 
         // Step one: compute the norm of each vector and find the maximum norm
         let mut max_norm = 0.0;
-        for result in new_iter(wtxn)? {
+        let mut iter = new_iter(wtxn)?;
+        while let Some(result) = iter.next() {
             let (_item_id, node) = result?;
             let leaf = match node.leaf() {
                 Some(leaf) => leaf,
@@ -139,6 +141,7 @@ impl Distance for DotProduct {
             let norm = Self::norm_no_header(&leaf.vector);
             max_norm = f32::max(max_norm, norm);
         }
+        drop(iter);
 
         // Step two: set each vector's extra dimension to sqrt(max_norm^2 - norm^2)
         // Note: we put that in a dedicated header value
@@ -156,8 +159,7 @@ impl Distance for DotProduct {
             leaf.header.norm = max_norm * max_norm;
             leaf.header.extra_dim = squared_norm_diff.sqrt();
 
-            // safety: We do not keep a reference to the current value, we own it.
-            unsafe { cursor.put_current(&item_id, &Node::Leaf(leaf))? };
+            cursor.put_current(&item_id, &Node::Leaf(leaf))?;
         }
 
         Ok(())

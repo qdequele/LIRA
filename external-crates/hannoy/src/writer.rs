@@ -2,7 +2,7 @@ use std::any::TypeId;
 use std::path::PathBuf;
 
 use heed::types::DecodeIgnore;
-use heed::{PutFlags, RoTxn, RwTxn};
+use heed::{PutFlags, RwTxn, TxnRead};
 use rand::{Rng, SeedableRng};
 use roaring::RoaringBitmap;
 use steppe::NoProgress;
@@ -278,12 +278,14 @@ pub struct Writer<'e, D: Distance> {
     dimensions: usize,
     /// The folder in which tempfile will write its temporary files.
     tmpdir: Option<PathBuf>,
+    /// ZeroDB port: `'e` was the database's lifetime; it is kept for callers.
+    _lifetime: std::marker::PhantomData<&'e ()>,
 }
 
 impl<'e, D: Distance> Writer<'e, D> {
     /// Creates a new writer from a database, index and dimensions.
     pub fn new(database: Database<'e, D>, index: u16, dimensions: usize) -> Writer<'e, D> {
-        Writer { database, index, dimensions, tmpdir: None }
+        Writer { database, index, dimensions, tmpdir: None, _lifetime: std::marker::PhantomData }
     }
 
     /// After opening an arroy database this function will prepare it for conversion,
@@ -327,12 +329,12 @@ impl<'e, D: Distance> Writer<'e, D> {
                         });
                     }
                 }
-                Ok((Key { .. }, _)) | Err(heed::Error::Decoding(_)) => unsafe {
+                Ok((Key { .. }, _)) | Err(heed::Error::Decoding(_)) => {
                     // Every other entry that fails to decode can be considered as something
                     // else than an item, is useless for the conversion and is deleted.
-                    // SAFETY: Safe because we don't keep any references to the entry
+                    // ZeroDB port: the typed write iterator is safe.
                     iter.del_current()?;
-                },
+                }
                 // If there is another error (lmdb...), it is returned.
                 Err(e) => return Err(e.into()),
             }
@@ -384,14 +386,12 @@ impl<'e, D: Distance> Writer<'e, D> {
                         let vector = vector.to_vec();
                         let vector = UnalignedVector::from_vec(vector);
                         let new_leaf = Node::Item(Item { header: ND::new_header(&vector), vector });
-                        unsafe {
-                            // safety: We do not keep a reference to the current value, we own it.
-                            cursor.put_current_with_options::<NodeCodec<ND>>(
-                                PutFlags::empty(),
-                                &item_id,
-                                &new_leaf,
-                            )?
-                        };
+                        // ZeroDB port: the typed write iterator is safe.
+                        cursor.put_current_with_options::<NodeCodec<ND>>(
+                            PutFlags::EMPTY,
+                            &item_id,
+                            &new_leaf,
+                        )?;
                     }
                     Node::Links(_) => unreachable!("Node must not be a link"),
                 }
@@ -408,8 +408,8 @@ impl<'e, D: Distance> Writer<'e, D> {
             }
         }
 
-        let Writer { database, index, dimensions, tmpdir } = self;
-        Ok(Writer { database: database.remap_data_type(), index, dimensions, tmpdir })
+        let Writer { database, index, dimensions, tmpdir, _lifetime } = self;
+        Ok(Writer { database: database.remap_data_type(), index, dimensions, tmpdir, _lifetime })
     }
 
     /// Sets the path to the temporary directory where files are written.
@@ -418,12 +418,12 @@ impl<'e, D: Distance> Writer<'e, D> {
     }
 
     /// Returns `true` if the index is empty.
-    pub fn is_empty(&self, rtxn: &RoTxn) -> Result<bool> {
+    pub fn is_empty(&self, rtxn: &impl TxnRead) -> Result<bool> {
         self.iter(rtxn).map(|mut iter| iter.next().is_none())
     }
 
     /// Returns `true` if the index needs to be built before being able to read in it.
-    pub fn need_build(&self, rtxn: &RoTxn) -> Result<bool> {
+    pub fn need_build(&self, rtxn: &impl TxnRead) -> Result<bool> {
         Ok(self
             .database
             .remap_types::<PrefixCodec, DecodeIgnore>()
@@ -439,7 +439,7 @@ impl<'e, D: Distance> Writer<'e, D> {
     }
 
     /// Returns an `Option`al vector previous stored in this database.
-    pub fn item_vector(&self, rtxn: &RoTxn, item: ItemId) -> Result<Option<Vec<f32>>> {
+    pub fn item_vector(&self, rtxn: &impl TxnRead, item: ItemId) -> Result<Option<Vec<f32>>> {
         Ok(get_item(self.database, self.index, rtxn, item)?.map(|item| {
             let mut vec = item.vector.to_vec();
             vec.truncate(self.dimensions);
@@ -448,7 +448,7 @@ impl<'e, D: Distance> Writer<'e, D> {
     }
 
     /// Returns `true` if the database contains the given item.
-    pub fn contains_item(&self, rtxn: &RoTxn, item: ItemId) -> Result<bool> {
+    pub fn contains_item(&self, rtxn: &impl TxnRead, item: ItemId) -> Result<bool> {
         self.database
             .remap_data_type::<DecodeIgnore>()
             .get(rtxn, &Key::item(self.index, item))
@@ -457,7 +457,7 @@ impl<'e, D: Distance> Writer<'e, D> {
     }
 
     /// Returns an iterator over the items vector.
-    pub fn iter<'t>(&self, rtxn: &'t RoTxn) -> Result<ItemIter<'t, D>> {
+    pub fn iter<'t>(&self, rtxn: &'t impl TxnRead) -> Result<ItemIter<'t, D>> {
         Ok(ItemIter::new(self.database, self.index, self.dimensions, rtxn)?)
     }
 
@@ -506,8 +506,7 @@ impl<'e, D: Distance> Writer<'e, D> {
             .remap_types::<DecodeIgnore, DecodeIgnore>();
 
         while let Some((_id, _node)) = cursor.next().transpose()? {
-            // SAFETY: Safe because we don't keep any references to the entry
-            unsafe { cursor.del_current() }?;
+            cursor.del_current()?;
         }
 
         Ok(())
@@ -678,8 +677,7 @@ impl<'e, D: Distance> Writer<'e, D> {
                 debug_assert!(inserted, "The keys should be sorted by LMDB");
             }
 
-            // SAFETY: Safe because we don't hold any reference to the database currently
-            let did_delete = unsafe { updated_iter.del_current()? };
+            let did_delete = updated_iter.del_current()?;
             if !did_delete {
                 error!(item = key.node.item, "failed to remove item")
             }
@@ -712,8 +710,7 @@ impl<'e, D: Distance> Writer<'e, D> {
 
         while let Some((key, _)) = cursor.next().transpose()? {
             if to_delete.contains(key.node.item) {
-                // SAFETY: Safe because we don't keep any references to the entry
-                unsafe { cursor.del_current() }?;
+                cursor.del_current()?;
             }
         }
 
@@ -729,8 +726,7 @@ fn clear_links<D: Distance>(wtxn: &mut RwTxn, database: Database<D>, index: u16)
         .remap_key_type::<DecodeIgnore>();
 
     while let Some((_id, _node)) = cursor.next().transpose()? {
-        // SAFETY: Safe because we don't keep any references to the entry
-        unsafe { cursor.del_current()? };
+        cursor.del_current()?;
     }
 
     Ok(())

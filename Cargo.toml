@@ -42,6 +42,10 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
+# Storage: ZeroDB's typed API under heed's name, so `heed::` paths stay (IRBench
+# design 05, option a2). The path points to the ZeroDB spike worktree
+# (branch qdequele/zerodb-typed-spike) next to this LIRA worktree.
+heed = { package = "zerodb-typed", path = "../../../../zerodb/.claude/worktrees/zerodb-typed-spike/crates/zerodb-typed" }
 tikv-jemallocator = {version = "0.7.0", features = ["override_allocator_on_supported_platforms"]}
 
 [profile.release]
@@ -50,12 +54,6 @@ codegen-units = 1
 [profile.release-with-debug]
 inherits = "release"
 debug = true
-
-# We now compile heed without the NDEBUG define for better performance.
-# However, we still enable debug assertions for a better detection of
-# disk corruption on the cloud or in OSS.
-[profile.release.package.heed]
-debug-assertions = true
 
 [profile.dev.package.flate2]
 opt-level = 3

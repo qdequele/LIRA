@@ -1,4 +1,3 @@
-use heed::CommitOrAbort;
 use heed::types::DecodeIgnore;
 use proptest::proptest;
 use rand::distr::Uniform;
@@ -238,13 +237,9 @@ fn convert_from_arroy_to_hannoy() {
     let env = unsafe { heed::EnvOpenOptions::new().map_size(200 * 1024 * 1024).open(dir.path()) }
         .unwrap();
     let rtxn = env.read_txn().unwrap();
-    let database: arroy::Database<arroy::distances::Cosine> = env
-        .open_databases_and_commit(rtxn, |dbo, rtxn| -> heed::Result<_> {
-            dbo.open_database(rtxn, None).map(CommitOrAbort::<_, ()>::Commit)
-        })
-        .unwrap()
-        .unwrap_commit()
-        .unwrap();
+    let database: arroy::Database<arroy::distances::Cosine> =
+        heed::Database::open(&env, &rtxn, None).unwrap().unwrap();
+    drop(rtxn);
 
     let mut rng = rng();
     let mut wtxn = env.write_txn().unwrap();
@@ -269,13 +264,9 @@ fn convert_from_arroy_to_hannoy() {
 
     let mut wtxn = env.write_txn().unwrap();
     let rtxn = env.read_txn().unwrap();
-    let database: crate::Database<Cosine> = env
-        .open_databases_and_commit(rtxn, |dbo, rtxn| {
-            dbo.open_database(rtxn, None).map(CommitOrAbort::<_, ()>::Commit)
-        })
-        .unwrap()
-        .unwrap_commit()
-        .unwrap();
+    let database: crate::Database<Cosine> =
+        heed::Database::open(&env, &rtxn, None).unwrap().unwrap();
+    drop(rtxn);
 
     let rtxn = env.read_txn().unwrap();
     db_indexes.shuffle(&mut rng);
@@ -319,13 +310,10 @@ fn convert_from_arroy_to_hannoy_binary_quantized() {
     let env = unsafe { heed::EnvOpenOptions::new().map_size(200 * 1024 * 1024).open(dir.path()) }
         .unwrap();
 
-    let wtxn = env.write_txn().unwrap();
-    let database: arroy::Database<arroy::distances::BinaryQuantizedCosine> = env
-        .create_databases_and_commit(wtxn, |dbo, wtxn| {
-            dbo.create_database(wtxn, None).map(CommitOrAbort::<_, ()>::Commit)
-        })
-        .unwrap()
-        .unwrap_commit();
+    let mut wtxn = env.write_txn().unwrap();
+    let database: arroy::Database<arroy::distances::BinaryQuantizedCosine> =
+        heed::Database::create(&env, &mut wtxn, None).unwrap();
+    wtxn.commit().unwrap();
 
     let mut rng = rng();
     let mut wtxn = env.write_txn().unwrap();
@@ -350,13 +338,9 @@ fn convert_from_arroy_to_hannoy_binary_quantized() {
 
     let mut wtxn = env.write_txn().unwrap();
     let rtxn = env.read_txn().unwrap();
-    let database: crate::Database<BinaryQuantizedCosine> = env
-        .open_databases_and_commit(rtxn, |dbo, rtxn| -> heed::Result<_> {
-            let db = dbo.open_database(rtxn, None).unwrap().unwrap();
-            Ok(CommitOrAbort::<_, ()>::Commit(db))
-        })
-        .unwrap()
-        .unwrap_commit();
+    let database: crate::Database<BinaryQuantizedCosine> =
+        heed::Database::open(&env, &rtxn, None).unwrap().unwrap();
+    drop(rtxn);
 
     let rtxn = env.read_txn().unwrap();
     db_indexes.shuffle(&mut rng);
