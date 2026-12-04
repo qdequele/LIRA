@@ -601,10 +601,16 @@ impl Index {
     ) -> zerodb_typed::Result<()> {
         let mut txn = env.write_txn()?;
         // The db was just created, we update its metadata with the relevant information.
-        let main = main.remap_types::<Str, SerdeJson<OffsetDateTime>>();
-        if main.get(&txn, main_key::CREATED_AT_KEY)?.is_none() {
-            main.put(&mut txn, main_key::UPDATED_AT_KEY, &OffsetDateTime(updated_at))?;
-            main.put(&mut txn, main_key::CREATED_AT_KEY, &OffsetDateTime(created_at))?;
+        let dates = main.remap_types::<Str, SerdeJson<OffsetDateTime>>();
+        if dates.get(&txn, main_key::CREATED_AT_KEY)?.is_none() {
+            dates.put(&mut txn, main_key::UPDATED_AT_KEY, &OffsetDateTime(updated_at))?;
+            dates.put(&mut txn, main_key::CREATED_AT_KEY, &OffsetDateTime(created_at))?;
+            // A new index starts with the default stop words; older indexes keep theirs.
+            main.remap_types::<Str, Bytes>().put(
+                &mut txn,
+                main_key::STOP_WORDS_KEY,
+                crate::default_stop_words::default_stop_words_fst().as_fst().as_bytes(),
+            )?;
             txn.commit()?;
         }
         Ok(())
@@ -1541,10 +1547,6 @@ impl Index {
             main_key::STOP_WORDS_KEY,
             fst.as_fst().as_bytes(),
         )
-    }
-
-    pub(crate) fn delete_stop_words(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
-        self.main.remap_key_type::<Str>().delete(wtxn, main_key::STOP_WORDS_KEY)
     }
 
     pub fn stop_words<'t>(&self, rtxn: &'t impl TxnRead) -> Result<Option<fst::Set<&'t [u8]>>> {
@@ -2499,11 +2501,11 @@ pub struct PrefixSettings {
 #[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
 pub enum MatchingStrategy {
     /// Remove query words from last to first
-    #[default]
     Last,
     /// All query words are mandatory
     All,
     /// Remove query words from the most frequent to the least
+    #[default]
     Frequency,
 }
 

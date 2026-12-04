@@ -655,7 +655,18 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
                     Ok(false)
                 }
             }
-            Setting::Reset => Ok(self.index.delete_stop_words(self.wtxn)?),
+            Setting::Reset => {
+                let current = self.index.stop_words(self.wtxn)?;
+                let fst = crate::default_stop_words::default_stop_words_fst();
+                if current
+                    .is_none_or(|current| current.as_fst().as_bytes() != fst.as_fst().as_bytes())
+                {
+                    self.index.put_stop_words(self.wtxn, &fst)?;
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }
             Setting::NotSet => Ok(false),
         }
     }
