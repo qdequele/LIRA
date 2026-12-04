@@ -7,6 +7,8 @@ This module tests the stemming setting:
 - words are stemmed in the locales of the localized attributes rules, or in English without any
 - the stems are kept in sync with the indexed words
 - with several locales, the query is stemmed in each of them
+- some query words are never stemmed: short words, words with digits, exact words,
+  and prefixes that are not indexed words
 */
 
 use charabia::Language;
@@ -141,7 +143,10 @@ fn stems_follow_the_indexed_words() {
 
     index.delete_document("1");
     assert_eq!(variants(&index, "run"), vec!["runs"]);
-    assert_eq!(search(&index, "running", |_| ()), vec![0, 2]);
+    // "running" is no longer an indexed word: as the last word of the query, it is a prefix
+    // and is not stemmed, but it is stemmed when the query goes on after it.
+    assert_eq!(search(&index, "running", |_| ()), Vec::<u32>::new());
+    assert_eq!(search(&index, "running ", |_| ()), vec![0, 2]);
 
     index.add_documents(documents!([{ "id": 7, "title": "The runner" }])).unwrap();
     assert_eq!(variants(&index, "shoe"), Vec::<String>::new());
@@ -219,4 +224,46 @@ fn multiple_locales() {
     // Every word is stemmed in every locale: the French stemmer
     // also relates "runs" to "rune", which the English one doesn't.
     assert_eq!(search(&index, "runs", |_| ()), vec![0, 1, 2, 3]);
+}
+
+#[test]
+fn some_words_are_not_stemmed() {
+    let index = TempIndex::new();
+    index
+        .update_settings(|s| {
+            s.set_primary_key("id".to_owned());
+            s.set_searchable_fields(vec!["title".to_owned()]);
+            // Without typos, the stems are the only way for the forms of a word to match.
+            s.set_authorize_typos(false);
+            s.set_stemming(true);
+        })
+        .unwrap();
+    index
+        .add_documents(documents!([
+            { "id": 0, "title": "128gb memory cards" },
+            { "id": 1, "title": "128gbs memory card" },
+            { "id": 2, "title": "Running shoes" },
+            { "id": 3, "title": "Run far away" },
+        ]))
+        .unwrap();
+
+    // The control: the forms of a word match each other.
+    assert_eq!(search(&index, "cards memory", |_| ()), vec![0, 1]);
+    assert_eq!(search(&index, "running shoes", |_| ()), vec![2]);
+    assert_eq!(search(&index, "run far", |_| ()), vec![3]);
+    assert_eq!(search(&index, "running", |_| ()), vec![2, 3]);
+
+    // Words containing a digit are identifiers, not words.
+    assert_eq!(search(&index, "128gbs memory", |_| ()), vec![1]);
+
+    // A prefix that is not itself an indexed word is not stemmed: "runnin" only matches "running".
+    assert_eq!(search(&index, "runnin", |_| ()), vec![2]);
+
+    // The exact words only match themselves.
+    index
+        .update_settings(|s| s.set_exact_words(["running".to_owned()].into_iter().collect()))
+        .unwrap();
+    assert_eq!(search(&index, "running", |_| ()), vec![2]);
+    assert_eq!(search(&index, "run far", |_| ()), vec![3]);
+    assert_eq!(search(&index, "run", |_| ()), vec![3, 2]);
 }

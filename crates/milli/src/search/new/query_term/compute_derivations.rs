@@ -252,20 +252,42 @@ pub fn partially_initialized_term_from_word(
     })
 }
 
-/// Finds the indexed words that share their stem with the given word.
+/// Minimum number of characters a query word must have to be stemmed.
+const MIN_STEMMED_WORD_LEN: usize = 3;
+
+/// Finds the indexed words that share their stem with the original word of the given term.
 ///
-/// Ngrams are the concatenation of multiple query words, not real words, so we don't stem them.
+/// The word is not stemmed when:
+/// - the term is an ngram: ngrams are the concatenation of multiple query words, not real words;
+/// - the word is shorter than [`MIN_STEMMED_WORD_LEN`] characters;
+/// - the word contains a digit, like a model number or a unit (`"4k"`, `"128gb"`);
+/// - the word is one of the `exactWords` of the index;
+/// - the term is a prefix and the typed word is not itself an indexed word: the user has not
+///   finished typing it, so its stem is meaningless.
 fn find_stem_variants(
     ctx: &mut SearchContext<'_>,
-    word: Interned<String>,
-    is_ngram: bool,
+    term: Interned<QueryTerm>,
 ) -> Result<BTreeSet<Interned<String>>> {
-    if is_ngram || ctx.stemmers.is_empty() {
+    if ctx.stemmers.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+
+    let QueryTerm { original, ngram_words, is_prefix, zero_typo, .. } = ctx.term_interner.get(term);
+    if ngram_words.is_some() || (*is_prefix && zero_typo.exact.is_none()) {
+        return Ok(BTreeSet::new());
+    }
+    let original = *original;
+
+    let word = ctx.word_interner.get(original).as_str();
+    if word.chars().count() < MIN_STEMMED_WORD_LEN || word.chars().any(|c| c.is_numeric()) {
+        return Ok(BTreeSet::new());
+    }
+    if ctx.index.exact_words(ctx.txn)?.is_some_and(|exact_words| exact_words.contains(word)) {
         return Ok(BTreeSet::new());
     }
 
     let stems_fst = ctx.index.stems_fst(ctx.txn)?;
-    let word = ctx.word_interner.get(word);
+    let word = ctx.word_interner.get(original);
     let variants = ctx.stemmers.variants(&stems_fst, word, limits::MAX_STEM_VARIANT_COUNT);
     Ok(variants.into_iter().map(|variant| ctx.word_interner.insert(variant)).collect())
 }
@@ -327,8 +349,7 @@ impl Interned<QueryTerm> {
         } else {
             split_words
         };
-        let is_ngram = self_mut.ngram_words.is_some();
-        let stems = find_stem_variants(ctx, original, is_ngram)?;
+        let stems = find_stem_variants(ctx, self)?;
         let self_mut = ctx.term_interner.get_mut(self);
         let one_typo = OneTypoTerm { split_words, one_typo: one_typo_words, stems };
 
@@ -364,11 +385,7 @@ impl Interned<QueryTerm> {
         }
 
         let split_words = find_split_words(ctx, original_str.as_str())?;
-        let (original, is_ngram) = {
-            let self_ref = ctx.term_interner.get(self);
-            (self_ref.original, self_ref.ngram_words.is_some())
-        };
-        let stems = find_stem_variants(ctx, original, is_ngram)?;
+        let stems = find_stem_variants(ctx, self)?;
         let self_mut = ctx.term_interner.get_mut(self);
 
         let one_typo = OneTypoTerm { one_typo: one_typo_words, split_words, stems };
