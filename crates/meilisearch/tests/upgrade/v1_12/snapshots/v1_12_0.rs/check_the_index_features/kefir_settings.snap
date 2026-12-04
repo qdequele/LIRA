@@ -87,5 +87,6 @@ source: crates/meilisearch/tests/upgrade/v1_12/v1_12_0.rs
     }
   ],
   "facetSearch": true,
-  "prefixSearch": "indexingTime"
+  "prefixSearch": "indexingTime",
+  "stemming": false
 }

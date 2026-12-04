@@ -42,6 +42,7 @@ pub struct SettingsAnalytics {
     pub non_separator_tokens: NonSeparatorTokensAnalytics,
     pub facet_search: FacetSearchAnalytics,
     pub prefix_search: PrefixSearchAnalytics,
+    pub stemming: StemmingAnalytics,
     pub chat: ChatAnalytics,
 }
 
@@ -216,6 +217,10 @@ impl Aggregate for SettingsAnalytics {
             prefix_search: PrefixSearchAnalytics {
                 set: new.prefix_search.set | self.prefix_search.set,
                 value: new.prefix_search.value.or(self.prefix_search.value),
+            },
+            stemming: StemmingAnalytics {
+                set: new.stemming.set | self.stemming.set,
+                value: new.stemming.value.or(self.stemming.value),
             },
             chat: ChatAnalytics { set: new.chat.set | self.chat.set },
         })
@@ -736,6 +741,22 @@ impl PrefixSearchAnalytics {
 
     pub fn into_settings(self) -> SettingsAnalytics {
         SettingsAnalytics { prefix_search: self, ..Default::default() }
+    }
+}
+
+#[derive(Serialize, Default)]
+pub struct StemmingAnalytics {
+    pub set: bool,
+    pub value: Option<bool>,
+}
+
+impl StemmingAnalytics {
+    pub fn new(settings: Option<&bool>) -> Self {
+        Self { set: settings.is_some(), value: settings.copied() }
+    }
+
+    pub fn into_settings(self) -> SettingsAnalytics {
+        SettingsAnalytics { stemming: self, ..Default::default() }
     }
 }
 

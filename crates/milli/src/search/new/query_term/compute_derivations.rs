@@ -252,6 +252,24 @@ pub fn partially_initialized_term_from_word(
     })
 }
 
+/// Finds the indexed words that share their stem with the given word.
+///
+/// Ngrams are the concatenation of multiple query words, not real words, so we don't stem them.
+fn find_stem_variants(
+    ctx: &mut SearchContext<'_>,
+    word: Interned<String>,
+    is_ngram: bool,
+) -> Result<BTreeSet<Interned<String>>> {
+    if is_ngram || ctx.stemmers.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+
+    let stems_fst = ctx.index.stems_fst(ctx.txn)?;
+    let word = ctx.word_interner.get(word);
+    let variants = ctx.stemmers.variants(&stems_fst, word, limits::MAX_STEM_VARIANT_COUNT);
+    Ok(variants.into_iter().map(|variant| ctx.word_interner.insert(variant)).collect())
+}
+
 fn find_split_words(ctx: &mut SearchContext<'_>, word: &str) -> Result<Option<Interned<Phrase>>> {
     if let Some((l, r)) = split_best_frequency(ctx, word)? {
         Ok(Some(ctx.phrase_interner.insert(Phrase { words: vec![Some(l), Some(r)] })))
@@ -309,7 +327,10 @@ impl Interned<QueryTerm> {
         } else {
             split_words
         };
-        let one_typo = OneTypoTerm { split_words, one_typo: one_typo_words };
+        let is_ngram = self_mut.ngram_words.is_some();
+        let stems = find_stem_variants(ctx, original, is_ngram)?;
+        let self_mut = ctx.term_interner.get_mut(self);
+        let one_typo = OneTypoTerm { split_words, one_typo: one_typo_words, stems };
 
         self_mut.one_typo = Lazy::Init(one_typo);
 
@@ -343,9 +364,14 @@ impl Interned<QueryTerm> {
         }
 
         let split_words = find_split_words(ctx, original_str.as_str())?;
+        let (original, is_ngram) = {
+            let self_ref = ctx.term_interner.get(self);
+            (self_ref.original, self_ref.ngram_words.is_some())
+        };
+        let stems = find_stem_variants(ctx, original, is_ngram)?;
         let self_mut = ctx.term_interner.get_mut(self);
 
-        let one_typo = OneTypoTerm { one_typo: one_typo_words, split_words };
+        let one_typo = OneTypoTerm { one_typo: one_typo_words, split_words, stems };
 
         let two_typo = TwoTypoTerm { two_typos: two_typo_words };
 

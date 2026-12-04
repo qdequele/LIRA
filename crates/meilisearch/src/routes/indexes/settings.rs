@@ -518,6 +518,18 @@ make_setting_routes!(
         analytics: PrefixSearchAnalytics
     },
     {
+        route: "/stemming",
+        update_verb: put,
+        value_type: bool,
+        err_type: meilisearch_types::deserr::DeserrJsonError<
+            meilisearch_types::error::deserr_codes::InvalidSettingsStemming,
+        >,
+        attr: stemming,
+        camelcase_attr: "stemming",
+        body_example: json!(true),
+        analytics: StemmingAnalytics
+    },
+    {
         route: "/chat",
         update_verb: patch,
         value_type: ChatSettings,
@@ -640,6 +652,7 @@ pub async fn update_all(
             ),
             facet_search: FacetSearchAnalytics::new(new_settings.facet_search.as_ref().set()),
             prefix_search: PrefixSearchAnalytics::new(new_settings.prefix_search.as_ref().set()),
+            stemming: StemmingAnalytics::new(new_settings.stemming.as_ref().set()),
             chat: ChatAnalytics::new(new_settings.chat.as_ref().set()),
         },
         &req,

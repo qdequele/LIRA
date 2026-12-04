@@ -736,6 +736,9 @@ InvalidSettingsFacetSearch                     , InvalidRequest       , BAD_REQU
 InvalidSettingsPrefixSearch                    , InvalidRequest       , BAD_REQUEST,
 "The [`prefixSearch`](/reference/api/settings/get-prefixsearch) index setting value is invalid." ;
 
+InvalidSettingsStemming                        , InvalidRequest       , BAD_REQUEST,
+"The `stemming` index setting value is invalid. It should be a boolean or set to `null`." ;
+
 InvalidSettingsFaceting                        , InvalidRequest       , BAD_REQUEST,
 "The [`faceting`](/reference/api/settings/update-faceting) index setting is invalid." ;
 

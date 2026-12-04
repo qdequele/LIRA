@@ -61,6 +61,7 @@ use crate::score_details::{ScoreDetails, ScoringStrategy};
 use crate::search::facet::IndexFilter;
 use crate::search::new::distinct::apply_distinct_rule;
 use crate::search::steps::RetrieveIndexDataStep;
+use crate::stemming::Stemmers;
 use crate::vector::Embedder;
 use crate::word_position_enabled::WordPosition;
 use crate::{
@@ -89,6 +90,8 @@ pub struct SearchContext<'ctx> {
     pub synonym_cache: SynonymCache,
     pub restricted_fids: Option<RestrictedFids>,
     pub prefix_search: PrefixSearch,
+    /// The stemmers used to expand the query words with the words sharing their stem.
+    pub stemmers: Stemmers,
     pub vector_store_stats: Option<VectorStoreStats>,
 }
 
@@ -114,6 +117,7 @@ impl<'ctx> SearchContext<'ctx> {
         }
 
         let prefix_search = index.prefix_search(txn)?.unwrap_or_default();
+        let stemmers = Stemmers::new(&index.stemming_languages(txn)?);
 
         Ok(Self {
             index,
@@ -129,6 +133,7 @@ impl<'ctx> SearchContext<'ctx> {
             synonym_cache: <_>::default(),
             restricted_fids: None,
             prefix_search,
+            stemmers,
             vector_store_stats: None,
         })
     }

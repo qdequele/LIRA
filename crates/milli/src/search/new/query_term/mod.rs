@@ -73,6 +73,11 @@ struct OneTypoTerm {
     split_words: Option<Interned<Phrase>>,
     /// Words that are 1 typo away from the original word
     one_typo: BTreeSet<Interned<String>>,
+    /// Indexed words that share their stem with the original word.
+    ///
+    /// They are ranked like the words that are 1 typo away from the original word,
+    /// so that the documents containing the original word always come first.
+    stems: BTreeSet<Interned<String>>,
 }
 #[derive(Default, Clone, PartialEq, Eq, Hash)]
 struct TwoTypoTerm {
@@ -260,18 +265,22 @@ impl QueryTermSubset {
 
         match &self.one_typo_subset {
             NTypoTermSubset::All => {
-                let Lazy::Init(OneTypoTerm { split_words: _, one_typo }) = &original.one_typo
+                let Lazy::Init(OneTypoTerm { split_words: _, one_typo, stems }) =
+                    &original.one_typo
                 else {
                     panic!()
                 };
-                result.extend(one_typo.iter().copied().map(Word::Derived))
+                result.extend(one_typo.iter().copied().map(Word::Derived));
+                result.extend(stems.iter().copied().map(Word::Derived));
             }
             NTypoTermSubset::Subset { words, phrases: _ } => {
-                let Lazy::Init(OneTypoTerm { split_words: _, one_typo }) = &original.one_typo
+                let Lazy::Init(OneTypoTerm { split_words: _, one_typo, stems }) =
+                    &original.one_typo
                 else {
                     panic!()
                 };
                 result.extend(one_typo.intersection(words).copied().map(Word::Derived));
+                result.extend(stems.intersection(words).copied().map(Word::Derived));
             }
             NTypoTermSubset::Nothing => {}
         };
@@ -305,14 +314,16 @@ impl QueryTermSubset {
 
         match &self.one_typo_subset {
             NTypoTermSubset::All => {
-                let Lazy::Init(OneTypoTerm { split_words, one_typo: _ }) = &original.one_typo
+                let Lazy::Init(OneTypoTerm { split_words, one_typo: _, stems: _ }) =
+                    &original.one_typo
                 else {
                     panic!();
                 };
                 result.extend(split_words.iter().copied());
             }
             NTypoTermSubset::Subset { phrases, .. } => {
-                let Lazy::Init(OneTypoTerm { split_words, one_typo: _ }) = &original.one_typo
+                let Lazy::Init(OneTypoTerm { split_words, one_typo: _, stems: _ }) =
+                    &original.one_typo
                 else {
                     panic!();
                 };
@@ -417,8 +428,8 @@ impl ZeroTypoTerm {
 }
 impl OneTypoTerm {
     fn is_empty(&self) -> bool {
-        let OneTypoTerm { split_words, one_typo } = self;
-        one_typo.is_empty() && split_words.is_none()
+        let OneTypoTerm { split_words, one_typo, stems } = self;
+        one_typo.is_empty() && split_words.is_none() && stems.is_empty()
     }
 }
 impl TwoTypoTerm {
@@ -485,6 +496,15 @@ impl QueryTerm {
         self.zero_typo.phrase
     }
 
+    /// The indexed words that share their stem with the original word, if they were computed.
+    pub fn stem_variants(&self) -> impl Iterator<Item = Interned<String>> + '_ {
+        let stems = match &self.one_typo {
+            Lazy::Init(OneTypoTerm { stems, .. }) => Some(stems),
+            Lazy::Uninit => None,
+        };
+        stems.into_iter().flatten().copied()
+    }
+
     pub fn all_computed_derivations(&self) -> (Vec<Interned<String>>, Vec<Interned<Phrase>>) {
         let mut words = BTreeSet::new();
         let mut phrases = BTreeSet::new();
@@ -496,8 +516,9 @@ impl QueryTerm {
         phrases.extend(phrase.iter().copied());
         phrases.extend(synonyms.iter().copied());
 
-        if let Lazy::Init(OneTypoTerm { split_words, one_typo }) = &self.one_typo {
+        if let Lazy::Init(OneTypoTerm { split_words, one_typo, stems }) = &self.one_typo {
             words.extend(one_typo.iter().copied());
+            words.extend(stems.iter().copied());
             phrases.extend(split_words.iter().copied());
         };
 
