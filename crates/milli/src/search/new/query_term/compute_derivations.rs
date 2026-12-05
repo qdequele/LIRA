@@ -10,6 +10,7 @@ use zerodb_typed::types::DecodeIgnore;
 
 use super::{OneTypoTerm, Phrase, QueryTerm, ZeroTypoTerm};
 use crate::codec::SynonymsKeyCodec;
+use crate::search::derivation_cache::{DerivationKind, DerivedAs, TermDerivationCache};
 use crate::search::fst_utils::{Complement, Intersection, StartsWith, Union};
 use crate::search::new::interner::{DedupInterner, Interned};
 use crate::search::new::query_term::{Lazy, TwoTypoTerm};
@@ -45,6 +46,16 @@ fn find_zero_typo_prefix_derivations(
     let word = ctx.word_interner.get(word_interned).to_owned();
     let word = word.as_str();
 
+    let cache = &ctx.index.term_derivation_cache;
+    let txnid = ctx.txn.txnid();
+    if let Some(derivations) = cache.get(txnid, DerivationKind::Prefix, true, word) {
+        for (derived_word, _) in derivations.iter() {
+            prefix_of.insert(ctx.word_interner.insert(derived_word.to_string()));
+        }
+        return Ok(());
+    }
+    let mut found = Vec::new();
+
     let words =
         ctx.index.word_docids.remap_data_type::<DecodeIgnore>().prefix_iter(ctx.txn, word)?;
     let exact_words =
@@ -57,9 +68,9 @@ fn find_zero_typo_prefix_derivations(
         match eob {
             EitherOrBoth::Both(kv, _) | EitherOrBoth::Left(kv) | EitherOrBoth::Right(kv) => {
                 let (derived_word, _) = kv?;
-                let derived_word = derived_word.to_string();
-                let derived_word_interned = ctx.word_interner.insert(derived_word);
+                let derived_word_interned = ctx.word_interner.insert(derived_word.to_string());
                 if derived_word_interned != word_interned {
+                    found.push((Box::from(derived_word), DerivedAs::Prefix));
                     prefix_of.insert(derived_word_interned);
                     if prefix_of.len() >= limits::MAX_PREFIX_COUNT {
                         break;
@@ -68,6 +79,8 @@ fn find_zero_typo_prefix_derivations(
             }
         }
     }
+
+    cache.insert(txnid, DerivationKind::Prefix, true, word, found);
 
     Ok(())
 }
@@ -78,10 +91,20 @@ fn find_one_typo_derivations(
     is_prefix: bool,
     one_typo_words: &mut BTreeSet<Interned<String>>,
 ) -> Result<()> {
-    let fst = ctx.get_words_fst()?;
     let word = ctx.word_interner.get(word_interned).to_owned();
     let word = word.as_str();
 
+    let cache = &ctx.index.term_derivation_cache;
+    let txnid = ctx.txn.txnid();
+    if let Some(derivations) = cache.get(txnid, DerivationKind::OneTypo, is_prefix, word) {
+        for (derived_word, _) in derivations.iter() {
+            one_typo_words.insert(ctx.word_interner.insert(derived_word.to_string()));
+        }
+        return Ok(());
+    }
+    let mut found = Vec::new();
+
+    let fst = ctx.get_words_fst()?;
     let dfa = build_dfa(word, 1, is_prefix);
     let starts = StartsWith(Str::new(get_first(word)));
     let mut stream = fst.search_with_state(Intersection(starts, &dfa)).into_stream();
@@ -92,6 +115,7 @@ fn find_one_typo_derivations(
             0 => (),
             1 => {
                 let derived_word = std::str::from_utf8(derived_word)?;
+                found.push((Box::from(derived_word), DerivedAs::OneTypo));
                 let derived_word = ctx.word_interner.insert(derived_word.to_owned());
                 one_typo_words.insert(derived_word);
                 if one_typo_words.len() >= limits::MAX_ONE_TYPO_COUNT {
@@ -103,19 +127,38 @@ fn find_one_typo_derivations(
             }
         }
     }
+    drop(stream);
+
+    cache.insert(txnid, DerivationKind::OneTypo, is_prefix, word, found);
+
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn find_one_two_typo_derivations(
     word_interned: Interned<String>,
     is_prefix: bool,
     fst: fst::Set<Cow<'_, [u8]>>,
+    cache: &TermDerivationCache,
+    txnid: u64,
     word_interner: &mut DedupInterner<String>,
     one_typo_words: &mut BTreeSet<Interned<String>>,
     two_typo_words: &mut BTreeSet<Interned<String>>,
 ) -> Result<()> {
     let word = word_interner.get(word_interned).to_owned();
     let word = word.as_str();
+
+    if let Some(derivations) = cache.get(txnid, DerivationKind::OneAndTwoTypos, is_prefix, word) {
+        for (derived_word, derived_as) in derivations.iter() {
+            let derived_word = word_interner.insert(derived_word.to_string());
+            match derived_as {
+                DerivedAs::OneTypo => one_typo_words.insert(derived_word),
+                DerivedAs::TwoTypos | DerivedAs::Prefix => two_typo_words.insert(derived_word),
+            };
+        }
+        return Ok(());
+    }
+    let mut found = Vec::new();
 
     let starts = StartsWith(Str::new(get_first(word)));
     let first = Intersection(build_dfa(word, 1, is_prefix), Complement(&starts));
@@ -137,6 +180,7 @@ fn find_one_two_typo_derivations(
         // in the case the typo is on the first letter, we know the number of typo
         // is two
         if get_first(derived_word) != get_first(word) && !finished_two_typo_words {
+            found.push((Box::from(derived_word), DerivedAs::TwoTypos));
             let derived_word_interned = word_interner.insert(derived_word.to_owned());
             two_typo_words.insert(derived_word_interned);
             continue;
@@ -150,6 +194,7 @@ fn find_one_two_typo_derivations(
                     if finished_one_typo_words {
                         continue;
                     }
+                    found.push((Box::from(derived_word), DerivedAs::OneTypo));
                     let derived_word_interned = word_interner.insert(derived_word.to_owned());
                     one_typo_words.insert(derived_word_interned);
                 }
@@ -157,6 +202,7 @@ fn find_one_two_typo_derivations(
                     if finished_two_typo_words {
                         continue;
                     }
+                    found.push((Box::from(derived_word), DerivedAs::TwoTypos));
                     let derived_word_interned = word_interner.insert(derived_word.to_owned());
                     two_typo_words.insert(derived_word_interned);
                 }
@@ -164,6 +210,10 @@ fn find_one_two_typo_derivations(
             }
         }
     }
+    drop(stream);
+
+    cache.insert(txnid, DerivationKind::OneAndTwoTypos, is_prefix, word, found);
+
     Ok(())
 }
 
@@ -404,6 +454,8 @@ impl Interned<QueryTerm> {
                 *original,
                 *is_prefix,
                 ctx.index.words_fst(ctx.txn)?,
+                &ctx.index.term_derivation_cache,
+                ctx.txn.txnid(),
                 &mut ctx.word_interner,
                 &mut one_typo_words,
                 &mut two_typo_words,
