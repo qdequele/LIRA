@@ -9,7 +9,9 @@ use permissive_json_pointer::contained_in;
 
 use super::tokenize_document::{tokenizer_builder, DocumentTokenizer};
 use super::{match_searchable_field, OneOrTwoTokenizers};
+use crate::docid_word_positions::{self, absolute_position};
 use crate::fields_ids_map::metadata::Metadata;
+use crate::update::new::channel::DocidWordPositionsSender;
 use crate::update::new::document::DocumentContext;
 use crate::update::new::extract::cache::BalancedCaches;
 use crate::update::new::indexer::document_changes::{
@@ -249,14 +251,17 @@ impl<'extractor> WordDocidsCaches<'extractor> {
     }
 }
 
-pub struct WordDocidsExtractorData<'a> {
+pub struct WordDocidsExtractorData<'a, 'b> {
+    /// Set when the proximity precision is `ByPosition`: the extractor then also
+    /// sends the positions of the words of each document.
+    positions_sender: Option<DocidWordPositionsSender<'a, 'b>>,
     tokenizer: DocumentTokenizer<'a>,
     max_memory_by_thread: Option<usize>,
     buckets: usize,
     searchable_attributes: Option<Vec<&'a str>>,
 }
 
-impl<'extractor> Extractor<'extractor> for WordDocidsExtractorData<'_> {
+impl<'extractor> Extractor<'extractor> for WordDocidsExtractorData<'_, '_> {
     type Data = RefCell<Option<WordDocidsBalancedCaches<'extractor>>>;
 
     fn init_data(&self, extractor_alloc: &'extractor Bump) -> Result<Self::Data> {
@@ -278,6 +283,7 @@ impl<'extractor> Extractor<'extractor> for WordDocidsExtractorData<'_> {
                 context,
                 &self.tokenizer,
                 self.searchable_attributes.as_deref(),
+                self.positions_sender,
                 change,
             )?;
         }
@@ -292,6 +298,7 @@ impl WordDocidsExtractors {
         document_changes: &DC,
         indexing_context: IndexingContext<'fid, 'indexer, 'index>,
         extractor_allocs: &'extractor mut ThreadLocal<FullySend<Bump>>,
+        positions_sender: Option<DocidWordPositionsSender<'_, '_>>,
         step: IndexingStep,
     ) -> Result<WordDocidsCaches<'extractor>> {
         // Warning: this is duplicated code from extract_word_pair_proximity_docids.rs
@@ -317,6 +324,7 @@ impl WordDocidsExtractors {
             max_positions_per_attributes: MAX_POSITION_PER_ATTRIBUTE,
         };
         let extractor_data = WordDocidsExtractorData {
+            positions_sender,
             tokenizer: document_tokenizer,
             max_memory_by_thread: indexing_context.grenad_parameters.max_memory_by_thread(),
             buckets: rayon::current_num_threads(),
@@ -349,6 +357,7 @@ impl WordDocidsExtractors {
         context: &DocumentContext<RefCell<Option<WordDocidsBalancedCaches>>>,
         document_tokenizer: &DocumentTokenizer,
         searchable_attributes: Option<&[&str]>,
+        positions_sender: Option<DocidWordPositionsSender<'_, '_>>,
         document_change: DocumentChange,
     ) -> Result<()> {
         let index = &context.index;
@@ -388,6 +397,12 @@ impl WordDocidsExtractors {
         } else {
             WordPositionExtraction::Skip
         };
+
+        // The words of the new version of the document and their positions.
+        let mut positions = BumpVec::new_in(doc_alloc);
+        let docid = document_change.docid();
+        let is_insertion = matches!(document_change, DocumentChange::Insertion(_));
+        let mut new_version = false;
 
         match document_change {
             DocumentChange::Deletion(inner) => {
@@ -439,7 +454,12 @@ impl WordDocidsExtractors {
                     &mut token_fn,
                 )?;
 
+                new_version = true;
                 let mut token_fn = |fname: &str, fid, pos, word: &str| {
+                    if positions_sender.is_some() {
+                        let word: &str = doc_alloc.alloc_str(word);
+                        positions.push((word, absolute_position(fid, pos)));
+                    }
                     cached_sorter.insert_add_u32(
                         fid,
                         pos,
@@ -458,7 +478,12 @@ impl WordDocidsExtractors {
                 )?;
             }
             DocumentChange::Insertion(inner) => {
+                new_version = true;
                 let mut token_fn = |fname: &str, fid, pos, word: &str| {
+                    if positions_sender.is_some() {
+                        let word: &str = doc_alloc.alloc_str(word);
+                        positions.push((word, absolute_position(fid, pos)));
+                    }
                     cached_sorter.insert_add_u32(
                         fid,
                         pos,
@@ -475,6 +500,19 @@ impl WordDocidsExtractors {
                     &mut should_tokenize,
                     &mut token_fn,
                 )?;
+            }
+        }
+
+        if let Some(sender) = positions_sender {
+            if positions.is_empty() {
+                // An insertion has nothing to replace.
+                if !is_insertion {
+                    sender.delete(docid)?;
+                }
+            } else if new_version {
+                let mut encoded = Vec::new();
+                docid_word_positions::encode(&mut positions, &mut encoded);
+                sender.write(docid, &encoded)?;
             }
         }
 

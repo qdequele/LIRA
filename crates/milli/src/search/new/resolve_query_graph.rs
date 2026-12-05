@@ -10,6 +10,7 @@ use super::query_graph::QueryNodeData;
 use super::query_term::{Phrase, QueryTermSubset};
 use super::small_bitmap::SmallBitmap;
 use super::{QueryGraph, SearchContext, Word};
+use crate::proximity::ProximityPrecision;
 use crate::search::new::query_term::LocatedQueryTermSubset;
 use crate::Result;
 
@@ -213,6 +214,13 @@ pub fn compute_phrase_docids(
         return Ok(RoaringBitmap::new());
     };
 
+    // With the `ByPosition` precision the proximities are computed from the documents:
+    // only the documents that have all the words of the phrase are worth reading.
+    let pair_universe = (ctx.index.proximity_precision(ctx.txn)?.unwrap_or_default()
+        == ProximityPrecision::ByPosition)
+        .then(|| candidates.clone());
+    let pair_universe = pair_universe.as_ref();
+
     let winsize = words.len().min(3);
 
     for win in words.windows(winsize) {
@@ -230,7 +238,7 @@ pub fn compute_phrase_docids(
                 .filter_map(|(index, word)| word.as_ref().map(|word| (index, word)))
             {
                 if dist == 0 {
-                    match ctx.get_db_word_pair_proximity_docids(None, s1, s2, 1)? {
+                    match ctx.get_db_word_pair_proximity_docids(pair_universe, s1, s2, 1)? {
                         Some(m) => bitmaps.push(m),
                         // If there are no documents for this pair, there will be no
                         // results for the phrase query.
@@ -239,9 +247,12 @@ pub fn compute_phrase_docids(
                 } else {
                     let mut bitmap = RoaringBitmap::new();
                     for dist in 0..=dist {
-                        if let Some(m) =
-                            ctx.get_db_word_pair_proximity_docids(None, s1, s2, dist as u8 + 1)?
-                        {
+                        if let Some(m) = ctx.get_db_word_pair_proximity_docids(
+                            pair_universe,
+                            s1,
+                            s2,
+                            dist as u8 + 1,
+                        )? {
                             bitmap |= m;
                         }
                     }
