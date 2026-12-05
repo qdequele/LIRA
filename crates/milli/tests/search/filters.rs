@@ -63,14 +63,14 @@ macro_rules! test_filter {
             search.query(search::TEST_QUERY);
             search.limit(EXTERNAL_DOCUMENTS_IDS.len());
 
-            search.terms_matching_strategy(TermsMatchingStrategy::default());
+            search.terms_matching_strategy(TermsMatchingStrategy::Last);
             search.filter(Some(from_filter(filter_conditions)));
 
             let SearchResult { documents_ids, .. } = search.execute().unwrap();
 
             let filtered_ids = search::expected_filtered_ids($filter);
             let mut expected_external_ids: Vec<_> =
-                search::expected_order(&criteria, TermsMatchingStrategy::default(), &[])
+                search::expected_order(&criteria, TermsMatchingStrategy::Last, &[])
                     .into_iter()
                     .filter_map(|d| if filtered_ids.contains(&d.id) { Some(d.id) } else { None })
                     .collect();

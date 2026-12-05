@@ -52,7 +52,7 @@ macro_rules! test_distinct {
             search.offset($offset);
             search.exhaustive_number_hits($exhaustive);
 
-            search.terms_matching_strategy(TermsMatchingStrategy::default());
+            search.terms_matching_strategy(TermsMatchingStrategy::Last);
 
             let SearchResult { documents_ids, candidates, .. } = search.execute().unwrap();
 
@@ -60,7 +60,7 @@ macro_rules! test_distinct {
 
             let mut distinct_values = HashSet::new();
             let expected_external_ids: Vec<_> =
-                search::expected_order(&criteria, TermsMatchingStrategy::default(), &[])
+                search::expected_order(&criteria, TermsMatchingStrategy::Last, &[])
                     .into_iter()
                     .filter_map(|d| {
                         if distinct_values.contains(&d.$distinct) {

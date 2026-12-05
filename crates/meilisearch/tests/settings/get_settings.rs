@@ -112,7 +112,7 @@ test_setting_routes!(
     {
         setting: stop_words,
         update_verb: put,
-        default_value: []
+        default_value: ["a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "if", "in", "into", "is", "it", "no", "not", "of", "on", "or", "such", "that", "the", "their", "then", "there", "these", "they", "this", "to", "was", "will", "with"]
     },
     {
         setting: separator_tokens,
@@ -233,7 +233,14 @@ async fn get_settings() {
         settings["rankingRules"],
         json!(["words", "typo", "proximity", "attributeRank", "sort", "wordPosition", "exactness"])
     );
-    assert_eq!(settings["stopWords"], json!([]));
+    assert_eq!(
+        settings["stopWords"],
+        json!([
+            "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "if", "in", "into",
+            "is", "it", "no", "not", "of", "on", "or", "such", "that", "the", "their", "then",
+            "there", "these", "they", "this", "to", "was", "will", "with"
+        ])
+    );
     assert_eq!(settings["nonSeparatorTokens"], json!([]));
     assert_eq!(settings["separatorTokens"], json!([]));
     assert_eq!(settings["dictionary"], json!([]));
@@ -319,7 +326,7 @@ async fn secrets_are_hidden_in_settings() {
 
     let (response, code) = index.settings().await;
     meili_snap::snapshot!(code, @"200 OK");
-    meili_snap::snapshot!(meili_snap::json_string!(response), @r###"
+    meili_snap::snapshot!(meili_snap::json_string!(response), @r#"
     {
       "displayedAttributes": [
         "*"
@@ -338,7 +345,41 @@ async fn secrets_are_hidden_in_settings() {
         "wordPosition",
         "exactness"
       ],
-      "stopWords": [],
+      "stopWords": [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "for",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "such",
+        "that",
+        "the",
+        "their",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "to",
+        "was",
+        "will",
+        "with"
+      ],
       "nonSeparatorTokens": [],
       "separatorTokens": [],
       "dictionary": [],
@@ -385,7 +426,7 @@ async fn secrets_are_hidden_in_settings() {
       "facetSearch": true,
       "prefixSearch": "indexingTime"
     }
-    "###);
+    "#);
 
     let (response, code) = server.get_task(settings_update_uid).await;
     meili_snap::snapshot!(code, @"200 OK");
@@ -499,7 +540,15 @@ async fn reset_all_settings() {
     assert_eq!(code, 200);
     assert_eq!(response["displayedAttributes"], json!(["*"]));
     assert_eq!(response["searchableAttributes"], json!(["*"]));
-    assert_eq!(response["stopWords"], json!([]));
+    // resetting brings back the default stop words
+    assert_eq!(
+        response["stopWords"],
+        json!([
+            "a", "an", "and", "are", "as", "at", "be", "but", "by", "for", "if", "in", "into",
+            "is", "it", "no", "not", "of", "on", "or", "such", "that", "the", "their", "then",
+            "there", "these", "they", "this", "to", "was", "will", "with"
+        ])
+    );
     assert_eq!(response["filterableAttributes"], json!([]));
     assert_eq!(response["synonyms"], json!({}));
     assert_eq!(
@@ -776,4 +825,35 @@ async fn test_searchable_attributes_order() {
     let (response, code) = index.settings().await;
     assert_eq!(code, 200, "{response}");
     assert_eq!(response["searchableAttributes"], json!(["title", "overview"]));
+}
+
+#[actix_rt::test]
+async fn default_stop_words_can_be_removed_and_reset() {
+    let server = Server::new_shared();
+    let index = server.unique_index();
+    let (task, _) = index
+        .add_documents(
+            json!([{ "id": 1, "text": "The crepes are good" }, { "id": 2, "text": "dogs" }]),
+            None,
+        )
+        .await;
+    server.wait_task(task.uid()).await.succeeded();
+
+    // "the" is a default stop word: alone, it is a placeholder search
+    let (response, _) = index.search_post(json!({ "q": "the " })).await;
+    snapshot!(response["estimatedTotalHits"], @"2");
+
+    // an empty list removes every stop word
+    let (task, _) = index.update_settings_stop_words(json!([])).await;
+    server.wait_task(task.uid()).await.succeeded();
+    let (response, _) = index.settings().await;
+    snapshot!(json_string!(response["stopWords"]), @"[]");
+    let (response, _) = index.search_post(json!({ "q": "the " })).await;
+    snapshot!(response["estimatedTotalHits"], @"1");
+
+    // resetting brings the default stop words back
+    let (task, _) = index.delete_settings().await;
+    server.wait_task(task.uid()).await.succeeded();
+    let (response, _) = index.settings().await;
+    snapshot!(response["stopWords"].as_array().unwrap().len(), @"33");
 }

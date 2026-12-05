@@ -434,7 +434,7 @@ fn set_nested_distinct_field() {
 
 #[test]
 fn default_stop_words() {
-    let index = TempIndex::new();
+    let index = TempIndex::new_with_default_settings();
 
     // First we send 3 documents with ids from 1 to 3.
     index
@@ -445,10 +445,16 @@ fn default_stop_words() {
         ]))
         .unwrap();
 
-    // Ensure there is no stop_words by default
+    // A new index starts with the default English stop words.
     let rtxn = index.read_txn().unwrap();
-    let stop_words = index.stop_words(&rtxn).unwrap();
-    assert!(stop_words.is_none());
+    let stop_words = index.stop_words(&rtxn).unwrap().unwrap();
+    let expected = crate::default_stop_words::default_stop_words_fst();
+    assert_eq!(stop_words.as_fst().as_bytes(), expected.as_fst().as_bytes());
+
+    // They are ignored in queries: "the" alone is a placeholder search.
+    let fields_ids_map = index.fields_ids_map(&rtxn).unwrap();
+    let result = index.search(&rtxn, &fields_ids_map).query("the ").execute().unwrap();
+    assert_eq!(result.documents_ids.len(), 3);
 }
 
 #[test]
@@ -505,7 +511,7 @@ fn set_and_reset_stop_words() {
     let result = index.search(&rtxn, &fields_ids_map).query("benoît").execute().unwrap();
     assert_eq!(result.documents_ids.len(), 1); // there is one benoit in our data
 
-    // now we'll reset the stop_words and ensure it's None
+    // resetting brings back the default stop words: "i" is not one of them, "the" and "are" are
     index
         .update_settings(|settings| {
             settings.reset_stop_words();
@@ -514,8 +520,21 @@ fn set_and_reset_stop_words() {
 
     let rtxn = index.read_txn().unwrap();
     let fields_ids_map = index.fields_ids_map(&rtxn).unwrap();
-    let stop_words = index.stop_words(&rtxn).unwrap();
-    assert!(stop_words.is_none());
+    let stop_words = index.stop_words(&rtxn).unwrap().unwrap();
+    let expected = crate::default_stop_words::default_stop_words_fst();
+    assert_eq!(stop_words.as_fst().as_bytes(), expected.as_fst().as_bytes());
+    let result = index.search(&rtxn, &fields_ids_map).query("i").execute().unwrap();
+    assert_eq!(result.documents_ids.len(), 1);
+
+    // an empty list removes every stop word
+    index
+        .update_settings(|settings| {
+            settings.set_stop_words(BTreeSet::new());
+        })
+        .unwrap();
+
+    let rtxn = index.read_txn().unwrap();
+    let fields_ids_map = index.fields_ids_map(&rtxn).unwrap();
 
     // now we can search for the stop words
     let result = index.search(&rtxn, &fields_ids_map).query("the").execute().unwrap();

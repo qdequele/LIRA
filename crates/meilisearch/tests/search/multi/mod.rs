@@ -271,7 +271,7 @@ async fn federation_multiple_search_single_index() {
         ]}))
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -315,8 +315,8 @@ async fn federation_multiple_search_single_index() {
           "id": "E",
           "_federation": {
             "indexUid": "SHARED_SCORE_DOCUMENTS",
-            "queriesPosition": 1,
-            "weightedRankingScore": 0.5
+            "queriesPosition": 2,
+            "weightedRankingScore": 0.4621212121212121
           }
         }
       ],
@@ -326,7 +326,7 @@ async fn federation_multiple_search_single_index() {
       "estimatedTotalHits": 5,
       "requestUid": "[uuid]"
     }
-    "###);
+    "#);
 }
 
 #[actix_rt::test]
@@ -646,7 +646,7 @@ async fn federation_multiple_search_multiple_indexes() {
         ]}))
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -794,31 +794,18 @@ async fn federation_multiple_search_multiple_indexes() {
           "id": "E",
           "_federation": {
             "indexUid": "SHARED_SCORE_DOCUMENTS",
-            "queriesPosition": 8,
-            "weightedRankingScore": 0.5
-          }
-        },
-        {
-          "title": "How to Train Your Dragon: The Hidden World",
-          "id": "166428",
-          "color": [
-            "green",
-            "red"
-          ],
-          "_federation": {
-            "indexUid": "SHARED_DOCUMENTS",
-            "queriesPosition": 6,
-            "weightedRankingScore": 0.4166666666666667
+            "queriesPosition": 9,
+            "weightedRankingScore": 0.4621212121212121
           }
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 12,
+      "estimatedTotalHits": 11,
       "requestUid": "[uuid]"
     }
-    "###);
+    "#);
 }
 
 #[actix_rt::test]
@@ -1122,7 +1109,7 @@ async fn federation_filter() {
         ]}))
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -1132,20 +1119,9 @@ async fn federation_filter() {
           "_federation": {
             "indexUid": "[uuid]",
             "queriesPosition": 0,
-            "weightedRankingScore": 2.7281746031746033
+            "weightedRankingScore": 2.4563492063492065
           },
-          "_rankingScore": 0.9093915343915344
-        },
-        {
-          "name": "Exclusive sale: green apple",
-          "id": "green-apple-boosted",
-          "BOOST": true,
-          "_federation": {
-            "indexUid": "[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 1.318181818181818
-          },
-          "_rankingScore": 0.4393939393939394
+          "_rankingScore": 0.8187830687830688
         },
         {
           "name": "Red apple gala",
@@ -1153,18 +1129,18 @@ async fn federation_filter() {
           "_federation": {
             "indexUid": "[uuid]",
             "queriesPosition": 1,
-            "weightedRankingScore": 0.953042328042328
+            "weightedRankingScore": 0.906084656084656
           },
-          "_rankingScore": 0.953042328042328
+          "_rankingScore": 0.906084656084656
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 3,
+      "estimatedTotalHits": 2,
       "requestUid": "[uuid]"
     }
-    "###);
+    "#);
 }
 
 #[actix_rt::test]
@@ -1871,7 +1847,7 @@ async fn federation_sort_different_indexes_same_criterion_same_direction() {
         ]}))
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -1894,9 +1870,9 @@ async fn federation_sort_different_indexes_same_criterion_same_direction() {
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 2,
-            "weightedRankingScore": 0.9528218694885362
+            "weightedRankingScore": 0.9166666666666666
           },
-          "_rankingScore": 0.9528218694885362
+          "_rankingScore": 0.9166666666666666
         },
         {
           "title": "Batman the dark knight returns: Part 1",
@@ -1904,48 +1880,38 @@ async fn federation_sort_different_indexes_same_criterion_same_direction() {
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 2,
-            "weightedRankingScore": 0.9528218694885362
+            "weightedRankingScore": 0.9166666666666666
           },
-          "_rankingScore": 0.9528218694885362
+          "_rankingScore": 0.9166666666666666
         },
         {
           "title": "Batman Returns",
           "id": "C",
           "_federation": {
             "indexUid": "batman-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.8317901234567902
+            "queriesPosition": 2,
+            "weightedRankingScore": 0.9166666666666666
           },
-          "_rankingScore": 0.8317901234567902
+          "_rankingScore": 0.9166666666666666
         },
         {
           "title": "Batman",
           "id": "D",
           "_federation": {
             "indexUid": "batman-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.23106060606060605
+            "queriesPosition": 2,
+            "weightedRankingScore": 0.9166666666666666
           },
-          "_rankingScore": 0.23106060606060605
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "batman-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.5
-          },
-          "_rankingScore": 0.5
+          "_rankingScore": 0.9166666666666666
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 6,
+      "estimatedTotalHits": 5,
       "requestUid": "[uuid]"
     }
-    "###);
+    "#);
 }
 
 #[actix_rt::test]
@@ -1970,29 +1936,9 @@ async fn federation_sort_different_indexes_plus_words() {
         ]}))
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
-        {
-          "title": "Batman the dark knight returns: Part 1",
-          "id": "A",
-          "_federation": {
-            "indexUid": "batman-[uuid]",
-            "queriesPosition": 1,
-            "weightedRankingScore": 1.0
-          },
-          "_rankingScore": 1.0
-        },
-        {
-          "title": "Batman the dark knight returns: Part 2",
-          "id": "B",
-          "_federation": {
-            "indexUid": "batman-[uuid]",
-            "queriesPosition": 1,
-            "weightedRankingScore": 1.0
-          },
-          "_rankingScore": 1.0
-        },
         {
           "title": "How to Train Your Dragon: The Hidden World",
           "id": "166428",
@@ -2011,10 +1957,10 @@ async fn federation_sort_different_indexes_plus_words() {
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 3,
+      "estimatedTotalHits": 1,
       "requestUid": "[uuid]"
     }
-    "###);
+    "#);
 
     // return titles ordered across indexes
     let (response, code) = server
@@ -2024,7 +1970,7 @@ async fn federation_sort_different_indexes_plus_words() {
         ]}))
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -2040,35 +1986,15 @@ async fn federation_sort_different_indexes_plus_words() {
             "weightedRankingScore": 1.0
           },
           "_rankingScore": 1.0
-        },
-        {
-          "title": "Batman the dark knight returns: Part 2",
-          "id": "B",
-          "_federation": {
-            "indexUid": "batman-[uuid]",
-            "queriesPosition": 1,
-            "weightedRankingScore": 1.0
-          },
-          "_rankingScore": 1.0
-        },
-        {
-          "title": "Batman the dark knight returns: Part 1",
-          "id": "A",
-          "_federation": {
-            "indexUid": "batman-[uuid]",
-            "queriesPosition": 1,
-            "weightedRankingScore": 1.0
-          },
-          "_rankingScore": 1.0
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 3,
+      "estimatedTotalHits": 1,
       "requestUid": "[uuid]"
     }
-    "###);
+    "#);
 }
 
 #[actix_rt::test]
@@ -2435,28 +2361,18 @@ async fn federation_sort_different_indexes_different_criterion_same_direction() 
         ]}))
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "batman-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.5
-          },
-          "_rankingScore": 0.5
-        },
         {
           "title": "Batman",
           "id": "D",
           "_federation": {
             "indexUid": "batman-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.23106060606060605
+            "queriesPosition": 2,
+            "weightedRankingScore": 0.9166666666666666
           },
-          "_rankingScore": 0.23106060606060605
+          "_rankingScore": 0.9166666666666666
         },
         {
           "title": "Captain Marvel",
@@ -2477,10 +2393,10 @@ async fn federation_sort_different_indexes_different_criterion_same_direction() 
           "id": "C",
           "_federation": {
             "indexUid": "batman-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.8317901234567902
+            "queriesPosition": 2,
+            "weightedRankingScore": 0.9166666666666666
           },
-          "_rankingScore": 0.8317901234567902
+          "_rankingScore": 0.9166666666666666
         },
         {
           "title": "Batman the dark knight returns: Part 2",
@@ -2488,9 +2404,9 @@ async fn federation_sort_different_indexes_different_criterion_same_direction() 
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 2,
-            "weightedRankingScore": 0.9528218694885362
+            "weightedRankingScore": 0.9166666666666666
           },
-          "_rankingScore": 0.9528218694885362
+          "_rankingScore": 0.9166666666666666
         },
         {
           "title": "Batman the dark knight returns: Part 1",
@@ -2498,18 +2414,18 @@ async fn federation_sort_different_indexes_different_criterion_same_direction() 
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 2,
-            "weightedRankingScore": 0.9528218694885362
+            "weightedRankingScore": 0.9166666666666666
           },
-          "_rankingScore": 0.9528218694885362
+          "_rankingScore": 0.9166666666666666
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 6,
+      "estimatedTotalHits": 5,
       "requestUid": "[uuid]"
     }
-    "###);
+    "#);
 }
 
 #[actix_rt::test]
@@ -2578,7 +2494,7 @@ async fn federation_limit_offset() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]" }), @r#"
         {
           "hits": [
             {
@@ -2665,26 +2581,18 @@ async fn federation_limit_offset() {
               "title": "Badman",
               "_federation": {
                 "indexUid": "SHARED_SCORE_DOCUMENTS",
-                "queriesPosition": 8,
-                "weightedRankingScore": 0.5
-              }
-            },
-            {
-              "title": "How to Train Your Dragon: The Hidden World",
-              "_federation": {
-                "indexUid": "SHARED_DOCUMENTS",
-                "queriesPosition": 6,
-                "weightedRankingScore": 0.4166666666666667
+                "queriesPosition": 9,
+                "weightedRankingScore": 0.4621212121212121
               }
             }
           ],
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 0,
-          "estimatedTotalHits": 12,
+          "estimatedTotalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 
     {
@@ -2704,7 +2612,7 @@ async fn federation_limit_offset() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [
             {
@@ -2719,10 +2627,10 @@ async fn federation_limit_offset() {
           "processingTimeMs": "[duration]",
           "limit": 1,
           "offset": 0,
-          "estimatedTotalHits": 12,
+          "estimatedTotalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 
     {
@@ -2742,7 +2650,7 @@ async fn federation_limit_offset() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [
             {
@@ -2813,26 +2721,18 @@ async fn federation_limit_offset() {
               "title": "Badman",
               "_federation": {
                 "indexUid": "SHARED_SCORE_DOCUMENTS",
-                "queriesPosition": 8,
-                "weightedRankingScore": 0.5
-              }
-            },
-            {
-              "title": "How to Train Your Dragon: The Hidden World",
-              "_federation": {
-                "indexUid": "SHARED_DOCUMENTS",
-                "queriesPosition": 6,
-                "weightedRankingScore": 0.4166666666666667
+                "queriesPosition": 9,
+                "weightedRankingScore": 0.4621212121212121
               }
             }
           ],
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 2,
-          "estimatedTotalHits": 12,
+          "estimatedTotalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 
     {
@@ -2852,16 +2752,16 @@ async fn federation_limit_offset() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [],
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 12,
-          "estimatedTotalHits": 12,
+          "estimatedTotalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 }
 
@@ -2889,7 +2789,7 @@ async fn federation_page_hits_per_page() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [
             {
@@ -2904,11 +2804,11 @@ async fn federation_page_hits_per_page() {
           "processingTimeMs": "[duration]",
           "hitsPerPage": 1,
           "page": 1,
-          "totalPages": 12,
-          "totalHits": 12,
+          "totalPages": 11,
+          "totalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 
     {
@@ -2928,7 +2828,7 @@ async fn federation_page_hits_per_page() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [
             {
@@ -2976,10 +2876,10 @@ async fn federation_page_hits_per_page() {
           "hitsPerPage": 5,
           "page": 2,
           "totalPages": 3,
-          "totalHits": 12,
+          "totalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 
     {
@@ -2999,17 +2899,17 @@ async fn federation_page_hits_per_page() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [],
           "processingTimeMs": "[duration]",
           "hitsPerPage": 20,
           "page": 12,
           "totalPages": 1,
-          "totalHits": 12,
+          "totalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 
     {
@@ -3029,17 +2929,17 @@ async fn federation_page_hits_per_page() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [],
           "processingTimeMs": "[duration]",
           "hitsPerPage": 20,
           "page": 0,
           "totalPages": 1,
-          "totalHits": 12,
+          "totalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 }
 
@@ -3067,7 +2967,7 @@ async fn federation_page_overrides_limit_offset() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [
             {
@@ -3091,10 +2991,10 @@ async fn federation_page_overrides_limit_offset() {
           "hitsPerPage": 2,
           "page": 1,
           "totalPages": 6,
-          "totalHits": 12,
+          "totalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 
     {
@@ -3114,7 +3014,7 @@ async fn federation_page_overrides_limit_offset() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [
             {
@@ -3201,16 +3101,8 @@ async fn federation_page_overrides_limit_offset() {
               "title": "Badman",
               "_federation": {
                 "indexUid": "SHARED_SCORE_DOCUMENTS",
-                "queriesPosition": 8,
-                "weightedRankingScore": 0.5
-              }
-            },
-            {
-              "title": "How to Train Your Dragon: The Hidden World",
-              "_federation": {
-                "indexUid": "SHARED_DOCUMENTS",
-                "queriesPosition": 6,
-                "weightedRankingScore": 0.4166666666666667
+                "queriesPosition": 9,
+                "weightedRankingScore": 0.4621212121212121
               }
             }
           ],
@@ -3218,10 +3110,10 @@ async fn federation_page_overrides_limit_offset() {
           "hitsPerPage": 20,
           "page": 1,
           "totalPages": 1,
-          "totalHits": 12,
+          "totalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 }
 
@@ -3249,7 +3141,7 @@ async fn federation_formatting() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]" }), @r#"
         {
           "hits": [
             {
@@ -3357,32 +3249,21 @@ async fn federation_formatting() {
               "title": "Badman",
               "_federation": {
                 "indexUid": "SHARED_SCORE_DOCUMENTS",
-                "queriesPosition": 8,
-                "weightedRankingScore": 0.5
+                "queriesPosition": 9,
+                "weightedRankingScore": 0.4621212121212121
               },
               "_formatted": {
                 "title": "<em>Badman</em>"
-              }
-            },
-            {
-              "title": "How to Train Your Dragon: The Hidden World",
-              "_federation": {
-                "indexUid": "SHARED_DOCUMENTS",
-                "queriesPosition": 6,
-                "weightedRankingScore": 0.4166666666666667
-              },
-              "_formatted": {
-                "title": "How to Train Your Dragon: <em>The</em> Hidden World"
               }
             }
           ],
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 0,
-          "estimatedTotalHits": 12,
+          "estimatedTotalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 
     {
@@ -3402,7 +3283,7 @@ async fn federation_formatting() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [
             {
@@ -3417,10 +3298,10 @@ async fn federation_formatting() {
           "processingTimeMs": "[duration]",
           "limit": 1,
           "offset": 0,
-          "estimatedTotalHits": 12,
+          "estimatedTotalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 
     {
@@ -3440,7 +3321,7 @@ async fn federation_formatting() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [
             {
@@ -3511,26 +3392,18 @@ async fn federation_formatting() {
               "title": "Badman",
               "_federation": {
                 "indexUid": "SHARED_SCORE_DOCUMENTS",
-                "queriesPosition": 8,
-                "weightedRankingScore": 0.5
-              }
-            },
-            {
-              "title": "How to Train Your Dragon: The Hidden World",
-              "_federation": {
-                "indexUid": "SHARED_DOCUMENTS",
-                "queriesPosition": 6,
-                "weightedRankingScore": 0.4166666666666667
+                "queriesPosition": 9,
+                "weightedRankingScore": 0.4621212121212121
               }
             }
           ],
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 2,
-          "estimatedTotalHits": 12,
+          "estimatedTotalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 
     {
@@ -3550,16 +3423,16 @@ async fn federation_formatting() {
             ]}))
             .await;
         snapshot!(code, @"200 OK");
-        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r###"
+        snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".requestUid" => "[uuid]" }), @r#"
         {
           "hits": [],
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 12,
-          "estimatedTotalHits": 12,
+          "estimatedTotalHits": 11,
           "requestUid": "[uuid]"
         }
-        "###);
+        "#);
     }
 }
 
@@ -3620,7 +3493,7 @@ async fn federation_null_weight() {
         ]}))
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -3630,20 +3503,9 @@ async fn federation_null_weight() {
           "_federation": {
             "indexUid": "fruits-[uuid]",
             "queriesPosition": 0,
-            "weightedRankingScore": 2.7281746031746033
+            "weightedRankingScore": 2.4563492063492065
           },
-          "_rankingScore": 0.9093915343915344
-        },
-        {
-          "name": "Exclusive sale: green apple",
-          "id": "green-apple-boosted",
-          "BOOST": true,
-          "_federation": {
-            "indexUid": "fruits-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 1.318181818181818
-          },
-          "_rankingScore": 0.4393939393939394
+          "_rankingScore": 0.8187830687830688
         },
         {
           "name": "Red apple gala",
@@ -3653,16 +3515,16 @@ async fn federation_null_weight() {
             "queriesPosition": 1,
             "weightedRankingScore": 0.0
           },
-          "_rankingScore": 0.953042328042328
+          "_rankingScore": 0.906084656084656
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 3,
+      "estimatedTotalHits": 2,
       "requestUid": "[uuid]"
     }
-    "###);
+    "#);
 }
 
 #[actix_rt::test]
@@ -3767,7 +3629,7 @@ async fn federation_federated_contains_facets() {
         ]}))
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -3776,7 +3638,7 @@ async fn federation_federated_contains_facets() {
           "_federation": {
             "indexUid": "fruits-[uuid]",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.953042328042328
+            "weightedRankingScore": 0.906084656084656
           }
         },
         {
@@ -3786,27 +3648,17 @@ async fn federation_federated_contains_facets() {
           "_federation": {
             "indexUid": "fruits-[uuid]",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.9093915343915344
-          }
-        },
-        {
-          "name": "Exclusive sale: green apple",
-          "id": "green-apple-boosted",
-          "BOOST": true,
-          "_federation": {
-            "indexUid": "fruits-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.4393939393939394
+            "weightedRankingScore": 0.8187830687830688
           }
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 3,
+      "estimatedTotalHits": 2,
       "requestUid": "[uuid]"
     }
-    "###);
+    "#);
 
     // fails
     let (response, code) = server
@@ -5459,7 +5311,7 @@ async fn federation_facets_different_indexes_same_facet() {
         ]}))
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -5475,7 +5327,7 @@ async fn federation_facets_different_indexes_same_facet() {
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 3,
-            "weightedRankingScore": 0.9528218694885362
+            "weightedRankingScore": 0.9166666666666666
           }
         },
         {
@@ -5491,7 +5343,7 @@ async fn federation_facets_different_indexes_same_facet() {
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 3,
-            "weightedRankingScore": 0.9528218694885362
+            "weightedRankingScore": 0.9166666666666666
           }
         },
         {
@@ -5506,8 +5358,8 @@ async fn federation_facets_different_indexes_same_facet() {
           "title": "Batman Returns",
           "_federation": {
             "indexUid": "batman-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.8317901234567902
+            "queriesPosition": 3,
+            "weightedRankingScore": 0.9166666666666666
           }
         },
         {
@@ -5522,44 +5374,19 @@ async fn federation_facets_different_indexes_same_facet() {
           "title": "Batman",
           "_federation": {
             "indexUid": "batman-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.23106060606060605
-          }
-        },
-        {
-          "title": "Batman",
-          "_federation": {
-            "indexUid": "batman_2-[uuid]",
-            "queriesPosition": 1,
-            "weightedRankingScore": 0.23106060606060605
-          }
-        },
-        {
-          "title": "Badman",
-          "_federation": {
-            "indexUid": "batman-[uuid]",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.5
-          }
-        },
-        {
-          "title": "Badman",
-          "_federation": {
-            "indexUid": "batman_2-[uuid]",
-            "queriesPosition": 1,
-            "weightedRankingScore": 0.5
+            "queriesPosition": 3,
+            "weightedRankingScore": 0.9166666666666666
           }
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 11,
+      "estimatedTotalHits": 8,
       "facetsByIndex": {
         "batman-[uuid]": {
           "distribution": {
             "title": {
-              "Badman": 1,
               "Batman": 1,
               "Batman Returns": 1,
               "Batman the dark knight returns: Part 1": 1,
@@ -5571,8 +5398,6 @@ async fn federation_facets_different_indexes_same_facet() {
         "batman_2-[uuid]": {
           "distribution": {
             "title": {
-              "Badman": 1,
-              "Batman": 1,
               "Batman Returns": 1,
               "Batman the dark knight returns: Part 1": 1,
               "Batman the dark knight returns: Part 2": 1
@@ -5587,7 +5412,7 @@ async fn federation_facets_different_indexes_same_facet() {
       },
       "requestUid": "[uuid]"
     }
-    "###);
+    "#);
 }
 
 #[actix_rt::test]

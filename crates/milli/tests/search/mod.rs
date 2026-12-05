@@ -50,6 +50,8 @@ pub fn setup_search_index_with_criteria(criteria: &[Criterion]) -> Index {
     let mut builder = Settings::new(&mut wtxn, &index, config);
 
     builder.set_criteria(criteria.to_vec());
+    // These tests were written for an index without stop words.
+    builder.set_stop_words(Default::default());
     builder.set_filterable_fields(vec![
         FilterableAttributesRule::Field(S("title")),
         FilterableAttributesRule::Field(S("tag")),

@@ -3,6 +3,9 @@ use meili_snap::{json_string, snapshot};
 use crate::common::Server;
 use crate::json;
 
+// Every query pins `"matchingStrategy": "last"`, the strategy these expected hits were written
+// for: the tests are about pinning, boosting and hiding documents, not about which query words may be dropped.
+
 #[actix_web::test]
 async fn routes_are_disabled_by_default() {
     let server = Server::new().await;
@@ -1165,7 +1168,8 @@ async fn disabling_the_feature_stops_applying_rules_to_search() {
     snapshot!(code, @"202 Accepted");
     server.wait_task(task.uid()).await.succeeded();
 
-    let (value, code) = index.search_post(json!({ "q": "batman returns" })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "batman returns", "matchingStrategy": "last" })).await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
     [
@@ -1184,7 +1188,8 @@ async fn disabling_the_feature_stops_applying_rules_to_search() {
     snapshot!(code, @"200 OK");
     snapshot!(value["dynamicSearchRules"], @"false");
 
-    let (value, code) = index.search_post(json!({ "q": "batman returns" })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "batman returns", "matchingStrategy": "last" })).await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
     [
@@ -1234,7 +1239,8 @@ async fn search_applies_pins_when_query_contains_value() {
     snapshot!(code, @"202 Accepted");
     server.wait_task(task.uid()).await.succeeded();
 
-    let (value, code) = index.search_post(json!({ "q": "Batman Returns" })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "Batman Returns", "matchingStrategy": "last" })).await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r#"
     [
@@ -1345,8 +1351,11 @@ async fn search_keeps_pins_that_miss_query_but_not_filters() {
     snapshot!(code, @"202 Accepted");
     server.wait_task(task.uid()).await.succeeded();
 
-    let (value, code) =
-        index.search_post(json!({ "q": "Batman Returns", "filter": "kind = keep" })).await;
+    let (value, code) = index
+        .search_post(
+            json!({ "q": "Batman Returns", "matchingStrategy": "last", "filter": "kind = keep" }),
+        )
+        .await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r#"
     [
@@ -1435,7 +1444,7 @@ async fn search_keeps_hybrid_pins_that_miss_query_but_not_filters() {
 
     let (value, code) = index
         .search_post(json!({
-            "q": "Batman Returns",
+            "q": "Batman Returns", "matchingStrategy": "last",
             "filter": "kind = keep",
             "vector": [1.0, 1.0],
             "hybrid": {
@@ -1517,8 +1526,11 @@ async fn search_counts_pins_that_miss_query() {
     snapshot!(code, @"202 Accepted");
     server.wait_task(task.uid()).await.succeeded();
 
-    let (value, code) =
-        index.search_post(json!({ "q": "Batman Returns", "filter": "kind = keep" })).await;
+    let (value, code) = index
+        .search_post(
+            json!({ "q": "Batman Returns", "matchingStrategy": "last", "filter": "kind = keep" }),
+        )
+        .await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value, { ".requestUid" => "[uuid]", ".processingTimeMs" => "[duration]" }), @r#"
     {
@@ -1545,7 +1557,7 @@ async fn search_counts_pins_that_miss_query() {
 
     let (value, code) = index
         .search_post(json!({
-            "q": "Batman Returns",
+            "q": "Batman Returns", "matchingStrategy": "last",
             "filter": "kind = keep",
             "page": 2,
             "hitsPerPage": 1
@@ -1607,7 +1619,9 @@ async fn search_distinct_deduplicates_pinned_documents() {
     snapshot!(code, @"202 Accepted");
     server.wait_task(task.uid()).await.succeeded();
 
-    let (value, code) = index.search_post(json!({ "q": "Batman", "distinct": "series" })).await;
+    let (value, code) = index
+        .search_post(json!({ "q": "Batman", "matchingStrategy": "last", "distinct": "series" }))
+        .await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value, { ".requestUid" => "[uuid]", ".processingTimeMs" => "[duration]" }), @r#"
     {
@@ -1678,7 +1692,7 @@ async fn search_facet_distribution_counts_pins_that_miss_query() {
 
     let (value, code) = index
         .search_post(json!({
-            "q": "Batman Returns",
+            "q": "Batman Returns", "matchingStrategy": "last",
             "filter": "kind = keep",
             "facets": ["color"]
         }))
@@ -1833,8 +1847,11 @@ async fn filter_conditions() {
     server.wait_task(task.uid()).await.succeeded();
 
     // only query matches, no filter
-    let (value, code) =
-        index.search_post(json!({ "q": "Matrix", "showRankingScoreDetails": true })).await;
+    let (value, code) = index
+        .search_post(
+            json!({ "q": "Matrix", "matchingStrategy": "last", "showRankingScoreDetails": true }),
+        )
+        .await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
     [
@@ -1886,7 +1903,7 @@ async fn filter_conditions() {
     // pin on query + filter
     let (value, code) = index
         .search_post(
-            json!({ "q": "Matrix", "filter": "genres = action", "showRankingScoreDetails": true }),
+            json!({ "q": "Matrix", "matchingStrategy": "last", "filter": "genres = action", "showRankingScoreDetails": true }),
         )
         .await;
     snapshot!(code, @"200 OK");
@@ -1956,7 +1973,7 @@ async fn filter_conditions() {
 
     // pin on query + filter still works if overconstrained
     let (value, code) = index
-        .search_post(json!({ "q": "Matrix", "filter": "series = batman AND genres = action", "showRankingScoreDetails": true }))
+        .search_post(json!({ "q": "Matrix", "matchingStrategy": "last", "filter": "series = batman AND genres = action", "showRankingScoreDetails": true }))
         .await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
@@ -2025,7 +2042,7 @@ async fn filter_conditions() {
 
     // pin on query + filter still works if overconstrained 2
     let (value, code) = index
-        .search_post(json!({ "q": "Matrix", "filter": "series = batman OR genres = action", "showRankingScoreDetails": true }))
+        .search_post(json!({ "q": "Matrix", "matchingStrategy": "last", "filter": "series = batman OR genres = action", "showRankingScoreDetails": true }))
         .await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
@@ -2095,7 +2112,7 @@ async fn filter_conditions() {
     // pin on filter alone doesn't work
     let (value, code) = index
         .search_post(
-            json!({ "q": "", "filter": "series = batman", "showRankingScoreDetails": true }),
+            json!({ "q": "", "matchingStrategy": "last", "filter": "series = batman", "showRankingScoreDetails": true }),
         )
         .await;
     snapshot!(code, @"200 OK");
@@ -2158,7 +2175,7 @@ async fn filter_conditions() {
     // only first rule triggers
     let (value, code) = index
         .search_post(
-            json!({ "q": "Matrix", "filter": "genres = action", "showRankingScoreDetails": true }),
+            json!({ "q": "Matrix", "matchingStrategy": "last", "filter": "genres = action", "showRankingScoreDetails": true }),
         )
         .await;
     snapshot!(code, @"200 OK");
@@ -2228,7 +2245,7 @@ async fn filter_conditions() {
 
     // only second rule
     let (value, code) = index
-        .search_post(json!({ "q": "Batman", "filter": "genres = Action AND series = Batman", "showRankingScoreDetails": true }))
+        .search_post(json!({ "q": "Batman", "matchingStrategy": "last", "filter": "genres = Action AND series = Batman", "showRankingScoreDetails": true }))
         .await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
@@ -2296,7 +2313,7 @@ async fn filter_conditions() {
 
     // no rule
     let (value, code) = index
-        .search_post(json!({ "q": "Batman", "filter": "genres = action OR series = batman", "showRankingScoreDetails": true }))
+        .search_post(json!({ "q": "Batman", "matchingStrategy": "last", "filter": "genres = action OR series = batman", "showRankingScoreDetails": true }))
         .await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
@@ -2461,7 +2478,8 @@ async fn duplicated_word_constraints() {
     snapshot!(code, @"202 Accepted");
     server.wait_task(task.uid()).await.succeeded();
 
-    let (value, code) = index.search_post(json!({ "q": "mario luigi" })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "mario luigi", "matchingStrategy": "last" })).await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
     [
@@ -2474,7 +2492,8 @@ async fn duplicated_word_constraints() {
     ]
     "###);
 
-    let (value, code) = index.search_post(json!({ "q": "mario" })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "mario", "matchingStrategy": "last" })).await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
     [
@@ -2484,7 +2503,8 @@ async fn duplicated_word_constraints() {
     ]
     "###);
 
-    let (value, code) = index.search_post(json!({ "q": "mario mario" })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "mario mario", "matchingStrategy": "last" })).await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
     [
@@ -2693,8 +2713,11 @@ async fn search_applies_precedenceless_rules() {
     snapshot!(code, @"202 Accepted");
     server.wait_task(task.uid()).await.succeeded();
 
-    let (value, code) =
-        index.search_post(json!({ "q": "Missing", "showRankingScoreDetails": true })).await;
+    let (value, code) = index
+        .search_post(
+            json!({ "q": "Missing", "matchingStrategy": "last", "showRankingScoreDetails": true }),
+        )
+        .await;
     snapshot!(code, @"200 OK");
     snapshot!(json_string!(value["hits"]), @r###"
     [
@@ -2771,8 +2794,8 @@ async fn multi_search_deduplicates_pins() {
           "federation": {},
           "queries": [
             // 2 identical queries, both trigger the DSR
-           { "q": "Batman Returns", "indexUid": "movies", "showRankingScoreDetails": true },
-           { "q": "Batman Returns", "indexUid": "movies", "showRankingScoreDetails": true }
+           { "q": "Batman Returns", "matchingStrategy": "last", "indexUid": "movies", "showRankingScoreDetails": true },
+           { "q": "Batman Returns", "matchingStrategy": "last", "indexUid": "movies", "showRankingScoreDetails": true }
           ]
         }))
         .await;
@@ -2924,8 +2947,8 @@ async fn multi_search_lower_precedence_pin_wins() {
           "federation": {},
           "queries": [
             // each query triggers one DSR, each DSR wants to pin the same document in different locations
-           { "q": "Returns", "indexUid": "movies", "showRankingScoreDetails": true },
-           { "q": "Batman", "indexUid": "movies", "showRankingScoreDetails": true }
+           { "q": "Returns", "matchingStrategy": "last", "indexUid": "movies", "showRankingScoreDetails": true },
+           { "q": "Batman", "matchingStrategy": "last", "indexUid": "movies", "showRankingScoreDetails": true }
           ]
         }))
         .await;
@@ -3060,7 +3083,8 @@ async fn search_removes_hidden_documents() {
     server.wait_task(task.uid()).await.succeeded();
 
     // regular search shows all three docs
-    let (value, code) = index.search_post(json!({ "q": "doc", "limit": 10 })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "doc", "matchingStrategy": "last", "limit": 10 })).await;
     snapshot!(code, @"200 OK");
 
     snapshot!(json_string!(value["hits"]), @r###"
@@ -3100,7 +3124,8 @@ async fn search_removes_hidden_documents() {
     server.wait_task(task.uid()).await.succeeded();
 
     // searching for "doc" hides the hidden doc
-    let (value, code) = index.search_post(json!({ "q": "doc", "limit": 10 })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "doc", "matchingStrategy": "last", "limit": 10 })).await;
     snapshot!(code, @"200 OK");
 
     snapshot!(json_string!(value["hits"]), @r###"
@@ -3115,7 +3140,8 @@ async fn search_removes_hidden_documents() {
     "###);
 
     // placeholder search still show the doc
-    let (value, code) = index.search_post(json!({ "q": "", "limit": 10 })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "", "matchingStrategy": "last", "limit": 10 })).await;
     snapshot!(code, @"200 OK");
 
     snapshot!(json_string!(value["hits"]), @r###"
@@ -3277,7 +3303,9 @@ async fn search_boost_deboost_hide() {
     server.wait_task(task.uid()).await.succeeded();
 
     // "natural" search without a DSR
-    let (value, code) = index.search_post(json!({ "q": "doc optional", "limit": 10 })).await;
+    let (value, code) = index
+        .search_post(json!({ "q": "doc optional", "matchingStrategy": "last", "limit": 10 }))
+        .await;
     snapshot!(code, @"200 OK");
 
     snapshot!(json_string!(value["hits"]), @r###"
@@ -3321,7 +3349,7 @@ async fn search_boost_deboost_hide() {
     server.wait_task(task.uid()).await.succeeded();
 
     // same search with the DSR
-    let (value, code) = index.search_post(json!({ "q": "doc optional", "showRankingScore": true, "showRankingScoreDetails": true, "limit": 10 })).await;
+    let (value, code) = index.search_post(json!({ "q": "doc optional", "matchingStrategy": "last", "showRankingScore": true, "showRankingScoreDetails": true, "limit": 10 })).await;
     snapshot!(code, @"200 OK");
 
     snapshot!(json_string!(value["hits"]), @r###"
@@ -3495,7 +3523,8 @@ async fn search_scale_combination() {
     server.wait_task(task.uid()).await.succeeded();
 
     // "natural" search without a DSR
-    let (value, code) = index.search_post(json!({ "q": "", "limit": 10 })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "", "matchingStrategy": "last", "limit": 10 })).await;
     snapshot!(code, @"200 OK");
 
     snapshot!(json_string!(value["hits"]), @r###"
@@ -3594,7 +3623,7 @@ async fn search_scale_combination() {
 
     // search with the DSRs
     let (value, code) =
-        index.search_post(json!({ "q": "", "showRankingScoreDetails": true,"limit": 10 })).await;
+        index.search_post(json!({ "q": "", "matchingStrategy": "last", "showRankingScoreDetails": true,"limit": 10 })).await;
     snapshot!(code, @"200 OK");
 
     snapshot!(json_string!(value["hits"]), @r###"
@@ -3766,7 +3795,7 @@ async fn search_pin_wins_over_boost() {
     // search that should put organic docs first
     let (value, code) = index
         .search_post(
-            json!({ "q": "doc premier organic", "limit": 10, "showRankingScoreDetails": true }),
+            json!({ "q": "doc premier organic", "matchingStrategy": "last", "limit": 10, "showRankingScoreDetails": true }),
         )
         .await;
     snapshot!(code, @"200 OK");
@@ -3900,7 +3929,8 @@ async fn search_ids_and_filter() {
     server.wait_task(task.uid()).await.succeeded();
 
     // placeholder search keeps document that is in filter but not in ids
-    let (value, code) = index.search_post(json!({ "q": "", "limit": 10 })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "", "matchingStrategy": "last", "limit": 10 })).await;
     snapshot!(code, @"200 OK");
 
     snapshot!(json_string!(value["hits"]), @r###"
@@ -3980,7 +4010,8 @@ async fn search_pin_wins_over_hide() {
     server.wait_task(task.uid()).await.succeeded();
 
     // placeholder search hides all hidden docs
-    let (value, code) = index.search_post(json!({ "q": "", "limit": 10 })).await;
+    let (value, code) =
+        index.search_post(json!({ "q": "", "matchingStrategy": "last", "limit": 10 })).await;
     snapshot!(code, @"200 OK");
 
     snapshot!(json_string!(value["hits"]), @r###"
@@ -3998,7 +4029,7 @@ async fn search_pin_wins_over_hide() {
 
     // search on doc which has both rules active keeps the hidden doc because it is pinned
     let (value, code) =
-        index.search_post(json!({ "q": "doc", "limit": 10, "showRankingScoreDetails":true })).await;
+        index.search_post(json!({ "q": "doc", "matchingStrategy": "last", "limit": 10, "showRankingScoreDetails":true })).await;
     snapshot!(code, @"200 OK");
 
     snapshot!(json_string!(value["hits"]), @r###"
@@ -4129,8 +4160,8 @@ async fn multi_search_boost() {
         .multi_search(json!({
           "federation": {},
           "queries": [
-           { "q": "Returns Superman Prequel", "indexUid": "movies", "showRankingScore": true },
-           { "q": "Returns Superman Prequel", "indexUid": "comics", "showRankingScore": true }
+           { "q": "Returns Superman Prequel", "matchingStrategy": "last", "indexUid": "movies", "showRankingScore": true },
+           { "q": "Returns Superman Prequel", "matchingStrategy": "last", "indexUid": "comics", "showRankingScore": true }
           ]
         }))
         .await;
@@ -4245,8 +4276,8 @@ async fn multi_search_boost() {
         .multi_search(json!({
           "federation": {},
           "queries": [
-           { "q": "Returns Superman Prequel", "indexUid": "movies", "showRankingScore": true, "showRankingScoreDetails": true },
-           { "q": "Returns Superman Prequel", "indexUid": "comics", "showRankingScore": true, "showRankingScoreDetails": true }
+           { "q": "Returns Superman Prequel", "matchingStrategy": "last", "indexUid": "movies", "showRankingScore": true, "showRankingScoreDetails": true },
+           { "q": "Returns Superman Prequel", "matchingStrategy": "last", "indexUid": "comics", "showRankingScore": true, "showRankingScoreDetails": true }
           ]
         }))
         .await;
@@ -4574,8 +4605,8 @@ async fn multi_search_boost() {
         .multi_search(json!({
           "federation": {},
           "queries": [
-           { "q": "", "indexUid": "movies", "showRankingScoreDetails": true },
-           { "q": "", "indexUid": "comics", "showRankingScoreDetails": true }
+           { "q": "", "matchingStrategy": "last", "indexUid": "movies", "showRankingScoreDetails": true },
+           { "q": "", "matchingStrategy": "last", "indexUid": "comics", "showRankingScoreDetails": true }
           ]
         }))
         .await;
@@ -4762,7 +4793,7 @@ mod enterprise_edition {
 
         let (value, code) = index
             .search_with_headers(
-                json!({"inlineRule": inline_rule, "q": "doc 2", "showRankingScoreDetails": true}),
+                json!({"inlineRule": inline_rule, "q": "doc 2", "matchingStrategy": "last", "showRankingScoreDetails": true}),
                 vec![("Meili-Include-Metadata", "true")],
             )
             .await;
@@ -4909,8 +4940,8 @@ mod enterprise_edition {
             .multi_search_with_headers(
                 json!({
                   "queries": [
-                    {"indexUid": "products", "q": "doc 2", "showRankingScoreDetails": true},
-                    {"indexUid": "products", "q": "doc 2", "showRankingScoreDetails": true, "inlineRule": inline_rule}
+                    {"indexUid": "products", "q": "doc 2", "matchingStrategy": "last", "showRankingScoreDetails": true},
+                    {"indexUid": "products", "q": "doc 2", "matchingStrategy": "last", "showRankingScoreDetails": true, "inlineRule": inline_rule}
                   ]
                 }),
                 vec![("Meili-Include-Metadata", "true")],
@@ -5201,8 +5232,8 @@ mod enterprise_edition {
             .multi_search_with_headers(
                 json!({
                   "queries": [
-                    {"indexUid": "products", "q": "doc 2", "showRankingScoreDetails": true},
-                    {"indexUid": "products", "q": "doc 2", "showRankingScoreDetails": true, "inlineRule": db_inline_rule}
+                    {"indexUid": "products", "q": "doc 2", "matchingStrategy": "last", "showRankingScoreDetails": true},
+                    {"indexUid": "products", "q": "doc 2", "matchingStrategy": "last", "showRankingScoreDetails": true, "inlineRule": db_inline_rule}
                   ]
                 }),
                 vec![("Meili-Include-Metadata", "true")],
@@ -5563,7 +5594,7 @@ mod enterprise_edition {
                     },
                     {
                       "indexUid": "products",
-                      "q": "super hero",
+                      "q": "super hero", "matchingStrategy": "last",
                       "filter": "category = shirt",
                       "page": 0,
                       "inlineRule": {
@@ -5586,7 +5617,7 @@ mod enterprise_edition {
                     },
                     {
                       "indexUid": "products",
-                      "q": "super hero",
+                      "q": "super hero", "matchingStrategy": "last",
                       "filter": "category = shirt AND color = yellow",
                       "page": 0,
                       "inlineRule": {

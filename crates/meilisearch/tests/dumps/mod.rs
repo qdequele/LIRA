@@ -2547,7 +2547,7 @@ async fn generate_and_import_dump_containing_vectors() {
 
     let (response, code) = index.settings().await;
     meili_snap::snapshot!(code, @"200 OK");
-    meili_snap::snapshot!(meili_snap::json_string!(response), @r###"
+    meili_snap::snapshot!(meili_snap::json_string!(response), @r#"
     {
       "displayedAttributes": [
         "*"
@@ -2566,7 +2566,41 @@ async fn generate_and_import_dump_containing_vectors() {
         "wordPosition",
         "exactness"
       ],
-      "stopWords": [],
+      "stopWords": [
+        "a",
+        "an",
+        "and",
+        "are",
+        "as",
+        "at",
+        "be",
+        "but",
+        "by",
+        "for",
+        "if",
+        "in",
+        "into",
+        "is",
+        "it",
+        "no",
+        "not",
+        "of",
+        "on",
+        "or",
+        "such",
+        "that",
+        "the",
+        "their",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "to",
+        "was",
+        "will",
+        "with"
+      ],
       "nonSeparatorTokens": [],
       "separatorTokens": [],
       "dictionary": [],
@@ -2610,7 +2644,7 @@ async fn generate_and_import_dump_containing_vectors() {
       "facetSearch": true,
       "prefixSearch": "indexingTime"
     }
-    "###);
+    "#);
 
     index
         .search(json!({"retrieveVectors": true}), |response, code| {
