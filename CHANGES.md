@@ -212,7 +212,8 @@ Status: not merged yet.
 - The Ollama and legacy indexer jobs run only when the `meilisearch` crate is affected. The declarative tests run when `meilisearch`, `xtask` or `workloads/tests/` is. Clippy, rustfmt and the release build run when any crate is.
 - A pull request that changes no crate (documentation, benchmark workloads, other workflows) runs no test job.
 - A change to `Cargo.toml`, `Cargo.lock`, the toolchain, `clippy.toml`, the workflow or the script selects every crate. So does a path the script cannot place.
-- The whole suite runs when a release is published, in addition to the nightly and manual runs. That run includes the macOS, all-features and disabled-tokenization jobs, which pull requests never run. A merge to `main` starts no run.
+- The whole suite runs on every pushed tag, in addition to the nightly and manual runs. That run includes the macOS, all-features and disabled-tokenization jobs, which pull requests never run. A merge to `main` starts no run.
+- The three workflows that publish a release (binaries and OpenAPI files, Docker images, APT and Homebrew) start with a job that waits for the test suite run of the tag's commit (`wait-for-test-suite.yml`). They publish nothing when it fails. Their nightly and manual runs do not wait.
 - A new push to a pull request cancels the run of the previous one.
 - `routes-macros` asks for syn's `extra-traits` feature, which it uses. It compiled only because another crate of the workspace enabled it.
 
@@ -245,6 +246,7 @@ Each of the 27 crates compiles when selected alone, with `cargo check --tests -p
 - A change in milli or below still tests the crates that hold most of the test time (`milli`, `index-scheduler`, `meilisearch`), so it saves little.
 - With `-p`, cargo enables only the features the selected crates ask for; with `--all` it enables those of the whole workspace. A crate can then build differently on a pull request and in the whole suite.
 - A regression in a crate that is not selected is found after the merge, by the nightly run at the latest, not before.
-- The run on a release starts with the workflows that publish it and does not hold them back: a failure is known after the assets are built.
+- A release is published only after the whole suite ends, so it takes the duration of the suite longer. A flaky test blocks it until the failed jobs and the waiting jobs are run again.
+- The `latest` git tag workflow does not wait for the suite.
 - The lists of top-level paths in the script are kept by hand.
 - The benchmark, fuzzer, OpenAPI and SDK workflows are not changed.

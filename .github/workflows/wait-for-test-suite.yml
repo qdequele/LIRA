@@ -1,0 +1,58 @@
+name: Wait for the test suite
+
+# Called by the workflows that publish a release. On a tag, the job waits for
+# the run of the test suite on the same commit and fails when that run does
+# not succeed, so that the jobs that need it publish nothing. On a branch
+# (nightly and manual runs), there is nothing to wait for and it passes.
+#
+# The test suite starts on every pushed tag (see test-suite.yml). After a
+# failure, re-run the failed jobs of the test suite, then this job.
+
+on:
+  workflow_call:
+
+jobs:
+  wait:
+    name: Wait for the test suite
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for the test suite run of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          COMMIT: ${{ github.sha }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [ "$REF_TYPE" != "tag" ]; then
+            echo "Not a tag: there is no test suite run to wait for."
+            exit 0
+          fi
+
+          # The run is created by the push of the tag, which can come a few
+          # seconds after this one starts.
+          run_id=""
+          for _ in $(seq 1 30); do
+            run_id=$(gh run list --repo "$REPOSITORY" --workflow test-suite.yml \
+              --commit "$COMMIT" --event push --limit 1 \
+              --json databaseId --jq '.[0].databaseId // empty')
+            if [ -n "$run_id" ]; then break; fi
+            sleep 20
+          done
+          if [ -z "$run_id" ]; then
+            echo "::error::No run of the test suite was found for $COMMIT"
+            exit 1
+          fi
+          echo "Waiting for https://github.com/$REPOSITORY/actions/runs/$run_id"
+
+          while true; do
+            state=$(gh run view "$run_id" --repo "$REPOSITORY" \
+              --json status,conclusion --jq '.status + " " + (.conclusion // "")')
+            case "$state" in
+              "completed success") echo "The test suite passed."; exit 0 ;;
+              completed*) echo "::error::The test suite ended with: $state"; exit 1 ;;
+            esac
+            sleep 60
+          done
