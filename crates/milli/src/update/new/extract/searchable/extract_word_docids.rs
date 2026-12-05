@@ -42,7 +42,7 @@ unsafe impl MostlySend for WordDocidsBalancedCaches<'_> {}
 
 /// Whether to extract or skip fields during word extraction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum FieldDbExtraction {
+pub(super) enum FieldDbExtraction {
     /// Extract the word and put it into the fid-based databases.
     Extract,
     /// Do not store the word in the fid-based databases.
@@ -51,7 +51,7 @@ enum FieldDbExtraction {
 
 /// Whether to extract or skip word positions during word extraction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WordPositionExtraction {
+pub(super) enum WordPositionExtraction {
     /// Extract the word position and put it into the position-based databases.
     Extract,
     /// Do not store the word position in the position-based databases.
@@ -72,7 +72,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn insert_add_u32(
+    pub(super) fn insert_add_u32(
         &mut self,
         field_id: FieldId,
         position: u16,
@@ -127,7 +127,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn insert_del_u32(
+    pub(super) fn insert_del_u32(
         &mut self,
         field_id: FieldId,
         position: u16,
@@ -181,7 +181,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
         Ok(())
     }
 
-    fn flush_fid_word_count(&mut self, buffer: &mut BumpVec<u8>) -> Result<()> {
+    pub(super) fn flush_fid_word_count(&mut self, buffer: &mut BumpVec<u8>) -> Result<()> {
         for (fid, (current_count, new_count)) in self.fid_word_count.drain() {
             if current_count != new_count {
                 if let Some(current_count) =
@@ -218,7 +218,7 @@ pub struct WordDocidsCaches<'extractor> {
 }
 
 impl<'extractor> WordDocidsCaches<'extractor> {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             word_docids: Vec::new(),
             word_fid_docids: Vec::new(),
@@ -228,7 +228,7 @@ impl<'extractor> WordDocidsCaches<'extractor> {
         }
     }
 
-    fn push(&mut self, other: WordDocidsBalancedCaches<'extractor>) -> Result<()> {
+    pub(super) fn push(&mut self, other: WordDocidsBalancedCaches<'extractor>) -> Result<()> {
         let WordDocidsBalancedCaches {
             word_docids,
             word_fid_docids,

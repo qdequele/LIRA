@@ -4,17 +4,14 @@ use std::rc::Rc;
 
 use bumpalo::Bump;
 
-use super::match_searchable_field;
-use super::tokenize_document::{tokenizer_builder, DocumentTokenizer};
+use super::tokenize_document::DocumentTokenizer;
 use crate::fields_ids_map::metadata::Metadata;
 use crate::proximity::ProximityPrecision::*;
 use crate::proximity::{index_proximity, MAX_DISTANCE};
 use crate::update::new::document::{Document, DocumentContext};
 use crate::update::new::extract::cache::BalancedCaches;
 use crate::update::new::extract::searchable::OneOrTwoTokenizers;
-use crate::update::new::indexer::document_changes::{
-    extract, DocumentChanges, Extractor, IndexingContext,
-};
+use crate::update::new::indexer::document_changes::IndexingContext;
 use crate::update::new::indexer::settings_change_extract;
 use crate::update::new::indexer::settings_changes::{
     DocumentsIndentifiers, SettingsChangeExtractor,
@@ -22,222 +19,13 @@ use crate::update::new::indexer::settings_changes::{
 use crate::update::new::ref_cell_ext::RefCellExt as _;
 use crate::update::new::steps::IndexingStep;
 use crate::update::new::thread_local::{FullySend, ThreadLocal};
-use crate::update::new::{DocumentChange, DocumentIdentifiers};
+use crate::update::new::DocumentIdentifiers;
 use crate::update::settings::SettingsDelta;
-use crate::{FieldId, PatternMatch, Result, UserError, MAX_POSITION_PER_ATTRIBUTE};
-
-pub struct WordPairProximityDocidsExtractorData<'a> {
-    tokenizer: DocumentTokenizer<'a>,
-    searchable_attributes: Option<Vec<&'a str>>,
-    max_memory_by_thread: Option<usize>,
-    buckets: usize,
-}
-
-impl<'extractor> Extractor<'extractor> for WordPairProximityDocidsExtractorData<'_> {
-    type Data = RefCell<BalancedCaches<'extractor>>;
-
-    fn init_data(&self, extractor_alloc: &'extractor Bump) -> Result<Self::Data> {
-        Ok(RefCell::new(BalancedCaches::new_in(
-            self.buckets,
-            self.max_memory_by_thread,
-            extractor_alloc,
-        )))
-    }
-
-    fn process<'doc>(
-        &self,
-        changes: impl Iterator<Item = Result<DocumentChange<'doc>>>,
-        context: &DocumentContext<Self::Data>,
-    ) -> Result<()> {
-        for change in changes {
-            let change = change?;
-            WordPairProximityDocidsExtractor::extract_document_change(
-                context,
-                &self.tokenizer,
-                self.searchable_attributes.as_deref(),
-                change,
-            )?;
-        }
-        Ok(())
-    }
-}
+use crate::{FieldId, PatternMatch, Result, MAX_POSITION_PER_ATTRIBUTE};
 
 pub struct WordPairProximityDocidsExtractor;
 
 impl WordPairProximityDocidsExtractor {
-    pub fn run_extraction<'pl, 'fid, 'indexer, 'index, 'extractor, DC: DocumentChanges<'pl>>(
-        document_changes: &DC,
-        indexing_context: IndexingContext<'fid, 'indexer, 'index>,
-        extractor_allocs: &'extractor mut ThreadLocal<FullySend<Bump>>,
-        step: IndexingStep,
-    ) -> Result<Vec<BalancedCaches<'extractor>>> {
-        // Warning: this is duplicated code from extract_word_docids.rs
-        let rtxn = indexing_context.index.read_txn()?;
-        let stop_words = indexing_context.index.stop_words(&rtxn)?;
-        let allowed_separators = indexing_context.index.allowed_separators(&rtxn)?;
-        let allowed_separators: Option<Vec<_>> =
-            allowed_separators.as_ref().map(|s| s.iter().map(String::as_str).collect());
-        let dictionary = indexing_context.index.dictionary(&rtxn)?;
-        let dictionary: Option<Vec<_>> =
-            dictionary.as_ref().map(|s| s.iter().map(String::as_str).collect());
-        let mut builder = tokenizer_builder(
-            stop_words.as_ref(),
-            allowed_separators.as_deref(),
-            dictionary.as_deref(),
-        );
-        let tokenizer = builder.build();
-        let localized_attributes_rules =
-            indexing_context.index.localized_attributes_rules(&rtxn)?.unwrap_or_default();
-        let document_tokenizer = DocumentTokenizer {
-            tokenizer: &tokenizer,
-            localized_attributes_rules: &localized_attributes_rules,
-            max_positions_per_attributes: MAX_POSITION_PER_ATTRIBUTE,
-        };
-        let extractor_data = WordPairProximityDocidsExtractorData {
-            tokenizer: document_tokenizer,
-            searchable_attributes: indexing_context.index.user_defined_searchable_fields(&rtxn)?,
-            max_memory_by_thread: indexing_context.grenad_parameters.max_memory_by_thread(),
-            buckets: rayon::current_num_threads(),
-        };
-        let datastore = ThreadLocal::new();
-        {
-            let span =
-                tracing::trace_span!(target: "indexing::documents::extract", "docids_extraction");
-            let _entered = span.enter();
-            extract(
-                document_changes,
-                &extractor_data,
-                indexing_context,
-                extractor_allocs,
-                &datastore,
-                step,
-            )?;
-        }
-
-        Ok(datastore.into_iter().map(RefCell::into_inner).collect())
-    }
-
-    // This method is reimplemented to count the number of words in the document in each field
-    // and to store the docids of the documents that have a number of words in a given field
-    // equal to or under than MAX_COUNTED_WORDS.
-    fn extract_document_change(
-        context: &DocumentContext<RefCell<BalancedCaches<'_>>>,
-        document_tokenizer: &DocumentTokenizer,
-        searchable_attributes: Option<&[&str]>,
-        document_change: DocumentChange,
-    ) -> Result<()> {
-        let doc_alloc = &context.doc_alloc;
-
-        let index = context.index;
-        let rtxn = &context.rtxn;
-
-        let mut key_buffer = bumpalo::collections::Vec::new_in(doc_alloc);
-        let mut del_word_pair_proximity = bumpalo::collections::Vec::new_in(doc_alloc);
-        let mut add_word_pair_proximity = bumpalo::collections::Vec::new_in(doc_alloc);
-
-        let mut new_fields_ids_map = context.new_fields_ids_map.borrow_mut_or_yield();
-        let new_fields_ids_map = &mut *new_fields_ids_map;
-
-        let mut cached_sorter = context.data.borrow_mut_or_yield();
-        let cached_sorter = &mut *cached_sorter;
-
-        // is a vecdequeue, and will be smol, so can stay on the heap for now
-        let mut word_positions: VecDeque<(Rc<str>, u16)> =
-            VecDeque::with_capacity(MAX_DISTANCE as usize);
-
-        let docid = document_change.docid();
-        match document_change {
-            DocumentChange::Deletion(inner) => {
-                let document = inner.current(rtxn, index, context.db_fields_ids_map)?;
-                process_document_tokens(
-                    document,
-                    document_tokenizer,
-                    &mut word_positions,
-                    &mut |field_name| {
-                        new_fields_ids_map
-                            .id_with_metadata_or_insert(field_name)
-                            .ok_or(UserError::AttributeLimitReached.into())
-                    },
-                    &mut |(w1, w2), prox| {
-                        del_word_pair_proximity.push(((w1, w2), prox));
-                    },
-                )?;
-            }
-            DocumentChange::Update(inner) => {
-                if !inner.has_changed_for_fields(
-                    &mut |field_name: &str| {
-                        match_searchable_field(field_name, searchable_attributes)
-                    },
-                    rtxn,
-                    index,
-                    context.db_fields_ids_map,
-                )? {
-                    return Ok(());
-                }
-
-                let document = inner.current(rtxn, index, context.db_fields_ids_map)?;
-                process_document_tokens(
-                    document,
-                    document_tokenizer,
-                    &mut word_positions,
-                    &mut |field_name| {
-                        new_fields_ids_map
-                            .id_with_metadata_or_insert(field_name)
-                            .ok_or(UserError::AttributeLimitReached.into())
-                    },
-                    &mut |(w1, w2), prox| {
-                        del_word_pair_proximity.push(((w1, w2), prox));
-                    },
-                )?;
-                let document = inner.merged(rtxn, index, context.db_fields_ids_map)?;
-                process_document_tokens(
-                    document,
-                    document_tokenizer,
-                    &mut word_positions,
-                    &mut |field_name| {
-                        new_fields_ids_map
-                            .id_with_metadata_or_insert(field_name)
-                            .ok_or(UserError::AttributeLimitReached.into())
-                    },
-                    &mut |(w1, w2), prox| {
-                        add_word_pair_proximity.push(((w1, w2), prox));
-                    },
-                )?;
-            }
-            DocumentChange::Insertion(inner) => {
-                let document = inner.inserted();
-                process_document_tokens(
-                    document,
-                    document_tokenizer,
-                    &mut word_positions,
-                    &mut |field_name| {
-                        new_fields_ids_map
-                            .id_with_metadata_or_insert(field_name)
-                            .ok_or(UserError::AttributeLimitReached.into())
-                    },
-                    &mut |(w1, w2), prox| {
-                        add_word_pair_proximity.push(((w1, w2), prox));
-                    },
-                )?;
-            }
-        }
-
-        del_word_pair_proximity.sort_unstable();
-        del_word_pair_proximity.dedup_by(|(k1, _), (k2, _)| k1 == k2);
-        for ((w1, w2), prox) in del_word_pair_proximity.iter() {
-            let key = build_key(*prox, w1, w2, &mut key_buffer);
-            cached_sorter.insert_del_u32(key, docid)?;
-        }
-
-        add_word_pair_proximity.sort_unstable();
-        add_word_pair_proximity.dedup_by(|(k1, _), (k2, _)| k1 == k2);
-        for ((w1, w2), prox) in add_word_pair_proximity.iter() {
-            let key = build_key(*prox, w1, w2, &mut key_buffer);
-            cached_sorter.insert_add_u32(key, docid)?;
-        }
-        Ok(())
-    }
-
     pub fn run_extraction_from_settings<'fid, 'indexer, 'index, 'extractor, SD>(
         settings_delta: &SD,
         documents: &'indexer DocumentsIndentifiers<'indexer>,
@@ -487,7 +275,7 @@ impl WordPairProximityDocidsExtractor {
     }
 }
 
-fn build_key<'a>(
+pub(super) fn build_key<'a>(
     prox: u8,
     w1: &str,
     w2: &str,
@@ -530,8 +318,29 @@ fn process_document_tokens<'doc>(
     field_id_and_metadata: &mut impl FnMut(&str) -> Result<(FieldId, Metadata)>,
     word_pair_proximity: &mut impl FnMut((Rc<str>, Rc<str>), u8),
 ) -> Result<()> {
+    process_document_tokens_with(
+        document,
+        document_tokenizer,
+        word_positions,
+        field_id_and_metadata,
+        &mut |_fname, _fid, _pos, _word| Ok(()),
+        word_pair_proximity,
+    )
+}
+
+/// Tokenizes the document once, calls `on_token` with each token (field name, field id,
+/// position, word), and `word_pair_proximity` with each pair of close words.
+pub(super) fn process_document_tokens_with<'doc>(
+    document: impl Document<'doc>,
+    document_tokenizer: &DocumentTokenizer,
+    word_positions: &mut VecDeque<(Rc<str>, u16)>,
+    field_id_and_metadata: &mut impl FnMut(&str) -> Result<(FieldId, Metadata)>,
+    on_token: &mut impl FnMut(&str, FieldId, u16, &str) -> Result<()>,
+    word_pair_proximity: &mut impl FnMut((Rc<str>, Rc<str>), u8),
+) -> Result<()> {
     let mut field_id = None;
-    let mut token_fn = |_fname: &str, fid: FieldId, pos: u16, word: &str| {
+    let mut token_fn = |fname: &str, fid: FieldId, pos: u16, word: &str| {
+        on_token(fname, fid, pos, word)?;
         if field_id != Some(fid) {
             field_id = Some(fid);
             drain_word_positions(word_positions, word_pair_proximity);
