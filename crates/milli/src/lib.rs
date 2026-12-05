@@ -14,7 +14,6 @@ mod attribute_patterns;
 pub mod codec;
 mod criterion;
 pub mod database_stats;
-pub mod default_stop_words;
 pub mod disabled_typos_terms;
 pub mod dynamic_search_rules;
 mod error;

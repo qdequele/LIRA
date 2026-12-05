@@ -1038,7 +1038,7 @@ async fn test_score() {
                   {
                     "title": "Batman the dark knight returns: Part 1",
                     "id": "A",
-                    "_rankingScore": 0.9632207697893972
+                    "_rankingScore": 0.9746605609456898
                   }
                 ]
                 "#);
@@ -1530,7 +1530,18 @@ async fn simple_search_with_strange_synonyms() {
     index
         .search(json!({"q": "to"}), |response, code| {
             snapshot!(code, @"200 OK");
-            snapshot!(json_string!(response["hits"]), @"[]");
+            snapshot!(json_string!(response["hits"]), @r#"
+            [
+              {
+                "title": "How to Train Your Dragon: The Hidden World",
+                "id": "166428",
+                "color": [
+                  "green",
+                  "red"
+                ]
+              }
+            ]
+            "#);
         })
         .await;
 }

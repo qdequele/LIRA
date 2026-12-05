@@ -32,8 +32,6 @@ pub fn setup_search_index_with_criteria(criteria: &[Criterion], shards: Option<S
     let mut builder = Settings::new(&mut wtxn, &index, config);
 
     builder.set_criteria(criteria.to_vec());
-    // Like `TempIndex`, the ranking rule tests run without the default stop words.
-    builder.set_stop_words(Default::default());
     builder.set_filterable_fields(vec![
         FilterableAttributesRule::Field(S("tag")),
         FilterableAttributesRule::Field(S("asc_desc_rank")),

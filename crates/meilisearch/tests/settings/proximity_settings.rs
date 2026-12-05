@@ -46,7 +46,7 @@ async fn attribute_scale_search() {
     index
         .search(json!({"q": "the soup of day"}), |response, code| {
             snapshot!(code, @"200 OK");
-            snapshot!(json_string!(response["hits"]), @r#"
+            snapshot!(json_string!(response["hits"]), @r###"
             [
               {
                 "id": 1,
@@ -54,17 +54,17 @@ async fn attribute_scale_search() {
                 "b": "many the fish"
               },
               {
-                "id": 2,
-                "a": "Soup of day",
-                "b": "many the lazy fish"
-              },
-              {
                 "id": 3,
                 "a": "the Soup of day",
                 "b": "many the fish"
+              },
+              {
+                "id": 2,
+                "a": "Soup of day",
+                "b": "many the lazy fish"
               }
             ]
-            "#);
+            "###);
         })
         .await;
 
@@ -119,7 +119,7 @@ async fn attribute_scale_phrase_search() {
     index
         .search(json!({"q": "\"the soup of day\""}), |response, code| {
             snapshot!(code, @"200 OK");
-            snapshot!(json_string!(response["hits"]), @r#"
+            snapshot!(json_string!(response["hits"]), @r###"
             [
               {
                 "id": 1,
@@ -127,17 +127,12 @@ async fn attribute_scale_phrase_search() {
                 "b": "many the fish"
               },
               {
-                "id": 2,
-                "a": "Soup of day",
-                "b": "many the lazy fish"
-              },
-              {
                 "id": 3,
                 "a": "the Soup of day",
                 "b": "many the fish"
               }
             ]
-            "#);
+            "###);
         })
         .await;
 
@@ -199,8 +194,13 @@ async fn word_scale_set_and_reset() {
     index
         .search(json!({"q": "the soup of day"}), |response, code| {
             snapshot!(code, @"200 OK");
-            snapshot!(json_string!(response["hits"]), @r#"
+            snapshot!(json_string!(response["hits"]), @r###"
             [
+              {
+                "id": 3,
+                "a": "the Soup of day",
+                "b": "many the fish"
+              },
               {
                 "id": 1,
                 "a": "Soup of the day",
@@ -210,14 +210,9 @@ async fn word_scale_set_and_reset() {
                 "id": 2,
                 "a": "Soup of day",
                 "b": "many the lazy fish"
-              },
-              {
-                "id": 3,
-                "a": "the Soup of day",
-                "b": "many the fish"
               }
             ]
-            "#);
+            "###);
         })
         .await;
 
@@ -225,7 +220,7 @@ async fn word_scale_set_and_reset() {
     index
         .search(json!({"q": "many the fish"}), |response, code| {
             snapshot!(code, @"200 OK");
-            snapshot!(json_string!(response["hits"]), @r#"
+            snapshot!(json_string!(response["hits"]), @r###"
             [
               {
                 "id": 1,
@@ -233,17 +228,17 @@ async fn word_scale_set_and_reset() {
                 "b": "many the fish"
               },
               {
-                "id": 2,
-                "a": "Soup of day",
-                "b": "many the lazy fish"
-              },
-              {
                 "id": 3,
                 "a": "the Soup of day",
                 "b": "many the fish"
+              },
+              {
+                "id": 2,
+                "a": "Soup of day",
+                "b": "many the lazy fish"
               }
             ]
-            "#);
+            "###);
         })
         .await;
 
@@ -251,20 +246,15 @@ async fn word_scale_set_and_reset() {
     index
         .search(json!({"q": "\"the soup of day\""}), |response, code| {
             snapshot!(code, @"200 OK");
-            snapshot!(json_string!(response["hits"]), @r#"
+            snapshot!(json_string!(response["hits"]), @r###"
             [
-              {
-                "id": 2,
-                "a": "Soup of day",
-                "b": "many the lazy fish"
-              },
               {
                 "id": 3,
                 "a": "the Soup of day",
                 "b": "many the fish"
               }
             ]
-            "#);
+            "###);
         })
         .await;
 

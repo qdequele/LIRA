@@ -45,23 +45,7 @@ impl Deref for TempIndex {
 
 impl TempIndex {
     /// Creates a temporary index
-    /// A temporary index without stop words: most tests exercise one ranking rule or indexing
-    /// step on short texts, where the default stop words ("the", "a", …) would get in the way.
-    /// [`TempIndex::new_with_default_settings`] keeps the defaults a real index starts with.
     pub fn new_with_map_size(size: usize) -> Self {
-        let index = Self::new_with_default_settings_and_map_size(size);
-        let mut wtxn = index.inner.write_txn().unwrap();
-        index.inner.put_stop_words(&mut wtxn, &fst::Set::default()).unwrap();
-        wtxn.commit().unwrap();
-        index
-    }
-
-    /// A temporary index as a real one starts, default stop words included.
-    pub fn new_with_default_settings() -> Self {
-        Self::new_with_default_settings_and_map_size(4096 * 2000)
-    }
-
-    fn new_with_default_settings_and_map_size(size: usize) -> Self {
         let options = EnvOpenOptions::new();
         let mut options = options;
         options.map_size(size);

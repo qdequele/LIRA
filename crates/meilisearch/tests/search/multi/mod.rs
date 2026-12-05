@@ -797,12 +797,25 @@ async fn federation_multiple_search_multiple_indexes() {
             "queriesPosition": 9,
             "weightedRankingScore": 0.4621212121212121
           }
+        },
+        {
+          "title": "How to Train Your Dragon: The Hidden World",
+          "id": "166428",
+          "color": [
+            "green",
+            "red"
+          ],
+          "_federation": {
+            "indexUid": "SHARED_DOCUMENTS",
+            "queriesPosition": 6,
+            "weightedRankingScore": 0.4166666666666667
+          }
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 11,
+      "estimatedTotalHits": 12,
       "requestUid": "[uuid]"
     }
     "#);
@@ -1870,9 +1883,9 @@ async fn federation_sort_different_indexes_same_criterion_same_direction() {
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 2,
-            "weightedRankingScore": 0.9166666666666666
+            "weightedRankingScore": 0.9528218694885362
           },
-          "_rankingScore": 0.9166666666666666
+          "_rankingScore": 0.9528218694885362
         },
         {
           "title": "Batman the dark knight returns: Part 1",
@@ -1880,35 +1893,25 @@ async fn federation_sort_different_indexes_same_criterion_same_direction() {
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 2,
-            "weightedRankingScore": 0.9166666666666666
+            "weightedRankingScore": 0.9528218694885362
           },
-          "_rankingScore": 0.9166666666666666
+          "_rankingScore": 0.9528218694885362
         },
         {
           "title": "Batman Returns",
           "id": "C",
           "_federation": {
             "indexUid": "batman-[uuid]",
-            "queriesPosition": 2,
-            "weightedRankingScore": 0.9166666666666666
+            "queriesPosition": 0,
+            "weightedRankingScore": 0.8317901234567902
           },
-          "_rankingScore": 0.9166666666666666
-        },
-        {
-          "title": "Batman",
-          "id": "D",
-          "_federation": {
-            "indexUid": "batman-[uuid]",
-            "queriesPosition": 2,
-            "weightedRankingScore": 0.9166666666666666
-          },
-          "_rankingScore": 0.9166666666666666
+          "_rankingScore": 0.8317901234567902
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]"
     }
     "#);
@@ -1940,6 +1943,26 @@ async fn federation_sort_different_indexes_plus_words() {
     {
       "hits": [
         {
+          "title": "Batman the dark knight returns: Part 1",
+          "id": "A",
+          "_federation": {
+            "indexUid": "batman-[uuid]",
+            "queriesPosition": 1,
+            "weightedRankingScore": 1.0
+          },
+          "_rankingScore": 1.0
+        },
+        {
+          "title": "Batman the dark knight returns: Part 2",
+          "id": "B",
+          "_federation": {
+            "indexUid": "batman-[uuid]",
+            "queriesPosition": 1,
+            "weightedRankingScore": 1.0
+          },
+          "_rankingScore": 1.0
+        },
+        {
           "title": "How to Train Your Dragon: The Hidden World",
           "id": "166428",
           "color": [
@@ -1957,7 +1980,7 @@ async fn federation_sort_different_indexes_plus_words() {
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 1,
+      "estimatedTotalHits": 3,
       "requestUid": "[uuid]"
     }
     "#);
@@ -1986,12 +2009,32 @@ async fn federation_sort_different_indexes_plus_words() {
             "weightedRankingScore": 1.0
           },
           "_rankingScore": 1.0
+        },
+        {
+          "title": "Batman the dark knight returns: Part 2",
+          "id": "B",
+          "_federation": {
+            "indexUid": "batman-[uuid]",
+            "queriesPosition": 1,
+            "weightedRankingScore": 1.0
+          },
+          "_rankingScore": 1.0
+        },
+        {
+          "title": "Batman the dark knight returns: Part 1",
+          "id": "A",
+          "_federation": {
+            "indexUid": "batman-[uuid]",
+            "queriesPosition": 1,
+            "weightedRankingScore": 1.0
+          },
+          "_rankingScore": 1.0
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 1,
+      "estimatedTotalHits": 3,
       "requestUid": "[uuid]"
     }
     "#);
@@ -2365,16 +2408,6 @@ async fn federation_sort_different_indexes_different_criterion_same_direction() 
     {
       "hits": [
         {
-          "title": "Batman",
-          "id": "D",
-          "_federation": {
-            "indexUid": "batman-[uuid]",
-            "queriesPosition": 2,
-            "weightedRankingScore": 0.9166666666666666
-          },
-          "_rankingScore": 0.9166666666666666
-        },
-        {
           "title": "Captain Marvel",
           "id": "299537",
           "color": [
@@ -2393,10 +2426,10 @@ async fn federation_sort_different_indexes_different_criterion_same_direction() 
           "id": "C",
           "_federation": {
             "indexUid": "batman-[uuid]",
-            "queriesPosition": 2,
-            "weightedRankingScore": 0.9166666666666666
+            "queriesPosition": 0,
+            "weightedRankingScore": 0.8317901234567902
           },
-          "_rankingScore": 0.9166666666666666
+          "_rankingScore": 0.8317901234567902
         },
         {
           "title": "Batman the dark knight returns: Part 2",
@@ -2404,9 +2437,9 @@ async fn federation_sort_different_indexes_different_criterion_same_direction() 
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 2,
-            "weightedRankingScore": 0.9166666666666666
+            "weightedRankingScore": 0.9528218694885362
           },
-          "_rankingScore": 0.9166666666666666
+          "_rankingScore": 0.9528218694885362
         },
         {
           "title": "Batman the dark knight returns: Part 1",
@@ -2414,15 +2447,15 @@ async fn federation_sort_different_indexes_different_criterion_same_direction() 
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 2,
-            "weightedRankingScore": 0.9166666666666666
+            "weightedRankingScore": 0.9528218694885362
           },
-          "_rankingScore": 0.9166666666666666
+          "_rankingScore": 0.9528218694885362
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]"
     }
     "#);
@@ -2584,12 +2617,20 @@ async fn federation_limit_offset() {
                 "queriesPosition": 9,
                 "weightedRankingScore": 0.4621212121212121
               }
+            },
+            {
+              "title": "How to Train Your Dragon: The Hidden World",
+              "_federation": {
+                "indexUid": "SHARED_DOCUMENTS",
+                "queriesPosition": 6,
+                "weightedRankingScore": 0.4166666666666667
+              }
             }
           ],
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 0,
-          "estimatedTotalHits": 11,
+          "estimatedTotalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -2627,7 +2668,7 @@ async fn federation_limit_offset() {
           "processingTimeMs": "[duration]",
           "limit": 1,
           "offset": 0,
-          "estimatedTotalHits": 11,
+          "estimatedTotalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -2724,12 +2765,20 @@ async fn federation_limit_offset() {
                 "queriesPosition": 9,
                 "weightedRankingScore": 0.4621212121212121
               }
+            },
+            {
+              "title": "How to Train Your Dragon: The Hidden World",
+              "_federation": {
+                "indexUid": "SHARED_DOCUMENTS",
+                "queriesPosition": 6,
+                "weightedRankingScore": 0.4166666666666667
+              }
             }
           ],
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 2,
-          "estimatedTotalHits": 11,
+          "estimatedTotalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -2758,7 +2807,7 @@ async fn federation_limit_offset() {
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 12,
-          "estimatedTotalHits": 11,
+          "estimatedTotalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -2804,8 +2853,8 @@ async fn federation_page_hits_per_page() {
           "processingTimeMs": "[duration]",
           "hitsPerPage": 1,
           "page": 1,
-          "totalPages": 11,
-          "totalHits": 11,
+          "totalPages": 12,
+          "totalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -2876,7 +2925,7 @@ async fn federation_page_hits_per_page() {
           "hitsPerPage": 5,
           "page": 2,
           "totalPages": 3,
-          "totalHits": 11,
+          "totalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -2906,7 +2955,7 @@ async fn federation_page_hits_per_page() {
           "hitsPerPage": 20,
           "page": 12,
           "totalPages": 1,
-          "totalHits": 11,
+          "totalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -2936,7 +2985,7 @@ async fn federation_page_hits_per_page() {
           "hitsPerPage": 20,
           "page": 0,
           "totalPages": 1,
-          "totalHits": 11,
+          "totalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -2991,7 +3040,7 @@ async fn federation_page_overrides_limit_offset() {
           "hitsPerPage": 2,
           "page": 1,
           "totalPages": 6,
-          "totalHits": 11,
+          "totalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -3104,13 +3153,21 @@ async fn federation_page_overrides_limit_offset() {
                 "queriesPosition": 9,
                 "weightedRankingScore": 0.4621212121212121
               }
+            },
+            {
+              "title": "How to Train Your Dragon: The Hidden World",
+              "_federation": {
+                "indexUid": "SHARED_DOCUMENTS",
+                "queriesPosition": 6,
+                "weightedRankingScore": 0.4166666666666667
+              }
             }
           ],
           "processingTimeMs": "[duration]",
           "hitsPerPage": 20,
           "page": 1,
           "totalPages": 1,
-          "totalHits": 11,
+          "totalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -3255,12 +3312,23 @@ async fn federation_formatting() {
               "_formatted": {
                 "title": "<em>Badman</em>"
               }
+            },
+            {
+              "title": "How to Train Your Dragon: The Hidden World",
+              "_federation": {
+                "indexUid": "SHARED_DOCUMENTS",
+                "queriesPosition": 6,
+                "weightedRankingScore": 0.4166666666666667
+              },
+              "_formatted": {
+                "title": "How to Train Your Dragon: <em>The</em> Hidden World"
+              }
             }
           ],
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 0,
-          "estimatedTotalHits": 11,
+          "estimatedTotalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -3298,7 +3366,7 @@ async fn federation_formatting() {
           "processingTimeMs": "[duration]",
           "limit": 1,
           "offset": 0,
-          "estimatedTotalHits": 11,
+          "estimatedTotalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -3395,12 +3463,20 @@ async fn federation_formatting() {
                 "queriesPosition": 9,
                 "weightedRankingScore": 0.4621212121212121
               }
+            },
+            {
+              "title": "How to Train Your Dragon: The Hidden World",
+              "_federation": {
+                "indexUid": "SHARED_DOCUMENTS",
+                "queriesPosition": 6,
+                "weightedRankingScore": 0.4166666666666667
+              }
             }
           ],
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 2,
-          "estimatedTotalHits": 11,
+          "estimatedTotalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -3429,7 +3505,7 @@ async fn federation_formatting() {
           "processingTimeMs": "[duration]",
           "limit": 20,
           "offset": 12,
-          "estimatedTotalHits": 11,
+          "estimatedTotalHits": 12,
           "requestUid": "[uuid]"
         }
         "#);
@@ -5327,7 +5403,7 @@ async fn federation_facets_different_indexes_same_facet() {
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 3,
-            "weightedRankingScore": 0.9166666666666666
+            "weightedRankingScore": 0.9528218694885362
           }
         },
         {
@@ -5343,7 +5419,7 @@ async fn federation_facets_different_indexes_same_facet() {
           "_federation": {
             "indexUid": "batman-[uuid]",
             "queriesPosition": 3,
-            "weightedRankingScore": 0.9166666666666666
+            "weightedRankingScore": 0.9528218694885362
           }
         },
         {
@@ -5358,8 +5434,8 @@ async fn federation_facets_different_indexes_same_facet() {
           "title": "Batman Returns",
           "_federation": {
             "indexUid": "batman-[uuid]",
-            "queriesPosition": 3,
-            "weightedRankingScore": 0.9166666666666666
+            "queriesPosition": 0,
+            "weightedRankingScore": 0.8317901234567902
           }
         },
         {
@@ -5369,25 +5445,16 @@ async fn federation_facets_different_indexes_same_facet() {
             "queriesPosition": 1,
             "weightedRankingScore": 0.8317901234567902
           }
-        },
-        {
-          "title": "Batman",
-          "_federation": {
-            "indexUid": "batman-[uuid]",
-            "queriesPosition": 3,
-            "weightedRankingScore": 0.9166666666666666
-          }
         }
       ],
       "processingTimeMs": "[duration]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 8,
+      "estimatedTotalHits": 7,
       "facetsByIndex": {
         "batman-[uuid]": {
           "distribution": {
             "title": {
-              "Batman": 1,
               "Batman Returns": 1,
               "Batman the dark knight returns: Part 1": 1,
               "Batman the dark knight returns: Part 2": 1
