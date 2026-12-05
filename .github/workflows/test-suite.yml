@@ -7,6 +7,15 @@ on:
     - cron: "0 5 * * *"
   pull_request:
   merge_group:
+  # Pull requests test only the crates their changes affect, so every merge
+  # is followed by a run of the whole suite.
+  push:
+    branches: [main]
+
+# A new push to a pull request replaces the run of the previous one.
+concurrency:
+  group: test-suite-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -14,13 +23,42 @@ env:
   RUSTFLAGS: "-D warnings"
 
 jobs:
+  # Finds the crates a pull request affects: those it changes and those that
+  # depend on them. Every other event selects the whole workspace.
+  changes:
+    name: Select the tests to run
+    runs-on: ubuntu-24.04
+    outputs:
+      packages: ${{ steps.select.outputs.packages }}
+      features: ${{ steps.select.outputs.features }}
+      tests: ${{ steps.select.outputs.tests }}
+      code: ${{ steps.select.outputs.code }}
+      meilisearch: ${{ steps.select.outputs.meilisearch }}
+      declarative: ${{ steps.select.outputs.declarative }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # On a pull request the checkout is the merge commit, whose first
+          # parent is the base branch.
+          fetch-depth: 2
+      - name: Select the affected crates
+        id: select
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git diff --name-only --no-renames HEAD^1 HEAD | python3 .github/scripts/affected-crates.py
+          else
+            python3 .github/scripts/affected-crates.py --full
+          fi
+
   test-linux:
     name: Tests on ${{ matrix.runner }} ${{ matrix.features }}
+    needs: changes
+    if: needs.changes.outputs.tests == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        features: ["", "--features enterprise"]
+        features: ${{ fromJSON(needs.changes.outputs.features) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: check free space before
@@ -38,9 +76,9 @@ jobs:
         with:
           key: ${{ matrix.features }}
       - name: Run cargo build without any default features
-        run: cargo build --locked --no-default-features --all
+        run: cargo build --locked --no-default-features ${{ needs.changes.outputs.packages }}
       - name: Run cargo test
-        run: cargo test --locked --all ${{ matrix.features }}
+        run: cargo test --locked ${{ needs.changes.outputs.packages }} ${{ matrix.features }}
 
   test-macos:
     name: Tests on ${{ matrix.os }}
@@ -81,6 +119,8 @@ jobs:
 
   ollama-ubuntu:
     name: Test with Ollama
+    needs: changes
+    if: needs.changes.outputs.meilisearch == 'true'
     runs-on: ubuntu-24.04
     env:
       MEILI_TEST_OLLAMA_SERVER: "http://localhost:11434"
@@ -116,6 +156,9 @@ jobs:
 
   test-legacy-indexer:
     name: Test legacy settings indexer
+    # The environment variable is read by the `meilisearch` crate only.
+    needs: changes
+    if: needs.changes.outputs.meilisearch == 'true'
     runs-on: ubuntu-24.04
     env:
       MEILI_EXPERIMENTAL_NO_EDITION_2024_FOR_SETTINGS: "true"
@@ -134,7 +177,7 @@ jobs:
       - name: Cache dependencies
         uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
       - name: Run cargo test
-        run: cargo test --locked --all
+        run: cargo test --locked ${{ needs.changes.outputs.packages }}
 
   test-disabled-tokenization:
     name: Test disabled tokenization
@@ -160,6 +203,8 @@ jobs:
 
   build:
     name: Build in release
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -176,6 +221,8 @@ jobs:
 
   clippy:
     name: Run Clippy
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     strategy:
       matrix:
@@ -195,6 +242,8 @@ jobs:
 
   fmt:
     name: Run Rustfmt
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -211,6 +260,8 @@ jobs:
 
   declarative-tests:
     name: Run declarative tests
+    needs: changes
+    if: needs.changes.outputs.declarative == 'true'
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
