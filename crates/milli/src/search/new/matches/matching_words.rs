@@ -18,6 +18,9 @@ pub struct LocatedMatchingPhrase {
 
 pub struct LocatedMatchingWords {
     pub value: Vec<Interned<String>>,
+    /// The words of `value` that share their stem with the original word.
+    /// Unlike the other words they never match as prefixes.
+    pub stems: Vec<Interned<String>>,
     pub positions: RangeInclusive<WordId>,
     pub is_prefix: bool,
     pub original_char_count: usize,
@@ -56,6 +59,7 @@ impl MatchingWords {
 
             words.push(LocatedMatchingWords {
                 value: matching_words,
+                stems: term.stem_variants().collect(),
                 positions: located_term.positions.clone(),
                 is_prefix: term.is_prefix(),
                 original_char_count: term.original_word(&ctx).chars().count(),
@@ -84,7 +88,8 @@ impl MatchingWords {
     /// The result is the first match in the order of `words`, then in the order of the words of
     /// a term. `words` is sorted with the prefix terms last, so a word of a term that is not a
     /// prefix always comes before the words of the prefix terms: those are looked up in a map,
-    /// and only the prefix terms are scanned.
+    /// and only the prefix terms are scanned. The stems of a term are among its words, so the
+    /// map covers the stems of the terms that are not prefixes.
     fn match_unique_words<'a>(&'a self, token: &Token<'_>) -> Option<MatchType<'a>> {
         // a stop-word never matches
         if token.is_stopword() {
@@ -115,6 +120,16 @@ impl MatchingWords {
         }
 
         for located_words in self.words.iter().filter(|located_words| located_words.is_prefix) {
+            // A token that is another form of the query word is matched entirely, even when
+            // the query word is a prefix: `running` must highlight `runs`, not only its `run`.
+            if located_words.stems.iter().any(|stem| self.word_interner.get(*stem) == lemma) {
+                return Some(MatchType::Full {
+                    char_count: token.char_end - token.char_start,
+                    byte_len: token.byte_end - token.byte_start,
+                    ids: &located_words.positions,
+                });
+            }
+
             for word in &located_words.value {
                 let word = self.word_interner.get(*word);
                 // the words of a prefix term match using starts_with.

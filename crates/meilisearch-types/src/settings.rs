@@ -146,6 +146,28 @@ pub struct TypoSettings {
     pub disable_on_numbers: Setting<bool>,
 }
 
+/// Stemming: query words also match the indexed words sharing their stem.
+#[routes::request(setting, no_error, where_predicate = __Deserr_E: deserr::MergeWithError<DeserrJsonError<InvalidSettingsStemming>>)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StemmingSettings {
+    /// When true, query words also match the indexed words sharing their stem, e.g. `running` also matches `run` and `runs`. Words are stemmed in the locales declared in `localizedAttributes`, or in English when it is empty.
+    #[request(
+        schema_type = Option<bool>,
+        schema_default = false,
+        example = json!(true),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub enabled: Setting<bool>,
+    /// Attributes for which stemming is disabled. In those attributes, query words only match the words themselves. Useful for fields like names or codes.
+    #[request(
+        schema_type = Option<BTreeSet<String>>,
+        schema_default = json!([]),
+        example = json!(["brand", "sku"]),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub disable_on_attributes: Setting<BTreeSet<String>>,
+}
+
 /// Word position: how position of words in fields are handled.
 #[routes::request(setting, no_error, where_predicate = __Deserr_E: deserr::MergeWithError<DeserrJsonError<InvalidSettingsWordPosition>>)]
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -460,6 +482,36 @@ pub struct Settings<T> {
     )]
     pub prefix_search: Setting<PrefixSearchSettings>,
 
+    /// Stemming: enable/disable it, and the attributes where it is disabled. Query words then also match the indexed words sharing their stem, e.g. `running` also matches `run` and `runs`.
+    #[request(
+        error = DeserrJsonError<InvalidSettingsStemming>,
+        schema_type = Option<StemmingSettings>,
+        schema_default = json!({ "enabled": false, "disableOnAttributes": [] }),
+        example = json!({ "enabled": true, "disableOnAttributes": ["brand"] }),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub stemming: Setting<StemmingSettings>,
+
+    /// Experimental: when true, the words sharing their stem with a query word rank like the query word itself instead of like the words one typo away from it.
+    #[request(
+        error = DeserrJsonError<InvalidSettingsExperimentalStemmingRankAsExact>,
+        schema_type = Option<bool>,
+        schema_default = false,
+        example = json!(true),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub experimental_stemming_rank_as_exact: Setting<bool>,
+
+    /// Experimental: the maximum number of words sharing its stem a query word is expanded with, between 1 and 100. When there are more, the words found in the most documents are kept.
+    #[request(
+        error = DeserrJsonError<InvalidSettingsExperimentalStemmingMaxVariants>,
+        schema_type = Option<usize>,
+        schema_default = 50,
+        example = json!(10),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub experimental_stemming_max_variants: Setting<usize>,
+
     /// [Chat (conversation)](https://www.meilisearch.com/docs/learn/chat/getting_started_with_chat) settings: index description, document template, and search parameters used when the LLM queries this index.
     ///
     /// Requires the `chatCompletions` experimental feature. See [how to enable experimental features](https://www.meilisearch.com/docs/capabilities/platform/management/experimental_features).
@@ -544,6 +596,9 @@ impl Settings<Checked> {
             localized_attributes: Setting::Reset,
             facet_search: Setting::Reset,
             prefix_search: Setting::Reset,
+            stemming: Setting::Reset,
+            experimental_stemming_rank_as_exact: Setting::Reset,
+            experimental_stemming_max_variants: Setting::Reset,
             chat: Setting::Reset,
             _kind: PhantomData,
         }
@@ -573,6 +628,9 @@ impl Settings<Checked> {
             localized_attributes,
             facet_search,
             prefix_search,
+            stemming,
+            experimental_stemming_rank_as_exact,
+            experimental_stemming_max_variants,
             chat,
             _kind,
         } = self;
@@ -600,6 +658,9 @@ impl Settings<Checked> {
             localized_attributes,
             facet_search,
             prefix_search,
+            stemming,
+            experimental_stemming_rank_as_exact,
+            experimental_stemming_max_variants,
             chat,
             _kind: PhantomData,
         }
@@ -653,6 +714,9 @@ impl Settings<Unchecked> {
             localized_attributes: self.localized_attributes,
             facet_search: self.facet_search,
             prefix_search: self.prefix_search,
+            stemming: self.stemming,
+            experimental_stemming_rank_as_exact: self.experimental_stemming_rank_as_exact,
+            experimental_stemming_max_variants: self.experimental_stemming_max_variants,
             chat: self.chat,
             _kind: PhantomData,
         }
@@ -754,6 +818,13 @@ impl Settings<Unchecked> {
             },
             facet_search: other.facet_search.or(self.facet_search),
             prefix_search: other.prefix_search.or(self.prefix_search),
+            stemming: other.stemming.clone().or(self.stemming.clone()),
+            experimental_stemming_rank_as_exact: other
+                .experimental_stemming_rank_as_exact
+                .or(self.experimental_stemming_rank_as_exact),
+            experimental_stemming_max_variants: other
+                .experimental_stemming_max_variants
+                .or(self.experimental_stemming_max_variants),
             chat: other.chat.clone().or(self.chat.clone()),
             _kind: PhantomData,
         }
@@ -795,6 +866,9 @@ pub fn apply_settings_to_builder(
         localized_attributes: localized_attributes_rules,
         facet_search,
         prefix_search,
+        stemming,
+        experimental_stemming_rank_as_exact,
+        experimental_stemming_max_variants,
         chat,
         _kind,
     } = settings;
@@ -1021,6 +1095,42 @@ pub fn apply_settings_to_builder(
         Setting::NotSet => (),
     }
 
+    match stemming {
+        Setting::Set(value) => {
+            match value.enabled {
+                Setting::Set(val) => builder.set_stemming(val),
+                Setting::Reset => builder.reset_stemming(),
+                Setting::NotSet => (),
+            }
+
+            match value.disable_on_attributes {
+                Setting::Set(ref attributes) => {
+                    builder.set_stemming_disabled_attributes(attributes.clone())
+                }
+                Setting::Reset => builder.reset_stemming_disabled_attributes(),
+                Setting::NotSet => (),
+            }
+        }
+        Setting::Reset => {
+            // all stemming settings need to be reset here.
+            builder.reset_stemming();
+            builder.reset_stemming_disabled_attributes();
+        }
+        Setting::NotSet => (),
+    }
+
+    match experimental_stemming_rank_as_exact {
+        Setting::Set(value) => builder.set_stemming_rank_as_exact(*value),
+        Setting::Reset => builder.reset_stemming_rank_as_exact(),
+        Setting::NotSet => (),
+    }
+
+    match experimental_stemming_max_variants {
+        Setting::Set(value) => builder.set_stemming_max_variants(*value),
+        Setting::Reset => builder.reset_stemming_max_variants(),
+        Setting::NotSet => (),
+    }
+
     match facet_search {
         Setting::Set(facet_search) => builder.set_facet_search(*facet_search),
         Setting::Reset => builder.reset_facet_search(),
@@ -1140,6 +1250,10 @@ pub fn settings(
     let localized_attributes_rules = index.localized_attributes_rules(rtxn)?;
     let prefix_search = index.prefix_search(rtxn)?.map(PrefixSearchSettings::from);
     let facet_search = index.facet_search(rtxn)?;
+    let stemming = index.stemming(rtxn)?;
+    let stemming_disabled_attributes = index.stemming_disabled_attributes(rtxn)?;
+    let stemming_rank_as_exact = index.stemming_rank_as_exact(rtxn)?;
+    let stemming_max_variants = index.stemming_max_variants(rtxn)?;
     let chat = index.chat_config(rtxn).map(ChatSettings::from)?;
 
     let mut settings = Settings {
@@ -1182,6 +1296,20 @@ pub fn settings(
         },
         facet_search: Setting::Set(facet_search),
         prefix_search: Setting::Set(prefix_search.unwrap_or_default()),
+        stemming: Setting::Set(StemmingSettings {
+            enabled: Setting::Set(stemming),
+            disable_on_attributes: Setting::Set(stemming_disabled_attributes),
+        }),
+        // Experimental settings are only shown once set.
+        experimental_stemming_rank_as_exact: if stemming_rank_as_exact {
+            Setting::Set(true)
+        } else {
+            Setting::NotSet
+        },
+        experimental_stemming_max_variants: match stemming_max_variants {
+            Some(max) => Setting::Set(max),
+            None => Setting::NotSet,
+        },
         chat: Setting::Set(chat),
         _kind: PhantomData,
     };
@@ -1432,6 +1560,9 @@ pub(crate) mod test {
             search_cutoff_ms: Setting::NotSet,
             facet_search: Setting::NotSet,
             prefix_search: Setting::NotSet,
+            stemming: Setting::NotSet,
+            experimental_stemming_rank_as_exact: Setting::NotSet,
+            experimental_stemming_max_variants: Setting::NotSet,
             chat: Setting::NotSet,
             _kind: PhantomData::<Unchecked>,
         };
@@ -1466,6 +1597,9 @@ pub(crate) mod test {
             search_cutoff_ms: Setting::NotSet,
             facet_search: Setting::NotSet,
             prefix_search: Setting::NotSet,
+            stemming: Setting::NotSet,
+            experimental_stemming_rank_as_exact: Setting::NotSet,
+            experimental_stemming_max_variants: Setting::NotSet,
             chat: Setting::NotSet,
 
             _kind: PhantomData::<Unchecked>,

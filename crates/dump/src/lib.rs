@@ -352,6 +352,9 @@ pub(crate) mod test {
             localized_attributes: Setting::NotSet,
             facet_search: Setting::NotSet,
             prefix_search: Setting::NotSet,
+            stemming: Setting::NotSet,
+            experimental_stemming_rank_as_exact: Setting::NotSet,
+            experimental_stemming_max_variants: Setting::NotSet,
             chat: Setting::NotSet,
             _kind: std::marker::PhantomData,
         };

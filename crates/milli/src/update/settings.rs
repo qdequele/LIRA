@@ -4,7 +4,7 @@ use std::num::NonZeroUsize;
 use std::result::Result as StdResult;
 use std::sync::Arc;
 
-use charabia::{Normalize, Tokenizer, TokenizerBuilder};
+use charabia::{Language, Normalize, Tokenizer, TokenizerBuilder};
 use deserr::{DeserializeError, Deserr};
 use itertools::{merge_join_by, EitherOrBoth, Itertools};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -229,6 +229,14 @@ pub struct Settings<'a, 't, 'i> {
     prefix_search: Setting<PrefixSearch>,
     facet_search: Setting<bool>,
     chat: Setting<ChatSettings>,
+    /// Whether query words are expanded with the indexed words sharing their stem.
+    stemming: Setting<bool>,
+    /// The attributes in which the query words are not stemmed.
+    stemming_disabled_attributes: Setting<BTreeSet<String>>,
+    /// Experimental: whether the words sharing the stem rank like the query word itself.
+    stemming_rank_as_exact: Setting<bool>,
+    /// Experimental: the maximum number of words sharing the stem a query word is expanded with.
+    stemming_max_variants: Setting<usize>,
 }
 
 impl<'a, 't, 'i> Settings<'a, 't, 'i> {
@@ -270,6 +278,10 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
             prefix_search: Setting::NotSet,
             facet_search: Setting::NotSet,
             chat: Setting::NotSet,
+            stemming: Setting::NotSet,
+            stemming_disabled_attributes: Setting::NotSet,
+            stemming_rank_as_exact: Setting::NotSet,
+            stemming_max_variants: Setting::NotSet,
             indexer_config,
         }
     }
@@ -498,6 +510,38 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
 
     pub fn reset_localized_attributes_rules(&mut self) {
         self.localized_attributes_rules = Setting::Reset;
+    }
+
+    pub fn set_stemming(&mut self, value: bool) {
+        self.stemming = Setting::Set(value);
+    }
+
+    pub fn reset_stemming(&mut self) {
+        self.stemming = Setting::Reset;
+    }
+
+    pub fn set_stemming_disabled_attributes(&mut self, attributes: BTreeSet<String>) {
+        self.stemming_disabled_attributes = Setting::Set(attributes);
+    }
+
+    pub fn reset_stemming_disabled_attributes(&mut self) {
+        self.stemming_disabled_attributes = Setting::Reset;
+    }
+
+    pub fn set_stemming_rank_as_exact(&mut self, value: bool) {
+        self.stemming_rank_as_exact = Setting::Set(value);
+    }
+
+    pub fn reset_stemming_rank_as_exact(&mut self) {
+        self.stemming_rank_as_exact = Setting::Reset;
+    }
+
+    pub fn set_stemming_max_variants(&mut self, value: usize) {
+        self.stemming_max_variants = Setting::Set(value);
+    }
+
+    pub fn reset_stemming_max_variants(&mut self) {
+        self.stemming_max_variants = Setting::Reset;
     }
 
     pub fn set_prefix_search(&mut self, value: PrefixSearch) {
@@ -1099,6 +1143,63 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         Ok(changed)
     }
 
+    /// Updates the stemming setting and rebuilds the stems FST when the stemming languages changed.
+    ///
+    /// Must be called after the localized attributes rules are updated, as they define the
+    /// stemming languages. The stems FST is derived from the words FST only, which is why
+    /// enabling or disabling stemming never requires reindexing the documents.
+    fn update_stemming(&mut self, old_languages: Vec<Language>) -> Result<()> {
+        match self.stemming {
+            Setting::Set(true) => self.index.put_stemming(self.wtxn, true)?,
+            Setting::Set(false) | Setting::Reset => {
+                self.index.delete_stemming(self.wtxn)?;
+            }
+            Setting::NotSet => (),
+        }
+
+        match &self.stemming_disabled_attributes {
+            Setting::Set(attributes) if !attributes.is_empty() => {
+                self.index.put_stemming_disabled_attributes(self.wtxn, attributes)?
+            }
+            Setting::Set(_) | Setting::Reset => {
+                self.index.delete_stemming_disabled_attributes(self.wtxn)?;
+            }
+            Setting::NotSet => (),
+        }
+
+        if old_languages != self.index.stemming_languages(self.wtxn)? {
+            crate::stemming::rebuild_stems_fst(self.index, self.wtxn)?;
+        }
+
+        Ok(())
+    }
+
+    /// Updates the experimental stemming settings, which are only used at search time.
+    fn update_experimental_stemming(&mut self) -> Result<()> {
+        match self.stemming_rank_as_exact {
+            Setting::Set(true) => self.index.put_stemming_rank_as_exact(self.wtxn, true)?,
+            Setting::Set(false) | Setting::Reset => {
+                self.index.delete_stemming_rank_as_exact(self.wtxn)?;
+            }
+            Setting::NotSet => (),
+        }
+
+        match self.stemming_max_variants {
+            Setting::Set(max) => {
+                if !(1..=crate::stemming::MAX_VARIANTS_SETTING).contains(&max) {
+                    return Err(UserError::InvalidStemmingMaxVariants(max).into());
+                }
+                self.index.put_stemming_max_variants(self.wtxn, max)?;
+            }
+            Setting::Reset => {
+                self.index.delete_stemming_max_variants(self.wtxn)?;
+            }
+            Setting::NotSet => (),
+        }
+
+        Ok(())
+    }
+
     fn update_prefix_search(&mut self) -> Result<bool> {
         let changed = match self.prefix_search {
             Setting::Set(new) => {
@@ -1528,6 +1629,7 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
 
         let old_inner_settings =
             InnerIndexSettings::from_index_inner(self.index, self.wtxn, ip_policy, None, true)?;
+        let old_stemming_languages = self.index.stemming_languages(self.wtxn)?;
 
         // never trigger re-indexing
         self.update_displayed()?;
@@ -1557,6 +1659,8 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         self.update_prefix_search()?;
         self.update_facet_search()?;
         self.update_localized_attributes_rules()?;
+        self.update_stemming(old_stemming_languages)?;
+        self.update_experimental_stemming()?;
         self.update_disabled_typos_terms()?;
         if self.update_word_position()? {
             return Err(UserError::UnsupportedSettingForLegacyIndexer {
@@ -1626,6 +1730,7 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
 
         let old_inner_settings =
             InnerIndexSettings::from_index_inner(self.index, self.wtxn, ip_policy, None, true)?;
+        let old_stemming_languages = self.index.stemming_languages(self.wtxn)?;
 
         // Update index settings
         let embedding_config_updates = self.update_embedding_configs()?;
@@ -1657,6 +1762,8 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         self.update_separator_tokens()?;
         self.update_dictionary()?;
         self.update_localized_attributes_rules()?;
+        self.update_stemming(old_stemming_languages)?;
+        self.update_experimental_stemming()?;
         // Make sure to update the synonyms *after* updating the dictionary
         // as the dictionary is used by the synonyms to correctly parse them.
         self.update_synonyms()?;

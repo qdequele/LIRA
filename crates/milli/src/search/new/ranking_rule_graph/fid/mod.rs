@@ -60,7 +60,7 @@ impl RankingRuleGraphTrait for FidGraph {
         let mut current_max_weight = 0;
         for word in term.term_subset.all_single_words_except_prefix_db(ctx)? {
             let fields = ctx.get_db_word_fids(word.interned())?;
-            all_fields.extend(fields);
+            all_fields.extend(fields.into_iter().filter(|fid| ctx.word_matches_in(word, *fid)));
         }
 
         for phrase in term.term_subset.all_phrases(ctx)? {

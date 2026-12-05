@@ -11,8 +11,8 @@ use meilisearch_types::milli::update::Setting;
 use meilisearch_types::milli::{FilterableAttributesRule, ForeignKey};
 use meilisearch_types::settings::{
     ChatSettings, FacetingSettings, PaginationSettings, PrefixSearchSettings,
-    ProximityPrecisionView, RankingRuleView, SettingEmbeddingSettings, TypoSettings,
-    WordPositionSettings,
+    ProximityPrecisionView, RankingRuleView, SettingEmbeddingSettings, StemmingSettings,
+    TypoSettings, WordPositionSettings,
 };
 use serde::Serialize;
 
@@ -42,6 +42,9 @@ pub struct SettingsAnalytics {
     pub non_separator_tokens: NonSeparatorTokensAnalytics,
     pub facet_search: FacetSearchAnalytics,
     pub prefix_search: PrefixSearchAnalytics,
+    pub stemming: StemmingAnalytics,
+    pub experimental_stemming_rank_as_exact: ExperimentalStemmingRankAsExactAnalytics,
+    pub experimental_stemming_max_variants: ExperimentalStemmingMaxVariantsAnalytics,
     pub chat: ChatAnalytics,
 }
 
@@ -216,6 +219,29 @@ impl Aggregate for SettingsAnalytics {
             prefix_search: PrefixSearchAnalytics {
                 set: new.prefix_search.set | self.prefix_search.set,
                 value: new.prefix_search.value.or(self.prefix_search.value),
+            },
+            stemming: StemmingAnalytics {
+                enabled: new.stemming.enabled.or(self.stemming.enabled),
+                disable_on_attributes: new
+                    .stemming
+                    .disable_on_attributes
+                    .or(self.stemming.disable_on_attributes),
+            },
+            experimental_stemming_rank_as_exact: ExperimentalStemmingRankAsExactAnalytics {
+                set: new.experimental_stemming_rank_as_exact.set
+                    | self.experimental_stemming_rank_as_exact.set,
+                value: new
+                    .experimental_stemming_rank_as_exact
+                    .value
+                    .or(self.experimental_stemming_rank_as_exact.value),
+            },
+            experimental_stemming_max_variants: ExperimentalStemmingMaxVariantsAnalytics {
+                set: new.experimental_stemming_max_variants.set
+                    | self.experimental_stemming_max_variants.set,
+                value: new
+                    .experimental_stemming_max_variants
+                    .value
+                    .or(self.experimental_stemming_max_variants.value),
             },
             chat: ChatAnalytics { set: new.chat.set | self.chat.set },
         })
@@ -736,6 +762,59 @@ impl PrefixSearchAnalytics {
 
     pub fn into_settings(self) -> SettingsAnalytics {
         SettingsAnalytics { prefix_search: self, ..Default::default() }
+    }
+}
+
+#[derive(Serialize, Default)]
+pub struct StemmingAnalytics {
+    pub enabled: Option<bool>,
+    pub disable_on_attributes: Option<bool>,
+}
+
+impl StemmingAnalytics {
+    pub fn new(setting: Option<&StemmingSettings>) -> Self {
+        Self {
+            enabled: setting.as_ref().and_then(|s| s.enabled.as_ref().set().copied()),
+            disable_on_attributes: setting
+                .as_ref()
+                .and_then(|s| s.disable_on_attributes.as_ref().set().map(|m| !m.is_empty())),
+        }
+    }
+
+    pub fn into_settings(self) -> SettingsAnalytics {
+        SettingsAnalytics { stemming: self, ..Default::default() }
+    }
+}
+
+#[derive(Serialize, Default)]
+pub struct ExperimentalStemmingRankAsExactAnalytics {
+    pub set: bool,
+    pub value: Option<bool>,
+}
+
+impl ExperimentalStemmingRankAsExactAnalytics {
+    pub fn new(settings: Option<&bool>) -> Self {
+        Self { set: settings.is_some(), value: settings.copied() }
+    }
+
+    pub fn into_settings(self) -> SettingsAnalytics {
+        SettingsAnalytics { experimental_stemming_rank_as_exact: self, ..Default::default() }
+    }
+}
+
+#[derive(Serialize, Default)]
+pub struct ExperimentalStemmingMaxVariantsAnalytics {
+    pub set: bool,
+    pub value: Option<usize>,
+}
+
+impl ExperimentalStemmingMaxVariantsAnalytics {
+    pub fn new(settings: Option<&usize>) -> Self {
+        Self { set: settings.is_some(), value: settings.copied() }
+    }
+
+    pub fn into_settings(self) -> SettingsAnalytics {
+        SettingsAnalytics { experimental_stemming_max_variants: self, ..Default::default() }
     }
 }
 
