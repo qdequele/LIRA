@@ -104,6 +104,8 @@ fn degraded_search_and_score_details() {
     let mut search = index.search(&rtxn, &fields_ids_map);
     search.query("hello puppy kefir");
     search.limit(4);
+    // The snapshots below drop the last query word first.
+    search.terms_matching_strategy(crate::TermsMatchingStrategy::Last);
     search.scoring_strategy(ScoringStrategy::Detailed);
     search.deadline(Deadline::never());
 
