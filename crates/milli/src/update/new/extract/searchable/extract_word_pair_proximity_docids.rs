@@ -158,7 +158,7 @@ impl WordPairProximityDocidsExtractor {
 
         // TODO prefix_fid delete_old_fid_based_databases
         let mut action = match (old_proximity_precision, new_proximity_precision) {
-            (ByAttribute, ByWord) => ActionToOperate::ReindexAllFields,
+            (ByAttribute | ByPosition, ByWord) => ActionToOperate::ReindexAllFields,
             (_, _) => ActionToOperate::SkipDocument,
         };
 

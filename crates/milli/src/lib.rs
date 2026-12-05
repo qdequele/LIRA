@@ -15,6 +15,7 @@ pub mod codec;
 mod criterion;
 pub mod database_stats;
 pub mod disabled_typos_terms;
+pub mod docid_word_positions;
 pub mod dynamic_search_rules;
 mod error;
 mod external_documents_ids;

@@ -38,6 +38,7 @@ static LEVDIST0: LazyLock<LevBuilder> = LazyLock::new(|| LevBuilder::new(0, true
 static LEVDIST1: LazyLock<LevBuilder> = LazyLock::new(|| LevBuilder::new(1, true));
 static LEVDIST2: LazyLock<LevBuilder> = LazyLock::new(|| LevBuilder::new(2, true));
 
+pub(crate) mod derivation_cache;
 pub mod facet;
 mod fst_utils;
 pub mod hybrid;

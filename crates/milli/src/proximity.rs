@@ -34,4 +34,7 @@ pub enum ProximityPrecision {
     #[default]
     ByWord,
     ByAttribute,
+    /// The same proximities as `ByWord`, computed at search time from the positions
+    /// of the words of each document instead of read from the word pair database.
+    ByPosition,
 }

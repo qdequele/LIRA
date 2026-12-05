@@ -1253,6 +1253,9 @@ impl ErrorCode for milli::Error {
                 UserError::NoSpaceLeftOnDevice => Code::NoSpaceLeftOnDevice,
                 UserError::MaxDatabaseSizeReached => Code::DatabaseSizeLimitReached,
                 UserError::AttributeLimitReached => Code::MaxFieldsLimitExceeded,
+                UserError::ProximityByPositionWithLegacyIndexer => {
+                    Code::InvalidSettingsProximityPrecision
+                }
                 UserError::InvalidFilter(_)
                 | UserError::InvalidFilterExpression(..)
                 | UserError::FilterOperatorNotAllowed { .. }

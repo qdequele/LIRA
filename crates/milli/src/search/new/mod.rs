@@ -7,6 +7,7 @@ mod interner;
 mod limits;
 mod logger;
 pub mod matches;
+mod positional_proximity;
 mod query_graph;
 mod query_term;
 mod ranking_rule_graph;
@@ -83,6 +84,7 @@ pub struct SearchContext<'ctx> {
     pub index_uid: &'ctx str,
     pub before_search: OffsetDateTime,
     pub db_cache: DatabaseCache<'ctx>,
+    pub positional_proximity: positional_proximity::PositionalProximityCache<'ctx>,
     pub word_interner: DedupInterner<String>,
     pub phrase_interner: DedupInterner<Phrase>,
     pub term_interner: Interner<QueryTerm>,
@@ -146,6 +148,7 @@ impl<'ctx> SearchContext<'ctx> {
             index_uid,
             before_search,
             db_cache: <_>::default(),
+            positional_proximity: <_>::default(),
             word_interner: <_>::default(),
             phrase_interner: <_>::default(),
             term_interner: <_>::default(),

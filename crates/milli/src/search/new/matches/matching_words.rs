@@ -1,6 +1,8 @@
 use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::fmt;
 use std::ops::RangeInclusive;
+use std::sync::OnceLock;
 
 use charabia::Token;
 
@@ -32,6 +34,9 @@ pub struct MatchingWords {
     phrase_interner: DedupInterner<Phrase>,
     phrases: Vec<LocatedMatchingPhrase>,
     words: Vec<LocatedMatchingWords>,
+    /// For each word of the terms that are not prefixes, the index in `words` of the first term
+    /// that contains it. Built when the first token is matched.
+    exact_words: OnceLock<HashMap<Box<str>, usize>>,
 }
 
 impl MatchingWords {
@@ -69,6 +74,7 @@ impl MatchingWords {
             words,
             word_interner: ctx.word_interner,
             phrase_interner: ctx.phrase_interner,
+            exact_words: OnceLock::new(),
         }
     }
 
@@ -78,16 +84,45 @@ impl MatchingWords {
     }
 
     /// Try to match the token with one of the located_words.
+    ///
+    /// The result is the first match in the order of `words`, then in the order of the words of
+    /// a term. `words` is sorted with the prefix terms last, so a word of a term that is not a
+    /// prefix always comes before the words of the prefix terms: those are looked up in a map,
+    /// and only the prefix terms are scanned. The stems of a term are among its words, so the
+    /// map covers the stems of the terms that are not prefixes.
     fn match_unique_words<'a>(&'a self, token: &Token<'_>) -> Option<MatchType<'a>> {
-        for located_words in &self.words {
+        // a stop-word never matches
+        if token.is_stopword() {
+            return None;
+        }
+
+        let exact_words = self.exact_words.get_or_init(|| {
+            let mut exact_words = HashMap::new();
+            for (index, located_words) in self.words.iter().enumerate() {
+                if located_words.is_prefix {
+                    continue;
+                }
+                for word in &located_words.value {
+                    let word = self.word_interner.get(*word);
+                    exact_words.entry(Box::from(word.as_str())).or_insert(index);
+                }
+            }
+            exact_words
+        });
+
+        let lemma = token.lemma();
+        if let Some(&index) = exact_words.get(lemma) {
+            return Some(MatchType::Full {
+                char_count: token.char_end - token.char_start,
+                byte_len: token.byte_end - token.byte_start,
+                ids: &self.words[index].positions,
+            });
+        }
+
+        for located_words in self.words.iter().filter(|located_words| located_words.is_prefix) {
             // A token that is another form of the query word is matched entirely, even when
             // the query word is a prefix: `running` must highlight `runs`, not only its `run`.
-            if !token.is_stopword()
-                && located_words
-                    .stems
-                    .iter()
-                    .any(|stem| self.word_interner.get(*stem) == token.lemma())
-            {
+            if located_words.stems.iter().any(|stem| self.word_interner.get(*stem) == lemma) {
                 return Some(MatchType::Full {
                     char_count: token.char_end - token.char_start,
                     byte_len: token.byte_end - token.byte_start,
@@ -97,12 +132,8 @@ impl MatchingWords {
 
             for word in &located_words.value {
                 let word = self.word_interner.get(*word);
-                // if it is a stop-word, don't match
-                if token.is_stopword() {
-                    continue;
-                }
-                // if the word is a prefix, we match using starts_with.
-                if located_words.is_prefix && token.lemma().starts_with(word) {
+                // the words of a prefix term match using starts_with.
+                if lemma.starts_with(word.as_str()) {
                     let Some((char_index, c)) =
                         word.char_indices().take(located_words.original_char_count).last()
                     else {
@@ -112,14 +143,6 @@ impl MatchingWords {
                     let (char_count, byte_len) = token.original_lengths(prefix_length);
                     let ids = &located_words.positions;
                     return Some(MatchType::Full { ids, char_count, byte_len });
-                // else we exact match the token.
-                } else if token.lemma() == word {
-                    let ids = &located_words.positions;
-                    return Some(MatchType::Full {
-                        char_count: token.char_end - token.char_start,
-                        byte_len: token.byte_end - token.byte_start,
-                        ids,
-                    });
                 }
             }
         }
@@ -223,7 +246,7 @@ impl<'a> PartialMatch<'a> {
 
 impl fmt::Debug for MatchingWords {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let MatchingWords { word_interner, phrase_interner, phrases, words } = self;
+        let MatchingWords { word_interner, phrase_interner, phrases, words, exact_words: _ } = self;
 
         let phrases: Vec<_> = phrases
             .iter()
