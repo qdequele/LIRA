@@ -16,6 +16,7 @@ use crate::{Database, Distance, MetadataCodec, NodeCodec, NodeMode, Reader, Writ
 
 mod fuzz;
 mod reader;
+mod rescore;
 mod writer;
 
 fn env_logger_init() {
@@ -88,6 +89,9 @@ impl<D: Distance> fmt::Display for DatabaseHandle<D> {
                         .unwrap()
                         .unwrap();
                     writeln!(f, "Version: {version:?}")?;
+                }
+                NodeMode::Original => {
+                    writeln!(f, "Original {}", key.node.item)?;
                 }
                 NodeMode::Updated | NodeMode::Metadata => {
                     unreachable!("Mode must be an Updated or Metadata")

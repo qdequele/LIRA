@@ -1277,6 +1277,7 @@ impl ErrorCode for milli::Error {
                 | UserError::InvalidChatSettingsDocumentTemplateMaxBytes
                 | UserError::InvalidPrompt(_)
                 | UserError::InvalidDisableBinaryQuantization { .. }
+                | UserError::InvalidChangeRescoreAfterQuantization { .. }
                 | UserError::InvalidSourceForNested { .. }
                 | UserError::MissingSourceForNested { .. }
                 | UserError::InvalidSettingsEmbedder { .. }

@@ -52,12 +52,20 @@ pub struct EmbeddingConfig {
     pub prompt: PromptData,
     /// If this embedder is binary quantized
     pub quantized: Option<bool>,
+    /// If this embedder keeps the full-precision vectors next to the binary-quantized
+    /// ones, to rescore search results with the exact distance.
+    #[serde(default)]
+    pub rescore: Option<bool>,
     // TODO: add metrics and anything needed
 }
 
 impl EmbeddingConfig {
     pub fn quantized(&self) -> bool {
         self.quantized.unwrap_or_default()
+    }
+
+    pub fn rescore(&self) -> bool {
+        self.rescore.unwrap_or_default()
     }
 }
 

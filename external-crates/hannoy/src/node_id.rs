@@ -18,6 +18,10 @@ pub enum NodeMode {
     Links = 2,
     /// The original vectors are stored under this id in `Item` structures.
     Item = 3,
+    /// The full-precision copy of an item's vector, stored as little-endian `f32`s
+    /// when the writer keeps originals for rescoring (see [`crate::Writer::store_originals`]).
+    /// Only written next to a quantized distance; the graph never reads it.
+    Original = 4,
 }
 
 impl TryFrom<u8> for NodeMode {
@@ -29,6 +33,7 @@ impl TryFrom<u8> for NodeMode {
             v if v == NodeMode::Links as u8 => Ok(NodeMode::Links),
             v if v == NodeMode::Updated as u8 => Ok(NodeMode::Updated),
             v if v == NodeMode::Metadata as u8 => Ok(NodeMode::Metadata),
+            v if v == NodeMode::Original as u8 => Ok(NodeMode::Original),
             v => Err(format!("Could not convert {v} as a `NodeMode`.")),
         }
     }
@@ -70,6 +75,10 @@ impl NodeId {
 
     pub const fn item(item: u32) -> Self {
         Self { mode: NodeMode::Item, item, layer: 0 }
+    }
+
+    pub const fn original(item: u32) -> Self {
+        Self { mode: NodeMode::Original, item, layer: 0 }
     }
 
     /// Return the underlying `ItemId` if it is an item.
@@ -129,6 +138,7 @@ mod test {
         assert!(NodeId::updated(0) < NodeId::updated(1));
 
         assert!(NodeId::links(u32::MAX, 0) < NodeId::item(0));
+        assert!(NodeId::item(u32::MAX) < NodeId::original(0));
 
         assert!(NodeId::metadata() == NodeId::metadata());
         assert!(NodeId::metadata() < NodeId::links(u32::MIN, 0));

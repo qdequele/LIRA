@@ -379,3 +379,234 @@ async fn remove_binary_quantized_embedder() {
     // Once the bug is fixed this task should succeed.
     server.wait_task(response.uid()).await.succeeded();
 }
+
+/// The three documents have the same binary quantization (every component is
+/// positive), so the Hamming distance cannot tell them apart; their cosine
+/// distances to `[1, 1, 1]` are all different.
+fn documents_with_equal_quantization() -> crate::common::Value {
+    json!([
+      {"id": 0, "name": "far", "_vectors": { "manual": [0.1, 0.1, 5.0] }},
+      {"id": 1, "name": "near", "_vectors": { "manual": [3.0, 0.5, 0.5] }},
+      {"id": 2, "name": "exact", "_vectors": { "manual": [1.0, 1.0, 1.0] }},
+    ])
+}
+
+async fn search_names_and_scores(index: &crate::common::index::Index<'_>) -> crate::common::Value {
+    let (response, code) = index
+        .search_post(json!({
+            "vector": [1, 1, 1],
+            "hybrid": {"semanticRatio": 1.0, "embedder": "manual"},
+            "showRankingScore": true,
+            "attributesToRetrieve": ["name"],
+        }))
+        .await;
+    snapshot!(code, @"200 OK");
+    crate::common::Value(response["hits"].clone())
+}
+
+#[actix_rt::test]
+async fn rescore_orders_quantized_results_by_exact_distance() {
+    let server = Server::new_shared();
+    let index = server.unique_index();
+
+    let (response, code) = index
+        .update_settings(json!({
+          "embedders": {
+              "manual": {
+                  "source": "userProvided",
+                  "dimensions": 3,
+                  "binaryQuantized": true,
+                  "rescore": true,
+              }
+          },
+        }))
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(response.uid()).await.succeeded();
+
+    let (settings, code) = index.settings().await;
+    snapshot!(code, @"200 OK");
+    snapshot!(settings["embedders"]["manual"], @r#"{"source":"userProvided","dimensions":3,"binaryQuantized":true,"rescore":true}"#);
+
+    let (value, code) = index.add_documents(documents_with_equal_quantization(), None).await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(value.uid()).await.succeeded();
+
+    // Ranked by cosine on the full-precision vectors, with cosine scores.
+    let hits = search_names_and_scores(&index).await;
+    snapshot!(json_string!(hits), @r#"
+    [
+      {
+        "name": "exact",
+        "_rankingScore": 1.0
+      },
+      {
+        "name": "near",
+        "_rankingScore": 0.874634325504303
+      },
+      {
+        "name": "far",
+        "_rankingScore": 0.8001021146774292
+      }
+    ]
+    "#);
+
+    // The full-precision vectors are returned instead of the quantized ones.
+    let (documents, _code) = index
+        .get_all_documents(GetAllDocumentsOptions { retrieve_vectors: true, ..Default::default() })
+        .await;
+    snapshot!(json_string!(documents["results"][0]["_vectors"]), @r#"
+    {
+      "manual": {
+        "embeddings": [
+          [
+            0.10000000149011612,
+            0.10000000149011612,
+            5.0
+          ]
+        ],
+        "regenerate": false
+      }
+    }
+    "#);
+}
+
+#[actix_rt::test]
+async fn quantized_results_without_rescore_are_tied() {
+    let server = Server::new_shared();
+    let index = server.unique_index();
+
+    let (response, code) = index
+        .update_settings(json!({
+          "embedders": {
+              "manual": {
+                  "source": "userProvided",
+                  "dimensions": 3,
+                  "binaryQuantized": true,
+              }
+          },
+        }))
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(response.uid()).await.succeeded();
+
+    let (value, code) = index.add_documents(documents_with_equal_quantization(), None).await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(value.uid()).await.succeeded();
+
+    let hits = search_names_and_scores(&index).await;
+    snapshot!(json_string!(hits), @r#"
+    [
+      {
+        "name": "far",
+        "_rankingScore": 1.0
+      },
+      {
+        "name": "near",
+        "_rankingScore": 1.0
+      },
+      {
+        "name": "exact",
+        "_rankingScore": 1.0
+      }
+    ]
+    "#);
+}
+
+#[actix_rt::test]
+async fn quantizing_with_rescore_keeps_the_vectors_already_sent() {
+    let server = Server::new_shared();
+    let index = server.unique_index();
+
+    let (response, code) = index
+        .update_settings(json!({
+          "embedders": {
+              "manual": {
+                  "source": "userProvided",
+                  "dimensions": 3,
+              }
+          },
+        }))
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(response.uid()).await.succeeded();
+
+    let (value, code) = index.add_documents(documents_with_equal_quantization(), None).await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(value.uid()).await.succeeded();
+
+    let (response, code) = index
+        .update_settings(json!({
+          "embedders": {
+              "manual": {
+                  "source": "userProvided",
+                  "dimensions": 3,
+                  "binaryQuantized": true,
+                  "rescore": true,
+              }
+          },
+        }))
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(response.uid()).await.succeeded();
+
+    let hits = search_names_and_scores(&index).await;
+    snapshot!(json_string!(hits), @r#"
+    [
+      {
+        "name": "exact",
+        "_rankingScore": 1.0
+      },
+      {
+        "name": "near",
+        "_rankingScore": 0.874634325504303
+      },
+      {
+        "name": "far",
+        "_rankingScore": 0.8001021146774292
+      }
+    ]
+    "#);
+}
+
+#[actix_rt::test]
+async fn try_to_change_rescore_after_quantization() {
+    let server = Server::new_shared();
+    let index = server.unique_index();
+
+    let (response, code) = index
+        .update_settings(json!({
+          "embedders": {
+              "manual": {
+                  "source": "userProvided",
+                  "dimensions": 3,
+                  "binaryQuantized": true,
+              }
+          },
+        }))
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(response.uid()).await.succeeded();
+
+    let (response, code) = index
+        .update_settings(json!({
+          "embedders": {
+              "manual": {
+                  "source": "userProvided",
+                  "dimensions": 3,
+                  "rescore": true,
+              }
+          },
+        }))
+        .await;
+    snapshot!(code, @"202 Accepted");
+    let ret = server.wait_task(response.uid()).await;
+    snapshot!(json_string!(ret["error"]), @r#"
+    {
+      "message": "Index `[uuid]`: `.embedders.manual.rescore`: Cannot change `rescore` once the embedder is binary quantized.\n - Note: Binary quantization discards the full-precision vectors that rescoring needs.\n - Hint: Add a new embedder with `rescore` and `binaryQuantized` set together, and regenerate the vectors.",
+      "code": "invalid_settings_embedders",
+      "type": "invalid_request",
+      "link": "https://docs.meilisearch.com/errors#invalid_settings_embedders"
+    }
+    "#);
+}
