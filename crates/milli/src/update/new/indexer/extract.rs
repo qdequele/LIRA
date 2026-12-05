@@ -120,140 +120,148 @@ where
     }
 
     {
-        let WordDocidsCaches {
-            word_docids,
-            word_fid_docids,
-            exact_word_docids,
-            word_position_docids,
-            fid_word_count_docids,
-        } = {
-            let span = tracing::trace_span!(target: "indexing::documents::extract", "word_docids");
-            let _entered = span.enter();
-            WordDocidsExtractors::run_extraction(
-                document_changes,
-                indexing_context,
-                extractor_allocs,
-                IndexingStep::ExtractingWords,
-            )?
-        };
-
-        indexing_context.progress.update_progress(IndexingStep::MergingWordCaches);
+        // The word pair proximities are extracted only if the precision is by word.
+        // This works only if the settings didn't change during this transaction.
+        let proximity_precision = index.proximity_precision(&rtxn)?.unwrap_or_default();
+        // Declared before the caches that borrow them.
+        let proximity_allocs = ThreadLocal::new();
+        let mut proximity_caches = None;
 
         {
-            let span = tracing::trace_span!(target: "indexing::documents::merge", "word_docids");
-            let _entered = span.enter();
-            indexing_context.progress.update_progress(MergingWordCache::WordDocids);
-
-            word_delta = merge_scan_and_send_docids(
+            let WordDocidsCaches {
                 word_docids,
-                index.word_docids.remap_types(),
-                index,
-                extractor_sender.docids::<WordDocids>(),
-                |output: &mut WordDelta, key, operation| {
-                    let word = std::str::from_utf8(key)?.to_string();
-                    match operation {
-                        Operation::Write { bitmap: _, status } => match status {
-                            EntryStatus::Created => output.insert_added(word),
-                            EntryStatus::Updated => output.insert_modified(word),
-                        },
-                        Operation::Delete => output.insert_deleted(word),
-                        Operation::Ignore => (),
-                    }
-                    Ok(())
-                },
-                indexing_context.must_stop_processing,
-            )?;
-        }
-
-        {
-            let span =
-                tracing::trace_span!(target: "indexing::documents::merge", "word_fid_docids");
-            let _entered = span.enter();
-            indexing_context.progress.update_progress(MergingWordCache::WordFieldIdDocids);
-
-            merge_and_send_docids(
                 word_fid_docids,
-                index.word_fid_docids.remap_types(),
-                index,
-                extractor_sender.docids::<WordFidDocids>(),
-                indexing_context.must_stop_processing,
-            )?;
-        }
-
-        {
-            let span =
-                tracing::trace_span!(target: "indexing::documents::merge", "exact_word_docids");
-            let _entered = span.enter();
-            indexing_context.progress.update_progress(MergingWordCache::ExactWordDocids);
-
-            merge_and_send_docids(
                 exact_word_docids,
-                index.exact_word_docids.remap_types(),
-                index,
-                extractor_sender.docids::<ExactWordDocids>(),
-                indexing_context.must_stop_processing,
-            )?;
-        }
-
-        {
-            let span =
-                tracing::trace_span!(target: "indexing::documents::merge", "word_position_docids");
-            let _entered = span.enter();
-            indexing_context.progress.update_progress(MergingWordCache::WordPositionDocids);
-
-            merge_and_send_docids(
                 word_position_docids,
-                index.word_position_docids.remap_types(),
-                index,
-                extractor_sender.docids::<WordPositionDocids>(),
-                indexing_context.must_stop_processing,
-            )?;
-        }
-
-        {
-            let span =
-                tracing::trace_span!(target: "indexing::documents::merge", "fid_word_count_docids");
-            let _entered = span.enter();
-            indexing_context.progress.update_progress(MergingWordCache::FieldIdWordCountDocids);
-
-            merge_and_send_docids(
                 fid_word_count_docids,
-                index.field_id_word_count_docids.remap_types(),
-                index,
-                extractor_sender.docids::<FidWordCountDocids>(),
-                indexing_context.must_stop_processing,
-            )?;
+            } = {
+                let span =
+                    tracing::trace_span!(target: "indexing::documents::extract", "word_docids");
+                let _entered = span.enter();
+                if proximity_precision == ProximityPrecision::ByWord {
+                    // The word pair proximities need the same tokens as the word databases:
+                    // one extraction tokenizes the documents for both.
+                    let (word_caches, caches) = WordsAndProximityExtractor::run_extraction(
+                        document_changes,
+                        indexing_context,
+                        extractor_allocs,
+                        &proximity_allocs,
+                        IndexingStep::ExtractingWords,
+                    )?;
+                    proximity_caches = Some(caches);
+                    word_caches
+                } else {
+                    WordDocidsExtractors::run_extraction(
+                        document_changes,
+                        indexing_context,
+                        extractor_allocs,
+                        IndexingStep::ExtractingWords,
+                    )?
+                }
+            };
+
+            indexing_context.progress.update_progress(IndexingStep::MergingWordCaches);
+
+            {
+                let span =
+                    tracing::trace_span!(target: "indexing::documents::merge", "word_docids");
+                let _entered = span.enter();
+                indexing_context.progress.update_progress(MergingWordCache::WordDocids);
+
+                word_delta = merge_scan_and_send_docids(
+                    word_docids,
+                    index.word_docids.remap_types(),
+                    index,
+                    extractor_sender.docids::<WordDocids>(),
+                    |output: &mut WordDelta, key, operation| {
+                        let word = std::str::from_utf8(key)?.to_string();
+                        match operation {
+                            Operation::Write { bitmap: _, status } => match status {
+                                EntryStatus::Created => output.insert_added(word),
+                                EntryStatus::Updated => output.insert_modified(word),
+                            },
+                            Operation::Delete => output.insert_deleted(word),
+                            Operation::Ignore => (),
+                        }
+                        Ok(())
+                    },
+                    indexing_context.must_stop_processing,
+                )?;
+            }
+
+            {
+                let span =
+                    tracing::trace_span!(target: "indexing::documents::merge", "word_fid_docids");
+                let _entered = span.enter();
+                indexing_context.progress.update_progress(MergingWordCache::WordFieldIdDocids);
+
+                merge_and_send_docids(
+                    word_fid_docids,
+                    index.word_fid_docids.remap_types(),
+                    index,
+                    extractor_sender.docids::<WordFidDocids>(),
+                    indexing_context.must_stop_processing,
+                )?;
+            }
+
+            {
+                let span =
+                    tracing::trace_span!(target: "indexing::documents::merge", "exact_word_docids");
+                let _entered = span.enter();
+                indexing_context.progress.update_progress(MergingWordCache::ExactWordDocids);
+
+                merge_and_send_docids(
+                    exact_word_docids,
+                    index.exact_word_docids.remap_types(),
+                    index,
+                    extractor_sender.docids::<ExactWordDocids>(),
+                    indexing_context.must_stop_processing,
+                )?;
+            }
+
+            {
+                let span = tracing::trace_span!(target: "indexing::documents::merge", "word_position_docids");
+                let _entered = span.enter();
+                indexing_context.progress.update_progress(MergingWordCache::WordPositionDocids);
+
+                merge_and_send_docids(
+                    word_position_docids,
+                    index.word_position_docids.remap_types(),
+                    index,
+                    extractor_sender.docids::<WordPositionDocids>(),
+                    indexing_context.must_stop_processing,
+                )?;
+            }
+
+            {
+                let span = tracing::trace_span!(target: "indexing::documents::merge", "fid_word_count_docids");
+                let _entered = span.enter();
+                indexing_context.progress.update_progress(MergingWordCache::FieldIdWordCountDocids);
+
+                merge_and_send_docids(
+                    fid_word_count_docids,
+                    index.field_id_word_count_docids.remap_types(),
+                    index,
+                    extractor_sender.docids::<FidWordCountDocids>(),
+                    indexing_context.must_stop_processing,
+                )?;
+            }
         }
-    }
 
-    // run the proximity extraction only if the precision is by word
-    // this works only if the settings didn't change during this transaction.
-    let proximity_precision = index.proximity_precision(&rtxn)?.unwrap_or_default();
-    if proximity_precision == ProximityPrecision::ByWord {
-        let caches = {
-            let span = tracing::trace_span!(target: "indexing::documents::extract", "word_pair_proximity_docids");
-            let _entered = span.enter();
+        if let Some(caches) = proximity_caches {
+            {
+                let span = tracing::trace_span!(target: "indexing::documents::merge", "word_pair_proximity_docids");
+                let _entered = span.enter();
+                indexing_context.progress.update_progress(IndexingStep::MergingWordProximity);
 
-            WordPairProximityDocidsExtractor::run_extraction(
-                document_changes,
-                indexing_context,
-                extractor_allocs,
-                IndexingStep::ExtractingWordProximity,
-            )?
-        };
-
-        {
-            let span = tracing::trace_span!(target: "indexing::documents::merge", "word_pair_proximity_docids");
-            let _entered = span.enter();
-            indexing_context.progress.update_progress(IndexingStep::MergingWordProximity);
-
-            merge_and_send_docids(
-                caches,
-                index.word_pair_proximity_docids.remap_types(),
-                index,
-                extractor_sender.docids::<WordPairProximityDocids>(),
-                indexing_context.must_stop_processing,
-            )?;
+                merge_and_send_docids(
+                    caches,
+                    index.word_pair_proximity_docids.remap_types(),
+                    index,
+                    extractor_sender.docids::<WordPairProximityDocids>(),
+                    indexing_context.must_stop_processing,
+                )?;
+            }
         }
     }
 

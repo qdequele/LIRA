@@ -66,3 +66,41 @@ Correctness only, on a debug build on macOS (2026-12-04):
 - A ZeroDB change reaches LIRA only when the pinned commit moves.
 - No test compares a snapshot made on ZeroDB with one made on LMDB.
 - The copy in cellulite's `FrozenItems` has a cost that is not measured.
+
+## 3. One tokenization for the word and proximity databases
+
+### What
+
+- The indexer tokenized every document twice: once to fill the word databases, once to fill the word pair proximities. A new extractor, `WordsAndProximityExtractor`, tokenizes each document once and fills both sets of caches.
+- It runs when the proximity precision is `byWord`, the default. With `byAttribute` the word extraction runs alone, as before.
+- The word pair proximities keep their own allocator on each thread, so their entries do not sit between the entries of the word caches.
+- The step "extracting word proximity" no longer appears in the progress of a document task: its work is in "extracting words". "merging word proximity" is unchanged.
+- The settings path, which rebuilds the proximities alone, is unchanged.
+
+### Why
+
+Tokenization is the same work for both databases, and the proximity extraction is the longest step of a document import.
+
+### Result
+
+Measured on 2026-12-05, on a 12-core Apple Silicon laptop that ran other work at the same time (load average 6 to 8). Method: TREC-COVID from IRBench (171,332 documents, 218 MB of NDJSON) sent in one request to an empty index with default settings; three rounds, the two builds alternated; times are from the progress trace of the batch.
+
+| | Before | After | Change |
+|---|---|---|---|
+| Batch, wall time (mean of 3) | 16.51 s | 15.34 s | -7% |
+| Word and proximity extraction | 8.42 s | 7.13 s | -15% |
+| CPU time of the process | 73.5 s | 66.2 s | -10% |
+| Resident memory after the batch | 1,161 MB | 1,220 MB | +5% |
+
+- The 200 search responses of 100 TREC-COVID queries (ranking score details on 200 hits, and highlight with crop) are byte-identical on an index built by each build.
+- milli: 274 unit tests and 92 `tests/` pass. Clippy passes on both editions.
+- A first version put both caches in one allocator. It saved the same CPU time but no wall time: the merge of the word caches went from 1.35 s to 2.10 s. The separate allocator brought it back to 1.38 s.
+- Three other ideas were measured on the unchanged build and dropped. `--max-indexing-threads 12` instead of the default 6: 20.8 s against 17.0 s. `--max-indexing-memory 200Gb`: 18.9 s, no gain. Skipping the read of the current value when the database is empty was not built: the read is on an empty tree.
+
+### Limits
+
+- The gain is small. Tokenization is a minor part of the proximity extraction; building and hashing the word pairs is the rest, and it is unchanged.
+- During the extraction a thread now holds the two sets of caches at once, each with the memory limit it had before. The peak memory of the extraction step can be up to twice what one extraction used.
+- One dataset, one machine, three rounds, and the machine was not idle.
+- No fast path for Latin script: tokenization is in charabia, an external crate, and is not changed here.
+- Document updates and deletions are covered by milli's tests but their speed is not measured.
