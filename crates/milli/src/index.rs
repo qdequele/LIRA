@@ -6,7 +6,7 @@ use std::fs::File;
 use std::path::Path;
 
 use cellulite::Cellulite;
-use charabia::Tokenizer;
+use charabia::{Language, Tokenizer};
 use indexmap::IndexMap;
 use roaring::RoaringBitmap;
 use rstar::RTree;
@@ -73,6 +73,11 @@ pub mod main_key {
     pub const USER_DEFINED_SYNONYMS_KEY: &str = "user-defined-synonyms";
     pub const WORDS_FST_KEY: &str = "words-fst";
     pub const WORDS_PREFIXES_FST_KEY: &str = "words-prefixes-fst";
+    pub const STEMS_FST_KEY: &str = "stems-fst";
+    pub const STEMMING: &str = "stemming";
+    pub const STEMMING_DISABLED_ATTRIBUTES: &str = "stemming-disabled-attributes";
+    pub const STEMMING_RANK_AS_EXACT: &str = "stemming-rank-as-exact";
+    pub const STEMMING_MAX_VARIANTS: &str = "stemming-max-variants";
     pub const CREATED_AT_KEY: &str = "created-at";
     pub const UPDATED_AT_KEY: &str = "updated-at";
     pub const AUTHORIZE_TYPOS: &str = "authorize-typos";
@@ -1524,6 +1529,160 @@ impl Index {
     /// Returns the FST which is the words dictionary of the engine.
     pub fn words_fst<'t>(&self, rtxn: &'t impl TxnRead) -> Result<fst::Set<Cow<'t, [u8]>>> {
         match self.main.remap_types::<Str, Bytes>().get(rtxn, main_key::WORDS_FST_KEY)? {
+            Some(bytes) => Ok(fst::Set::new(bytes)?.map_data(Cow::Borrowed)?),
+            None => Ok(fst::Set::default().map_data(Cow::Owned)?),
+        }
+    }
+
+    /* stemming */
+
+    /// Returns `true` if the query words must also match the indexed words sharing their stem.
+    pub fn stemming(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<bool> {
+        Ok(self
+            .main
+            .remap_types::<Str, SerdeJson<bool>>()
+            .get(rtxn, main_key::STEMMING)?
+            .unwrap_or_default())
+    }
+
+    /// Returns the attributes in which the query words are not stemmed.
+    pub fn stemming_disabled_attributes(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<BTreeSet<String>> {
+        Ok(self
+            .main
+            .remap_types::<Str, SerdeJson<BTreeSet<String>>>()
+            .get(rtxn, main_key::STEMMING_DISABLED_ATTRIBUTES)?
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn put_stemming_disabled_attributes(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        attributes: &BTreeSet<String>,
+    ) -> zerodb_typed::Result<()> {
+        self.main.remap_types::<Str, SerdeJson<BTreeSet<String>>>().put(
+            wtxn,
+            main_key::STEMMING_DISABLED_ATTRIBUTES,
+            attributes,
+        )
+    }
+
+    pub(crate) fn delete_stemming_disabled_attributes(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
+        self.main.remap_key_type::<Str>().delete(wtxn, main_key::STEMMING_DISABLED_ATTRIBUTES)
+    }
+
+    /// Returns the languages the words are stemmed in.
+    ///
+    /// These are the locales declared in the localized attributes rules that have a stemming
+    /// algorithm, or English when no rule is declared. Nothing when stemming is disabled.
+    pub fn stemming_languages(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<Vec<Language>> {
+        if !self.stemming(rtxn)? {
+            return Ok(Vec::new());
+        }
+
+        let rules = self.localized_attributes_rules(rtxn)?.unwrap_or_default();
+        if rules.is_empty() {
+            return Ok(vec![Language::Eng]);
+        }
+
+        let mut languages: Vec<_> = rules
+            .iter()
+            .flat_map(|rule| rule.locales().iter().copied())
+            .filter(|language| crate::stemming::algorithm(*language).is_some())
+            .collect();
+        languages.sort_unstable();
+        languages.dedup();
+        Ok(languages)
+    }
+
+    pub(crate) fn put_stemming(&self, wtxn: &mut RwTxn<'_>, val: bool) -> zerodb_typed::Result<()> {
+        self.main.remap_types::<Str, SerdeJson<bool>>().put(wtxn, main_key::STEMMING, &val)
+    }
+
+    pub(crate) fn delete_stemming(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
+        self.main.remap_key_type::<Str>().delete(wtxn, main_key::STEMMING)
+    }
+
+    /// Experimental: returns `true` if the words sharing the stem of a query word are ranked
+    /// like the query word itself, instead of like the words that are one typo away from it.
+    pub fn stemming_rank_as_exact(&self, rtxn: &impl TxnRead) -> zerodb_typed::Result<bool> {
+        Ok(self
+            .main
+            .remap_types::<Str, SerdeJson<bool>>()
+            .get(rtxn, main_key::STEMMING_RANK_AS_EXACT)?
+            .unwrap_or_default())
+    }
+
+    pub(crate) fn put_stemming_rank_as_exact(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        val: bool,
+    ) -> zerodb_typed::Result<()> {
+        self.main.remap_types::<Str, SerdeJson<bool>>().put(
+            wtxn,
+            main_key::STEMMING_RANK_AS_EXACT,
+            &val,
+        )
+    }
+
+    pub(crate) fn delete_stemming_rank_as_exact(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
+        self.main.remap_key_type::<Str>().delete(wtxn, main_key::STEMMING_RANK_AS_EXACT)
+    }
+
+    /// Experimental: the maximum number of words sharing its stem a query word is expanded with,
+    /// if it is not the default.
+    pub fn stemming_max_variants(
+        &self,
+        rtxn: &impl TxnRead,
+    ) -> zerodb_typed::Result<Option<usize>> {
+        self.main.remap_types::<Str, SerdeJson<usize>>().get(rtxn, main_key::STEMMING_MAX_VARIANTS)
+    }
+
+    pub(crate) fn put_stemming_max_variants(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        val: usize,
+    ) -> zerodb_typed::Result<()> {
+        self.main.remap_types::<Str, SerdeJson<usize>>().put(
+            wtxn,
+            main_key::STEMMING_MAX_VARIANTS,
+            &val,
+        )
+    }
+
+    pub(crate) fn delete_stemming_max_variants(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
+        self.main.remap_key_type::<Str>().delete(wtxn, main_key::STEMMING_MAX_VARIANTS)
+    }
+
+    /// Writes the FST that associates the stems to the words of the engine.
+    ///
+    /// See the [`crate::stemming`] module for its layout.
+    pub(crate) fn put_stems_fst(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        fst: &[u8],
+    ) -> zerodb_typed::Result<()> {
+        self.main.remap_types::<Str, Bytes>().put(wtxn, main_key::STEMS_FST_KEY, fst)
+    }
+
+    pub(crate) fn delete_stems_fst(&self, wtxn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
+        self.main.remap_key_type::<Str>().delete(wtxn, main_key::STEMS_FST_KEY)
+    }
+
+    /// Returns the FST that associates the stems to the words of the engine.
+    pub fn stems_fst<'t>(&self, rtxn: &'t impl TxnRead) -> Result<fst::Set<Cow<'t, [u8]>>> {
+        match self.main.remap_types::<Str, Bytes>().get(rtxn, main_key::STEMS_FST_KEY)? {
             Some(bytes) => Ok(fst::Set::new(bytes)?.map_data(Cow::Borrowed)?),
             None => Ok(fst::Set::default().map_data(Cow::Owned)?),
         }

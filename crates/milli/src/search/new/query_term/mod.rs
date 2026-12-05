@@ -66,6 +66,9 @@ struct ZeroTypoTerm {
     synonyms: BTreeSet<Interned<Phrase>>,
     /// A prefix in the prefix databases matching the original word
     use_prefix_db: Option<Interned<String>>,
+    /// Indexed words that share their stem with the original word,
+    /// when they rank like the original word (`experimentalStemmingRankAsExact`).
+    stems: BTreeSet<Interned<String>>,
 }
 #[derive(Default, Clone, PartialEq, Eq, Hash)]
 struct OneTypoTerm {
@@ -73,6 +76,11 @@ struct OneTypoTerm {
     split_words: Option<Interned<Phrase>>,
     /// Words that are 1 typo away from the original word
     one_typo: BTreeSet<Interned<String>>,
+    /// Indexed words that share their stem with the original word.
+    ///
+    /// They are ranked like the words that are 1 typo away from the original word,
+    /// so that the documents containing the original word always come first.
+    stems: BTreeSet<Interned<String>>,
 }
 #[derive(Default, Clone, PartialEq, Eq, Hash)]
 struct TwoTypoTerm {
@@ -214,7 +222,9 @@ impl QueryTermSubset {
                     prefix_of,
                     synonyms: _,
                     use_prefix_db: _,
+                    stems,
                 } = &original.zero_typo;
+                result.extend(stems.iter().copied().map(Word::Stem));
                 result.extend(zero_typo.iter().copied().map(|w| {
                     if original.ngram_words.is_some() {
                         Word::Derived(w)
@@ -237,7 +247,9 @@ impl QueryTermSubset {
                     prefix_of,
                     synonyms: _,
                     use_prefix_db: _,
+                    stems,
                 } = &original.zero_typo;
+                result.extend(stems.intersection(words).copied().map(Word::Stem));
                 if let Some(zero_typo) = zero_typo {
                     if words.contains(zero_typo) {
                         if original.ngram_words.is_some() {
@@ -260,18 +272,22 @@ impl QueryTermSubset {
 
         match &self.one_typo_subset {
             NTypoTermSubset::All => {
-                let Lazy::Init(OneTypoTerm { split_words: _, one_typo }) = &original.one_typo
+                let Lazy::Init(OneTypoTerm { split_words: _, one_typo, stems }) =
+                    &original.one_typo
                 else {
                     panic!()
                 };
-                result.extend(one_typo.iter().copied().map(Word::Derived))
+                result.extend(one_typo.iter().copied().map(Word::Derived));
+                result.extend(stems.iter().copied().map(Word::Stem));
             }
             NTypoTermSubset::Subset { words, phrases: _ } => {
-                let Lazy::Init(OneTypoTerm { split_words: _, one_typo }) = &original.one_typo
+                let Lazy::Init(OneTypoTerm { split_words: _, one_typo, stems }) =
+                    &original.one_typo
                 else {
                     panic!()
                 };
                 result.extend(one_typo.intersection(words).copied().map(Word::Derived));
+                result.extend(stems.intersection(words).copied().map(Word::Stem));
             }
             NTypoTermSubset::Nothing => {}
         };
@@ -298,21 +314,23 @@ impl QueryTermSubset {
         }
         let original = ctx.term_interner.get_mut(self.original);
 
-        let ZeroTypoTerm { phrase, exact: _, prefix_of: _, synonyms, use_prefix_db: _ } =
+        let ZeroTypoTerm { phrase, exact: _, prefix_of: _, synonyms, use_prefix_db: _, stems: _ } =
             &original.zero_typo;
         result.extend(phrase.iter().copied());
         result.extend(synonyms.iter().copied());
 
         match &self.one_typo_subset {
             NTypoTermSubset::All => {
-                let Lazy::Init(OneTypoTerm { split_words, one_typo: _ }) = &original.one_typo
+                let Lazy::Init(OneTypoTerm { split_words, one_typo: _, stems: _ }) =
+                    &original.one_typo
                 else {
                     panic!();
                 };
                 result.extend(split_words.iter().copied());
             }
             NTypoTermSubset::Subset { phrases, .. } => {
-                let Lazy::Init(OneTypoTerm { split_words, one_typo: _ }) = &original.one_typo
+                let Lazy::Init(OneTypoTerm { split_words, one_typo: _, stems: _ }) =
+                    &original.one_typo
                 else {
                     panic!();
                 };
@@ -407,8 +425,10 @@ impl QueryTermSubset {
 
 impl ZeroTypoTerm {
     fn is_empty(&self) -> bool {
-        let ZeroTypoTerm { phrase, exact: zero_typo, prefix_of, synonyms, use_prefix_db } = self;
+        let ZeroTypoTerm { phrase, exact: zero_typo, prefix_of, synonyms, use_prefix_db, stems } =
+            self;
         phrase.is_none()
+            && stems.is_empty()
             && zero_typo.is_none()
             && prefix_of.is_empty()
             && synonyms.is_empty()
@@ -417,8 +437,8 @@ impl ZeroTypoTerm {
 }
 impl OneTypoTerm {
     fn is_empty(&self) -> bool {
-        let OneTypoTerm { split_words, one_typo } = self;
-        one_typo.is_empty() && split_words.is_none()
+        let OneTypoTerm { split_words, one_typo, stems } = self;
+        one_typo.is_empty() && split_words.is_none() && stems.is_empty()
     }
 }
 impl TwoTypoTerm {
@@ -485,19 +505,36 @@ impl QueryTerm {
         self.zero_typo.phrase
     }
 
+    /// The indexed words that share their stem with the original word, if they were computed.
+    pub fn stem_variants(&self) -> impl Iterator<Item = Interned<String>> + '_ {
+        let one_typo_stems = match &self.one_typo {
+            Lazy::Init(OneTypoTerm { stems, .. }) => Some(stems),
+            Lazy::Uninit => None,
+        };
+        self.zero_typo.stems.iter().chain(one_typo_stems.into_iter().flatten()).copied()
+    }
+
     pub fn all_computed_derivations(&self) -> (Vec<Interned<String>>, Vec<Interned<Phrase>>) {
         let mut words = BTreeSet::new();
         let mut phrases = BTreeSet::new();
 
-        let ZeroTypoTerm { phrase, exact: zero_typo, prefix_of, synonyms, use_prefix_db: _ } =
-            &self.zero_typo;
+        let ZeroTypoTerm {
+            phrase,
+            exact: zero_typo,
+            prefix_of,
+            synonyms,
+            use_prefix_db: _,
+            stems: zero_typo_stems,
+        } = &self.zero_typo;
         words.extend(zero_typo.iter().copied());
+        words.extend(zero_typo_stems.iter().copied());
         words.extend(prefix_of.iter().copied());
         phrases.extend(phrase.iter().copied());
         phrases.extend(synonyms.iter().copied());
 
-        if let Lazy::Init(OneTypoTerm { split_words, one_typo }) = &self.one_typo {
+        if let Lazy::Init(OneTypoTerm { split_words, one_typo, stems }) = &self.one_typo {
             words.extend(one_typo.iter().copied());
+            words.extend(stems.iter().copied());
             phrases.extend(split_words.iter().copied());
         };
 

@@ -658,6 +658,9 @@ impl IndexScheduler {
             prefix_search: Setting::Set(
                 meilisearch_types::settings::PrefixSearchSettings::Disabled,
             ),
+            stemming: Setting::NotSet,
+            experimental_stemming_rank_as_exact: Setting::NotSet,
+            experimental_stemming_max_variants: Setting::NotSet,
             chat: Setting::NotSet,
             _kind: std::marker::PhantomData,
         };
