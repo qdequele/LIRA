@@ -200,3 +200,50 @@ CQADupStack (89,008 documents), one round:
 - Dump export and import with `byPosition` are not tested.
 - Two datasets, one machine, and the machine was not idle. Search latency is a single pass, not a load test.
 - Ideas that are not built: keep computed pairs across searches until the next commit; store the pair database only for pairs of frequent words and use the positions for the rest.
+
+## 5. Pull requests test only the crates they affect
+
+Status: not merged yet.
+
+### What
+
+- A first job of the test suite, `changes`, lists the files a pull request changes and maps each one to its crate. It then adds every crate that depends on a changed one, through normal, build or dev dependencies, read from `cargo metadata` (`.github/scripts/affected-crates.py`).
+- The test jobs run `cargo build` and `cargo test` with `-p` for these crates in place of `--all`. The enterprise run is dropped when no affected crate has the `enterprise` feature.
+- The Ollama and legacy indexer jobs run only when the `meilisearch` crate is affected. The declarative tests run when `meilisearch`, `xtask` or `workloads/tests/` is. Clippy, rustfmt and the release build run when any crate is.
+- A pull request that changes no crate (documentation, benchmark workloads, other workflows) runs no test job.
+- A change to `Cargo.toml`, `Cargo.lock`, the toolchain, `clippy.toml`, the workflow or the script selects every crate. So does a path the script cannot place.
+- The whole suite runs on every push to `main`, in addition to the nightly and manual runs.
+- A new push to a pull request cancels the run of the previous one.
+- `routes-macros` asks for syn's `extra-traits` feature, which it uses. It compiled only because another crate of the workspace enabled it.
+
+### Why
+
+- Each pull request ran `cargo test --all` five times (two runners, two editions, and the legacy indexer), whatever it changed.
+- Most crates sit above milli, so a change in the HTTP server, the scheduler or a tool does not need milli's and the vendored stores' tests.
+
+### Result
+
+Selection only, computed locally on 2026-12-06 by giving the script one changed file, out of 27 crates:
+
+| Changed crate | Crates tested |
+|---|---|
+| `meilitool`, `xtask`, `fuzzers`, `openapi-generator` | 1 |
+| `meilisearch` | 2 |
+| `index-scheduler` | 3 |
+| `milli` | 9 |
+| `hannoy`, `cellulite` | 10 |
+| `arroy` | 11 |
+| `http-client` | 12 |
+| `Cargo.lock` | 27 |
+
+Each of the 27 crates compiles when selected alone, with `cargo check --tests -p` and `cargo check --no-default-features -p` (2026-12-06, macOS, `RUSTFLAGS="-D warnings"`). The tests themselves were not run this way.
+
+**CI time is not measured yet.**
+
+### Limits
+
+- A change in milli or below still tests the crates that hold most of the test time (`milli`, `index-scheduler`, `meilisearch`), so it saves little.
+- With `-p`, cargo enables only the features the selected crates ask for; with `--all` it enables those of the whole workspace. A crate can then build differently on a pull request and on `main`.
+- A regression in a crate that is not selected is found after the merge, by the run on `main`, not before.
+- The lists of top-level paths in the script are kept by hand.
+- The benchmark, fuzzer, OpenAPI and SDK workflows are not changed.
