@@ -1713,6 +1713,13 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
 
         // force the old indexer if the environment says so
         if self.indexer_config.experimental_no_edition_2024_for_settings() {
+            // The legacy indexer does not write the positions of the words of the documents.
+            if self.proximity_precision == Setting::Set(ProximityPrecision::ByPosition)
+                || self.index.proximity_precision(self.wtxn)?
+                    == Some(ProximityPrecision::ByPosition)
+            {
+                return Err(UserError::ProximityByPositionWithLegacyIndexer.into());
+            }
             progress.update_progress(SettingsIndexerStep::UsingStableIndexer);
             return self
                 .legacy_execute(

@@ -20,7 +20,7 @@ use crate::index::tests::TempIndex;
 use crate::search::new::tests::collect_field_values;
 use crate::{Criterion, SearchResult, TermsMatchingStrategy};
 
-fn create_simple_index() -> TempIndex {
+pub(super) fn create_simple_index() -> TempIndex {
     let index = TempIndex::new();
 
     index
@@ -86,7 +86,7 @@ fn create_simple_index() -> TempIndex {
     index
 }
 
-fn create_edge_cases_index() -> TempIndex {
+pub(super) fn create_edge_cases_index() -> TempIndex {
     let index = TempIndex::new();
 
     index

@@ -350,3 +350,43 @@ async fn attribute_scale_default_ranking_rules() {
         })
         .await;
 }
+
+/// `byPosition` computes the proximities of `byWord` at search time: the order is the same.
+#[actix_rt::test]
+async fn position_scale_search() {
+    let server = Server::new_shared();
+    let by_word = server.unique_index();
+    let by_position = server.unique_index();
+
+    let (response, code) = by_position
+        .update_settings(json!({
+            "proximityPrecision": "byPosition",
+            "rankingRules": ["words", "typo", "proximity"],
+        }))
+        .await;
+    assert_eq!("202", code.as_str(), "{response:?}");
+    server.wait_task(response.uid()).await.succeeded();
+    let (response, code) =
+        by_word.update_settings(json!({ "rankingRules": ["words", "typo", "proximity"] })).await;
+    assert_eq!("202", code.as_str(), "{response:?}");
+    server.wait_task(response.uid()).await.succeeded();
+
+    for index in [&by_word, &by_position] {
+        let (task, _status_code) = index.add_documents(DOCUMENTS.clone(), None).await;
+        server.wait_task(task.uid()).await.succeeded();
+    }
+
+    let (settings, code) = by_position.settings().await;
+    assert_eq!("200", code.as_str(), "{settings:?}");
+    assert_eq!(settings["proximityPrecision"], json!("byPosition"));
+
+    for query in ["the soup of day", "many the fish", "\"the soup\" of day", "soup d"] {
+        let (expected, code) =
+            by_word.search_post(json!({"q": query, "showRankingScoreDetails": true})).await;
+        assert_eq!("200", code.as_str(), "{expected:?}");
+        let (got, code) =
+            by_position.search_post(json!({"q": query, "showRankingScoreDetails": true})).await;
+        assert_eq!("200", code.as_str(), "{got:?}");
+        assert_eq!(expected["hits"], got["hits"], "query: {query}");
+    }
+}

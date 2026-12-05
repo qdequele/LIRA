@@ -489,6 +489,7 @@ pub enum Database {
     WordDocids,
     WordFidDocids,
     WordPairProximityDocids,
+    DocidWordPositions,
     WordPositionDocids,
     FacetIdIsNullDocids,
     FacetIdIsEmptyDocids,
@@ -512,6 +513,7 @@ impl Database {
             Database::WordPositionDocids => index.word_position_docids.remap_types(),
             Database::FidWordCountDocids => index.field_id_word_count_docids.remap_types(),
             Database::WordPairProximityDocids => index.word_pair_proximity_docids.remap_types(),
+            Database::DocidWordPositions => index.docid_word_positions.remap_types(),
             Database::FacetIdIsNullDocids => index.facet_id_is_null_docids.remap_types(),
             Database::FacetIdIsEmptyDocids => index.facet_id_is_empty_docids.remap_types(),
             Database::FacetIdExistsDocids => index.facet_id_exists_docids.remap_types(),
@@ -534,6 +536,7 @@ impl Database {
             Database::WordPositionDocids => db_name::WORD_POSITION_DOCIDS,
             Database::FidWordCountDocids => db_name::FIELD_ID_WORD_COUNT_DOCIDS,
             Database::WordPairProximityDocids => db_name::WORD_PAIR_PROXIMITY_DOCIDS,
+            Database::DocidWordPositions => db_name::DOCID_WORD_POSITIONS,
             Database::FacetIdIsNullDocids => db_name::FACET_ID_IS_NULL_DOCIDS,
             Database::FacetIdIsEmptyDocids => db_name::FACET_ID_IS_EMPTY_DOCIDS,
             Database::FacetIdExistsDocids => db_name::FACET_ID_EXISTS_DOCIDS,
@@ -569,6 +572,10 @@ impl<'b> ExtractorBbqueueSender<'b> {
 
     pub fn field_id_docid_facet_sender<'a>(&'a self) -> FieldIdDocidFacetSender<'a, 'b> {
         FieldIdDocidFacetSender(self)
+    }
+
+    pub fn docid_word_positions<'a>(&'a self) -> DocidWordPositionsSender<'a, 'b> {
+        DocidWordPositionsSender(self)
     }
 
     pub fn documents<'a>(&'a self) -> DocumentsSender<'a, 'b> {
@@ -1077,6 +1084,20 @@ impl FieldIdDocidFacetSender<'_, '_> {
     pub fn delete_facet_f64(&self, key: &[u8]) -> crate::Result<()> {
         debug_assert!(FieldDocIdFacetF64Codec::bytes_decode(key).is_ok());
         self.0.delete_entry(Database::FieldIdDocidFacetF64s, key)
+    }
+}
+
+/// Sends the positions of the words of documents, see [`crate::docid_word_positions`].
+#[derive(Clone, Copy)]
+pub struct DocidWordPositionsSender<'a, 'b>(&'a ExtractorBbqueueSender<'b>);
+
+impl DocidWordPositionsSender<'_, '_> {
+    pub fn write(&self, docid: DocumentId, positions: &[u8]) -> crate::Result<()> {
+        self.0.write_key_value(Database::DocidWordPositions, &docid.to_be_bytes(), positions)
+    }
+
+    pub fn delete(&self, docid: DocumentId) -> crate::Result<()> {
+        self.0.delete_entry(Database::DocidWordPositions, &docid.to_be_bytes())
     }
 }
 

@@ -104,3 +104,59 @@ Measured on 2026-12-05, on a 12-core Apple Silicon laptop that ran other work at
 - One dataset, one machine, three rounds, and the machine was not idle.
 - No fast path for Latin script: tokenization is in charabia, an external crate, and is not changed here.
 - Document updates and deletions are covered by milli's tests but their speed is not measured.
+
+## 4. `byPosition` proximity precision: word proximity without the pair database
+
+### What
+
+- `proximityPrecision` accepts a third value, `byPosition`. It is opt-in: the default stays `byWord`.
+- With `byPosition` the index does not build the word pair proximity database. It stores, for each document, the words of the document with their positions, in a new database `docid-word-positions` (`crates/milli/src/docid_word_positions.rs`).
+- The search computes from these positions the proximities that the pair database would hold, for the documents it ranks (`crates/milli/src/search/new/positional_proximity.rs`). The proximity ranking rule, phrase search and split words use them.
+- The results are the results of `byWord`: same documents, same order, same scores.
+- The words extraction writes the positions, so documents are still tokenized once. Document updates rewrite the positions of the document; deletions remove them.
+- A settings change to or from `byPosition` builds or clears the two databases. A change of the searchable fields or of the tokenizer settings rebuilds the positions.
+
+### Why
+
+The word pair proximity database is the largest cost of indexing: on TREC-COVID it is about two thirds of the time of a document import and half of the disk. `byAttribute` removes it but makes phrase search approximate. `byPosition` removes it and keeps exact phrases and word-level proximity, and pays for it at search time.
+
+### Result
+
+Measured on 2026-12-05, on a 12-core Apple Silicon laptop that ran other work at the same time (load average 7 to 8). Method: IRBench datasets sent in one request to an empty index, `proximityPrecision` set before the documents, other settings default; times from the progress trace of the batch. Search latency is one sequential pass over the queries, with only `id` retrieved.
+
+TREC-COVID (171,332 documents, 218 MB of NDJSON), indexing is the mean of three alternated rounds:
+
+| | `byWord` | `byPosition` | Change |
+|---|---|---|---|
+| Batch, wall time | 16.19 s | 6.51 s | 2.5 times faster |
+| CPU time of the process | 72.5 s | 27.8 s | -62% |
+| Resident memory after the batch | 1.14 GB | 0.53 GB | -54% |
+| Index size | 1.56 GB | 1.16 GB | -25% |
+| Search, mean (100 queries) | 3.2 ms | 41.4 ms | 13 times slower |
+| Search, p95 | 7.6 ms | 110.7 ms | 15 times slower |
+| Search, mean, keyword queries (50) | 1.9 ms | 15.0 ms | 8 times slower |
+| Search, mean, question queries (50) | 4.5 ms | 67.8 ms | 15 times slower |
+
+CQADupStack (89,008 documents), one round:
+
+| | `byWord` | `byPosition` | Change |
+|---|---|---|---|
+| Batch, wall time | 7.03 s | 2.79 s | 2.5 times faster |
+| Data directory | 606 MB | 443 MB | -27% |
+| Search, mean (400 queries) | 2.6 ms | 22.4 ms | 9 times slower |
+| Search, p95 | 6.0 ms | 66.7 ms | 11 times slower |
+
+- Same results: 700 responses on TREC-COVID and 1,400 on CQADupStack are byte-identical between an index built with each precision. For each query the responses cover ranking score details on 200 hits, `matchingStrategy: all`, a query without prefix search, two phrase queries, a query with two words joined, and `attributesToSearchOn`.
+- Tests: milli compares the two precisions on the indexes of the proximity tests through setting switches, additions, updates, deletions and changes of the searchable fields. An integration test compares them through the HTTP API. milli: 279 unit tests and 92 `tests/` pass. meilisearch `tests/integration.rs`: 1,017 pass. Clippy passes on both editions.
+- A first format, with words stored as differences and read in order, gave a mean search of 106 ms on TREC-COVID. The offsets for a binary search and one read of a document per search gave 41 ms.
+
+### Limits
+
+- **Search is 8 to 15 times slower on these datasets.** To know how close two words are in a document, the search must read the document's positions, so the cost grows with the number of documents that contain both words. The pair database is the same answer computed at indexing time. Queries with frequent words ("what is the origin of") are the slowest. Stop words reduce this; it is not measured.
+- A phrase of frequent words reads all the documents that contain all its words.
+- The indexing gain is on document imports. The speed of updates, deletions and settings changes is not measured.
+- The legacy settings indexer (`--experimental-no-edition-2024-for-settings`) does not write the positions: a settings update is refused with `invalid_settings_proximity_precision` when the precision is, or becomes, `byPosition`.
+- The positions take 2 bytes per word more than they need, for the binary search. No compression.
+- Dump export and import with `byPosition` are not tested.
+- Two datasets, one machine, and the machine was not idle. Search latency is a single pass, not a load test.
+- Ideas that are not built: keep computed pairs across searches until the next commit; store the pair database only for pairs of frequent words and use the positions for the rest.

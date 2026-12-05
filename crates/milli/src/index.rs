@@ -131,7 +131,7 @@ pub mod db_name {
     pub const CELLULITE: &str = "cellulite"; // used as a prefix, counted as `Cellulite::nb_dbs`
     pub const DOCUMENTS: &str = "documents";
 }
-const NUMBER_OF_DBS: u32 = 27 + Cellulite::nb_dbs();
+const NUMBER_OF_DBS: u32 = 28 + Cellulite::nb_dbs();
 
 #[derive(Clone)]
 pub struct Index {
@@ -161,6 +161,10 @@ pub struct Index {
 
     /// Maps the proximity between a pair of words with all the docids where this relation appears.
     pub word_pair_proximity_docids: Database<U8StrStrCodec, CboRoaringBitmapCodec>,
+
+    /// Maps a document id with the positions of its words, encoded by [`crate::docid_word_positions`].
+    /// Filled only when the proximity precision is `ByPosition`.
+    pub docid_word_positions: Database<BEU32, Bytes>,
 
     /// Maps the word and the position with the docids that corresponds to it.
     pub word_position_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
@@ -242,6 +246,7 @@ impl Index {
             word_prefix_docids: Database<Str, CboRoaringBitmapCodec>,
             exact_word_prefix_docids: Database<Str, CboRoaringBitmapCodec>,
             word_pair_proximity_docids: Database<U8StrStrCodec, CboRoaringBitmapCodec>,
+            docid_word_positions: Database<BEU32, Bytes>,
             word_position_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
             word_fid_docids: Database<StrBEU16Codec, CboRoaringBitmapCodec>,
             field_id_word_count_docids: Database<FieldIdWordCountCodec, CboRoaringBitmapCodec>,
@@ -333,6 +338,7 @@ impl Index {
                         wtxn,
                         Some(WORD_PAIR_PROXIMITY_DOCIDS),
                     )?,
+                    docid_word_positions: Database::create(&env, wtxn, Some(DOCID_WORD_POSITIONS))?,
                     word_position_docids: Database::create(&env, wtxn, Some(WORD_POSITION_DOCIDS))?,
                     word_fid_docids: Database::create(&env, wtxn, Some(WORD_FIELD_ID_DOCIDS))?,
                     field_id_word_count_docids: Database::create(
@@ -435,6 +441,7 @@ impl Index {
             word_prefix_docids,
             exact_word_prefix_docids,
             word_pair_proximity_docids,
+            docid_word_positions,
             word_position_docids,
             word_fid_docids,
             field_id_word_count_docids,
@@ -466,6 +473,7 @@ impl Index {
             word_prefix_docids,
             exact_word_prefix_docids,
             word_pair_proximity_docids,
+            docid_word_positions,
             word_position_docids,
             word_fid_docids,
             word_prefix_position_docids,
@@ -647,6 +655,7 @@ impl Index {
             word_prefix_docids,
             exact_word_prefix_docids,
             word_pair_proximity_docids,
+            docid_word_positions,
             word_position_docids,
             word_fid_docids,
             field_id_word_count_docids,
@@ -677,6 +686,7 @@ impl Index {
             word_prefix_docids.stat(rtxn)?,
             exact_word_prefix_docids.stat(rtxn)?,
             word_pair_proximity_docids.stat(rtxn)?,
+            docid_word_positions.stat(rtxn)?,
             word_position_docids.stat(rtxn)?,
             word_fid_docids.stat(rtxn)?,
             field_id_word_count_docids.stat(rtxn)?,
@@ -2432,6 +2442,7 @@ impl Index {
             word_prefix_docids,
             exact_word_prefix_docids,
             word_pair_proximity_docids,
+            docid_word_positions,
             word_position_docids,
             word_fid_docids,
             word_prefix_position_docids,
@@ -2482,6 +2493,7 @@ impl Index {
             "word_pair_proximity_docids",
             word_pair_proximity_docids.stat(rtxn).map(compute_size)?,
         );
+        sizes.insert("docid_word_positions", docid_word_positions.stat(rtxn).map(compute_size)?);
         sizes.insert("word_position_docids", word_position_docids.stat(rtxn).map(compute_size)?);
         sizes.insert("word_fid_docids", word_fid_docids.stat(rtxn).map(compute_size)?);
         sizes.insert(
