@@ -7,10 +7,11 @@ on:
     - cron: "0 5 * * *"
   pull_request:
   merge_group:
-  # Pull requests test only the crates their changes affect, so every merge
-  # is followed by a run of the whole suite.
-  push:
-    branches: [main]
+  # Pull requests test only the crates their changes affect. The whole suite,
+  # with the jobs pull requests never run, runs every night and on each
+  # release.
+  release:
+    types: [published]
 
 # A new push to a pull request replaces the run of the previous one.
 concurrency:
@@ -88,7 +89,7 @@ jobs:
       matrix:
         os: [macos-15]
         features: ["", "--features enterprise"]
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache dependencies
@@ -101,7 +102,7 @@ jobs:
   test-all-features:
     name: Tests almost all features
     runs-on: ubuntu-24.04
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Clean space as per https://github.com/actions/virtual-environments/issues/709
@@ -182,7 +183,7 @@ jobs:
   test-disabled-tokenization:
     name: Test disabled tokenization
     runs-on: ubuntu-24.04
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'release'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Clean space as per https://github.com/actions/virtual-environments/issues/709
