@@ -6,6 +6,8 @@ LIRA is an experimental fork of [Meilisearch](https://github.com/meilisearch/mei
 
 - **ZeroDB as the storage layer.** LMDB is replaced by [ZeroDB](https://github.com/qdequele/ZeroDB) through its typed API, `zerodb-typed`. The vector stores (`arroy`, `hannoy`) and the geo store (`cellulite`) are vendored in `external-crates/` and ported to it.
 
+[CHANGES.md](./CHANGES.md) lists each change, why it was made, and what came out of it.
+
 ## What to expect
 
 - LIRA does not read data written by Meilisearch. To move an instance, reimport its documents and settings.

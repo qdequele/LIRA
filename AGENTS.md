@@ -98,6 +98,8 @@ Use `tracing` with fields, not interpolated messages. Spans for profiling and be
 
 ## Conventions
 
+- `CHANGES.md` lists what LIRA changes from Meilisearch, why, and the result. A change that departs from upstream gets an entry there, in the same four parts (What, Why, Result, Limits). Write only results that were measured, with the date and the method; otherwise write "Not measured yet".
+
 - Commit messages are capitalized, start with a verb, and do not end with punctuation ("Fix the home page button").
 - A change to the database format requires a migration in `milli/src/update/upgrade/` or `index-scheduler/src/upgrade/`.
 - Upstream Meilisearch does not accept AI-generated content in external contributions (CONTRIBUTING.md). Do not open issues or pull requests against `meilisearch/meilisearch` from this fork's work.
