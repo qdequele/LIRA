@@ -45,7 +45,7 @@ jobs:
       matrix:
         edition: [community, enterprise]
         release:
-          [macos-amd64, macos-aarch64, windows, linux-amd64, linux-aarch64, linux-riscv64]
+          [macos-amd64, macos-aarch64, linux-amd64, linux-aarch64, linux-riscv64]
         include:
           - edition: "community"
             feature-flag: ""
@@ -63,11 +63,6 @@ jobs:
             binary_path: aarch64-apple-darwin/release/meilisearch
             asset_name: macos-apple-silicon
             extra-args: "--target aarch64-apple-darwin"
-          - release: windows
-            os: windows-2022
-            binary_path: release/meilisearch.exe
-            asset_name: windows-amd64.exe
-            extra-args: ""
           - release: linux-amd64
             os: ubuntu-24.04
             binary_path: x86_64-unknown-linux-gnu/release/meilisearch
