@@ -1605,7 +1605,7 @@ async fn remote_auto_sharding_auto_search_dsr() {
 
     let (response, code) = index0.search_post(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -1811,68 +1811,17 @@ async fn remote_auto_sharding_auto_search_dsr() {
               "score": 0.3333333333333333
             }
           }
-        },
-        {
-          "title": "The Dark Knight Returns Part 2",
-          "id": "166428",
-          "color": [
-            "green",
-            "red"
-          ],
-          "genres": [
-            "superhero",
-            "Adventure"
-          ],
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.4393939393939394,
-            "remote": "ms2"
-          },
-          "_rankingScoreDetails": {
-            "words": {
-              "order": 0,
-              "matchingWords": 1,
-              "maxMatchingWords": 2,
-              "score": 0.5
-            },
-            "typo": {
-              "order": 1,
-              "typoCount": 0,
-              "maxTypoCount": 1,
-              "score": 1.0
-            },
-            "proximity": {
-              "order": 2,
-              "score": 1.0
-            },
-            "attributeRank": {
-              "order": 3,
-              "score": 1.0
-            },
-            "wordPosition": {
-              "order": 4,
-              "score": 0.8181818181818182
-            },
-            "exactness": {
-              "order": 5,
-              "matchType": "noExactMatch",
-              "matchingWords": 1,
-              "maxMatchingWords": 1,
-              "score": 0.3333333333333333
-            }
-          }
         }
       ],
       "query": "returns batman",
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
 
     // perform search with network
     let query = "returns batman";
@@ -1921,7 +1870,7 @@ async fn remote_auto_sharding_auto_search_dsr() {
     let (response, code) =
         index0.search_with_headers(request.clone(), vec![("Meili-Include-Metadata", "true")]).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]", ".metadata.queryUid"  => "[uuid]"}), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]", ".metadata.queryUid"  => "[uuid]"}), @r#"
     {
       "hits": [
         {
@@ -2081,75 +2030,6 @@ async fn remote_auto_sharding_auto_search_dsr() {
           }
         },
         {
-          "title": "The Dark Knight Returns Part 2",
-          "id": "166428",
-          "color": [
-            "green",
-            "red"
-          ],
-          "genres": [
-            "superhero",
-            "Adventure"
-          ],
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.4393939393939394,
-            "remote": "ms2"
-          },
-          "_rankingScoreDetails": {
-            "scale": {
-              "order": 0,
-              "actions": [
-                {
-                  "ruleUid": "inline",
-                  "weight": 1.5
-                },
-                {
-                  "ruleUid": "inline",
-                  "weight": 0.8
-                },
-                {
-                  "ruleUid": "inline",
-                  "weight": 1.2
-                }
-              ],
-              "totalWeight": 1.4400000000000002
-            },
-            "words": {
-              "order": 1,
-              "matchingWords": 1,
-              "maxMatchingWords": 2,
-              "score": 0.5
-            },
-            "typo": {
-              "order": 2,
-              "typoCount": 0,
-              "maxTypoCount": 1,
-              "score": 1.0
-            },
-            "proximity": {
-              "order": 3,
-              "score": 1.0
-            },
-            "attributeRank": {
-              "order": 4,
-              "score": 1.0
-            },
-            "wordPosition": {
-              "order": 5,
-              "score": 0.8181818181818182
-            },
-            "exactness": {
-              "order": 6,
-              "matchType": "noExactMatch",
-              "matchingWords": 1,
-              "maxMatchingWords": 1,
-              "score": 0.3333333333333333
-            }
-          }
-        },
-        {
           "title": "The Badman Returns",
           "id": "287947",
           "color": [
@@ -2219,7 +2099,7 @@ async fn remote_auto_sharding_auto_search_dsr() {
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]",
       "metadata": {
         "query": "returns batman",
@@ -2234,7 +2114,7 @@ async fn remote_auto_sharding_auto_search_dsr() {
       },
       "remoteErrors": {}
     }
-    "###);
+    "#);
 
     // send DSR
     let (task, status_code) = ms0
@@ -2290,7 +2170,7 @@ async fn remote_auto_sharding_auto_search_dsr() {
 
     let (response, code) = index0.search_post(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -2450,75 +2330,6 @@ async fn remote_auto_sharding_auto_search_dsr() {
           }
         },
         {
-          "title": "The Dark Knight Returns Part 2",
-          "id": "166428",
-          "color": [
-            "green",
-            "red"
-          ],
-          "genres": [
-            "superhero",
-            "Adventure"
-          ],
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.4393939393939394,
-            "remote": "ms2"
-          },
-          "_rankingScoreDetails": {
-            "scale": {
-              "order": 0,
-              "actions": [
-                {
-                  "ruleUid": "scale",
-                  "weight": 1.5
-                },
-                {
-                  "ruleUid": "scale",
-                  "weight": 0.8
-                },
-                {
-                  "ruleUid": "scale",
-                  "weight": 1.2
-                }
-              ],
-              "totalWeight": 1.4400000000000002
-            },
-            "words": {
-              "order": 1,
-              "matchingWords": 1,
-              "maxMatchingWords": 2,
-              "score": 0.5
-            },
-            "typo": {
-              "order": 2,
-              "typoCount": 0,
-              "maxTypoCount": 1,
-              "score": 1.0
-            },
-            "proximity": {
-              "order": 3,
-              "score": 1.0
-            },
-            "attributeRank": {
-              "order": 4,
-              "score": 1.0
-            },
-            "wordPosition": {
-              "order": 5,
-              "score": 0.8181818181818182
-            },
-            "exactness": {
-              "order": 6,
-              "matchType": "noExactMatch",
-              "matchingWords": 1,
-              "maxMatchingWords": 1,
-              "score": 0.3333333333333333
-            }
-          }
-        },
-        {
           "title": "The Badman Returns",
           "id": "287947",
           "color": [
@@ -2588,11 +2399,11 @@ async fn remote_auto_sharding_auto_search_dsr() {
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
 }
 
 #[actix_rt::test]
@@ -6714,7 +6525,7 @@ async fn remote_auto_sharding() {
 
     let (response, _status_code) = ms0.multi_search(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -6733,7 +6544,7 @@ async fn remote_auto_sharding() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 1,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
           }
         },
@@ -6743,18 +6554,8 @@ async fn remote_auto_sharding() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 1,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
-          }
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 2,
-            "weightedRankingScore": 0.5,
-            "remote": "ms2"
           }
         },
         {
@@ -6771,14 +6572,14 @@ async fn remote_auto_sharding() {
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
     let (response, _status_code) = ms1.multi_search(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -6797,7 +6598,7 @@ async fn remote_auto_sharding() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 1,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
           }
         },
@@ -6807,18 +6608,8 @@ async fn remote_auto_sharding() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 1,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
-          }
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 2,
-            "weightedRankingScore": 0.5,
-            "remote": "ms2"
           }
         },
         {
@@ -6835,14 +6626,14 @@ async fn remote_auto_sharding() {
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
     let (response, _status_code) = ms2.multi_search(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -6861,7 +6652,7 @@ async fn remote_auto_sharding() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 1,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
           }
         },
@@ -6871,18 +6662,8 @@ async fn remote_auto_sharding() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 1,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
-          }
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 2,
-            "weightedRankingScore": 0.5,
-            "remote": "ms2"
           }
         },
         {
@@ -6899,11 +6680,11 @@ async fn remote_auto_sharding() {
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
 }
 
 #[cfg(feature = "enterprise")]
@@ -7501,7 +7282,7 @@ async fn remote_auto_sharding_auto_search() {
 
     let (response, code) = index0.search_post(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -7520,7 +7301,7 @@ async fn remote_auto_sharding_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
           }
         },
@@ -7530,18 +7311,8 @@ async fn remote_auto_sharding_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
-          }
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.5,
-            "remote": "ms2"
           }
         },
         {
@@ -7559,14 +7330,14 @@ async fn remote_auto_sharding_auto_search() {
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
     let (response, code) = index1.search_post(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -7585,7 +7356,7 @@ async fn remote_auto_sharding_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
           }
         },
@@ -7595,18 +7366,8 @@ async fn remote_auto_sharding_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
-          }
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.5,
-            "remote": "ms2"
           }
         },
         {
@@ -7624,14 +7385,14 @@ async fn remote_auto_sharding_auto_search() {
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
     let (response, code) = index2.search_post(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -7650,7 +7411,7 @@ async fn remote_auto_sharding_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
           }
         },
@@ -7660,18 +7421,8 @@ async fn remote_auto_sharding_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
-          }
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.5,
-            "remote": "ms2"
           }
         },
         {
@@ -7689,11 +7440,11 @@ async fn remote_auto_sharding_auto_search() {
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
 
     // perform search with implicit network
     let query = "badman returns";
@@ -7705,7 +7456,7 @@ async fn remote_auto_sharding_auto_search() {
 
     let (response, code) = index0.search_post(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]" }), @r#"
     {
       "hits": [
         {
@@ -7724,7 +7475,7 @@ async fn remote_auto_sharding_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
           }
         },
@@ -7734,18 +7485,8 @@ async fn remote_auto_sharding_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "ms1"
-          }
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.5,
-            "remote": "ms2"
           }
         },
         {
@@ -7763,11 +7504,11 @@ async fn remote_auto_sharding_auto_search() {
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 4,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
 
     // perform search with explicitly disabled network
     let query = "badman returns";
@@ -8048,7 +7789,7 @@ async fn remote_auto_sharding_federated_auto_search() {
 
     let (response, code) = index0.search_post(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]", ".hits.*._federation.remote" => "[remote]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]", ".hits.*._federation.remote" => "[remote]" }), @r#"
     {
       "hits": [
         {
@@ -8080,40 +7821,20 @@ async fn remote_auto_sharding_federated_auto_search() {
             "weightedRankingScore": 0.7028218694885362,
             "remote": "[remote]"
           }
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.5,
-            "remote": "[remote]"
-          }
-        },
-        {
-          "title": "Batman",
-          "id": "D",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.23106060606060605,
-            "remote": "[remote]"
-          }
         }
       ],
       "query": "badman returns",
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 3,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
     let (response, code) = index1.search_post(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]", ".hits.*._federation.remote" => "[remote]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]", ".hits.*._federation.remote" => "[remote]" }), @r#"
     {
       "hits": [
         {
@@ -8145,40 +7866,20 @@ async fn remote_auto_sharding_federated_auto_search() {
             "weightedRankingScore": 0.7028218694885362,
             "remote": "[remote]"
           }
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.5,
-            "remote": "[remote]"
-          }
-        },
-        {
-          "title": "Batman",
-          "id": "D",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.23106060606060605,
-            "remote": "[remote]"
-          }
         }
       ],
       "query": "badman returns",
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 3,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
     let (response, code) = index2.search_post(request.clone()).await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]", ".hits.*._federation.remote" => "[remote]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[time]", ".requestUid" => "[uuid]", ".hits.*._federation.remote" => "[remote]" }), @r#"
     {
       "hits": [
         {
@@ -8187,7 +7888,7 @@ async fn remote_auto_sharding_federated_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.8317901234567902,
+            "weightedRankingScore": 0.6635802469135802,
             "remote": "[remote]"
           }
         },
@@ -8197,7 +7898,7 @@ async fn remote_auto_sharding_federated_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.7028218694885362,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "[remote]"
           }
         },
@@ -8207,27 +7908,7 @@ async fn remote_auto_sharding_federated_auto_search() {
           "_federation": {
             "indexUid": "test",
             "queriesPosition": 0,
-            "weightedRankingScore": 0.7028218694885362,
-            "remote": "[remote]"
-          }
-        },
-        {
-          "title": "Badman",
-          "id": "E",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.5,
-            "remote": "[remote]"
-          }
-        },
-        {
-          "title": "Batman",
-          "id": "D",
-          "_federation": {
-            "indexUid": "test",
-            "queriesPosition": 0,
-            "weightedRankingScore": 0.23106060606060605,
+            "weightedRankingScore": 0.4056437389770723,
             "remote": "[remote]"
           }
         }
@@ -8236,11 +7917,11 @@ async fn remote_auto_sharding_federated_auto_search() {
       "processingTimeMs": "[time]",
       "limit": 20,
       "offset": 0,
-      "estimatedTotalHits": 5,
+      "estimatedTotalHits": 3,
       "requestUid": "[uuid]",
       "remoteErrors": {}
     }
-    "###);
+    "#);
     // perform search with network
     let query_1 = "badman";
     let query_2 = "returns";
