@@ -69,7 +69,7 @@ Correctness only, on a debug build on macOS (2026-12-04):
 
 ## 2. Rescoring binary-quantized vector search with full-precision vectors
 
-Status: proposed on branch `qdequele/hannoy-rescoring`, not merged.
+Status: proposed in [#12](https://github.com/qdequele/LIRA/pull/12), not merged.
 
 ### What
 
@@ -101,7 +101,44 @@ Recall on synthetic vectors only, on a release build on macOS (2026-12-05), with
 
 In the HTTP tests, three documents with the same binary quantization all score 1.0 without rescoring, with the exact match ranked last; with rescoring they rank by cosine, with cosine scores.
 
-**Recall on real embeddings, search latency on a full index and disk size are not measured yet.**
+Relevance on real embeddings, with [IRBench](https://github.com/meilisearch/irbench) (2026-12-05):
+
+- **Setup**:
+  - Every scenario uses its bge-small-en-v1.5 vectors (384 dimensions).
+  - The engine is a Docker image built from this branch, run on the `local` hardware profile (macOS, Docker).
+  - Each variant is the scenario's `tuned` track plus one embedder setting:
+    - `float`: no quantization.
+    - `bq`: `binaryQuantized: true`, the behaviour before this change.
+    - `bq + rescore`: `binaryQuantized: true` and `rescore: true`.
+- **Stages**: index, relevance and score only. These runs did not measure latency or disk size.
+- **Metric**: nDCG@10 over all the scenario's queries; `n` is the number of queries.
+
+Semantic queries (`semantic` mode, nDCG@10):
+
+| Scenario | n | float | bq | bq + rescore | Loss recovered |
+|---|---|---|---|---|---|
+| ecommerce/product-search | 775 | 0.5710 | 0.4950 | 0.5701 | 99% |
+| knowledge-base/community-qa | 2591 | 0.3489 | 0.2698 | 0.3486 | 100% |
+| knowledge-base/web-questions | 993 | 0.5476 | 0.4303 | 0.5443 | 97% |
+| knowledge-base/covid-papers-abstracts | 50 | 0.7411 | 0.5549 | 0.7289 | 93% |
+| knowledge-base/covid-papers | 150 | 0.5285 | 0.3909 | 0.5274 | 99% |
+
+Hybrid queries (`hybrid` mode, nDCG@10):
+
+| Scenario | float | bq | bq + rescore |
+|---|---|---|---|
+| ecommerce/product-search | 0.6309 | 0.6094 | 0.6305 |
+| knowledge-base/community-qa | 0.3842 | 0.3304 | 0.3843 |
+| knowledge-base/web-questions | 0.5476 | 0.4042 | 0.5443 |
+| knowledge-base/covid-papers-abstracts | 0.7411 | 0.5549 | 0.7289 |
+| knowledge-base/covid-papers | 0.5285 | 0.3909 | 0.5274 |
+
+- **Loss without rescoring**: binary quantization alone loses between 0.08 and 0.19 nDCG@10 on semantic queries.
+- **With rescoring**: semantic nDCG@10 is back within 0.012 of the float vectors in every scenario, which is 93% to 100% of the loss recovered. Keyword queries are the same in all three variants.
+- **Smallest recovery**: the scenario with the least recovery, covid-papers-abstracts, has only 50 queries.
+- **Hybrid equals semantic in three scenarios**: on web-questions, covid-papers-abstracts and covid-papers, the hybrid score equals the semantic score in every variant. These runs don't show why.
+
+**Search latency and disk size on a full index are not measured yet.**
 
 ### Limits
 
