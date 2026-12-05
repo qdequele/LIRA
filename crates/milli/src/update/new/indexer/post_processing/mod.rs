@@ -53,8 +53,9 @@ pub(super) fn post_process(
     )?;
     compute_facet_search_database(index, wtxn, global_fields_ids_map, indexing_context.progress)?;
     indexing_context.progress.update_progress(IndexingStep::PostProcessingWords);
-    if let Some(prefix_data) = compute_word_fst(index, wtxn, word_delta, indexing_context.progress)?
-    {
+    let prefix_data = compute_word_fst(index, wtxn, word_delta, indexing_context.progress)?;
+    compute_stems_fst(index, wtxn, word_delta)?;
+    if let Some(prefix_data) = prefix_data {
         compute_prefix_database(index, wtxn, word_delta, &prefix_data, indexing_context.progress)?;
     }
 
@@ -191,6 +192,21 @@ fn compute_word_fst(
     } else {
         Ok(None)
     }
+}
+
+/// Keeps the stems FST in sync with the words that were added to and deleted from the words FST.
+#[tracing::instrument(level = "trace", skip_all, target = "indexing::post_processing")]
+fn compute_stems_fst(index: &Index, wtxn: &mut RwTxn, word_delta: &WordDelta) -> Result<()> {
+    let mut added = Vec::new();
+    let mut deleted = Vec::new();
+    for either in word_delta.added_or_deleted_words() {
+        match either {
+            Either::Left(added_word) => added.push(added_word),
+            Either::Right(deleted_word) => deleted.push(deleted_word),
+        }
+    }
+
+    crate::stemming::update_stems_fst(index, wtxn, added, deleted)
 }
 
 pub fn recompute_word_fst_from_word_docids_database(

@@ -110,7 +110,11 @@ async fn import_dump_v1_movie_raw() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -291,7 +295,11 @@ async fn import_dump_v1_movie_with_settings() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -471,7 +479,11 @@ async fn import_dump_v1_rubygems_with_settings() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -637,7 +649,11 @@ async fn import_dump_v2_movie_raw() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -815,7 +831,11 @@ async fn import_dump_v2_movie_with_settings() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -992,7 +1012,11 @@ async fn import_dump_v2_rubygems_with_settings() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -1158,7 +1182,11 @@ async fn import_dump_v3_movie_raw() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -1336,7 +1364,11 @@ async fn import_dump_v3_movie_with_settings() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -1513,7 +1545,11 @@ async fn import_dump_v3_rubygems_with_settings() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -1679,7 +1715,11 @@ async fn import_dump_v4_movie_raw() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -1857,7 +1897,11 @@ async fn import_dump_v4_movie_with_settings() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -2034,7 +2078,11 @@ async fn import_dump_v4_rubygems_with_settings() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###
     );
@@ -2344,7 +2392,11 @@ async fn import_dump_v6_containing_experimental_features() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###);
 
@@ -2608,7 +2660,11 @@ async fn generate_and_import_dump_containing_vectors() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###);
 

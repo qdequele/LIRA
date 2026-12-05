@@ -16,6 +16,9 @@ pub struct LocatedMatchingPhrase {
 
 pub struct LocatedMatchingWords {
     pub value: Vec<Interned<String>>,
+    /// The words of `value` that share their stem with the original word.
+    /// Unlike the other words they never match as prefixes.
+    pub stems: Vec<Interned<String>>,
     pub positions: RangeInclusive<WordId>,
     pub is_prefix: bool,
     pub original_char_count: usize,
@@ -51,6 +54,7 @@ impl MatchingWords {
 
             words.push(LocatedMatchingWords {
                 value: matching_words,
+                stems: term.stem_variants().collect(),
                 positions: located_term.positions.clone(),
                 is_prefix: term.is_prefix(),
                 original_char_count: term.original_word(&ctx).chars().count(),
@@ -76,6 +80,21 @@ impl MatchingWords {
     /// Try to match the token with one of the located_words.
     fn match_unique_words<'a>(&'a self, token: &Token<'_>) -> Option<MatchType<'a>> {
         for located_words in &self.words {
+            // A token that is another form of the query word is matched entirely, even when
+            // the query word is a prefix: `running` must highlight `runs`, not only its `run`.
+            if !token.is_stopword()
+                && located_words
+                    .stems
+                    .iter()
+                    .any(|stem| self.word_interner.get(*stem) == token.lemma())
+            {
+                return Some(MatchType::Full {
+                    char_count: token.char_end - token.char_start,
+                    byte_len: token.byte_end - token.byte_start,
+                    ids: &located_words.positions,
+                });
+            }
+
             for word in &located_words.value {
                 let word = self.word_interner.get(*word);
                 // if it is a stop-word, don't match

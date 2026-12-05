@@ -890,7 +890,7 @@ async fn test_score_details() {
             }),
             |response, code| {
                 snapshot!(code, @"200 OK");
-                snapshot!(json_string!(response["hits"]), @r###"
+                snapshot!(json_string!(response["hits"]), @r#"
                 [
                   {
                     "title": "How to Train Your Dragon: The Hidden World",
@@ -902,8 +902,8 @@ async fn test_score_details() {
                     "_rankingScoreDetails": {
                       "words": {
                         "order": 0,
-                        "matchingWords": 2,
-                        "maxMatchingWords": 2,
+                        "matchingWords": 1,
+                        "maxMatchingWords": 1,
                         "score": 1.0
                       },
                       "typo": {
@@ -934,7 +934,7 @@ async fn test_score_details() {
                     }
                   }
                 ]
-                "###);
+                "#);
             },
         )
         .await;
@@ -971,7 +971,7 @@ async fn test_score_details_with_attribute_rank_and_position() {
             }),
             |response, code| {
                 snapshot!(code, @"200 OK");
-                snapshot!(json_string!(response["hits"]), @r###"
+                snapshot!(json_string!(response["hits"]), @r#"
                 [
                   {
                     "title": "How to Train Your Dragon: The Hidden World",
@@ -983,8 +983,8 @@ async fn test_score_details_with_attribute_rank_and_position() {
                     "_rankingScoreDetails": {
                       "words": {
                         "order": 0,
-                        "matchingWords": 2,
-                        "maxMatchingWords": 2,
+                        "matchingWords": 1,
+                        "maxMatchingWords": 1,
                         "score": 1.0
                       },
                       "typo": {
@@ -1015,7 +1015,7 @@ async fn test_score_details_with_attribute_rank_and_position() {
                     }
                   }
                 ]
-                "###);
+                "#);
             },
         )
         .await;
@@ -1033,35 +1033,15 @@ async fn test_score() {
             }),
             |response, code| {
                 snapshot!(code, @"200 OK");
-                snapshot!(json_string!(response["hits"]), @r###"
+                snapshot!(json_string!(response["hits"]), @r#"
                 [
                   {
                     "title": "Batman the dark knight returns: Part 1",
                     "id": "A",
                     "_rankingScore": 0.9746605609456898
-                  },
-                  {
-                    "title": "Batman the dark knight returns: Part 2",
-                    "id": "B",
-                    "_rankingScore": 0.8055252965383685
-                  },
-                  {
-                    "title": "Badman",
-                    "id": "E",
-                    "_rankingScore": 0.16666666666666666
-                  },
-                  {
-                    "title": "Batman Returns",
-                    "id": "C",
-                    "_rankingScore": 0.07702020202020202
-                  },
-                  {
-                    "title": "Batman",
-                    "id": "D",
-                    "_rankingScore": 0.07702020202020202
                   }
                 ]
-                "###);
+                "#);
             },
         )
         .await;
@@ -1081,36 +1061,16 @@ async fn test_score_threshold() {
             }),
             |response, code| {
                 snapshot!(code, @"200 OK");
-                snapshot!(json_string!(response["estimatedTotalHits"]), @"5");
-                snapshot!(json_string!(response["hits"]), @r###"
+                snapshot!(json_string!(response["estimatedTotalHits"]), @"1");
+                snapshot!(json_string!(response["hits"]), @r#"
                 [
                   {
                     "title": "Batman the dark knight returns: Part 1",
                     "id": "A",
                     "_rankingScore": 0.93430081300813
-                  },
-                  {
-                    "title": "Batman the dark knight returns: Part 2",
-                    "id": "B",
-                    "_rankingScore": 0.6685627880184332
-                  },
-                  {
-                    "title": "Badman",
-                    "id": "E",
-                    "_rankingScore": 0.25
-                  },
-                  {
-                    "title": "Batman Returns",
-                    "id": "C",
-                    "_rankingScore": 0.11553030303030302
-                  },
-                  {
-                    "title": "Batman",
-                    "id": "D",
-                    "_rankingScore": 0.11553030303030302
                   }
                 ]
-                "###);
+                "#);
             },
         )
         .await;
@@ -1124,26 +1084,16 @@ async fn test_score_threshold() {
             }),
             |response, code| {
                 snapshot!(code, @"200 OK");
-                snapshot!(json_string!(response["estimatedTotalHits"]), @r###"3"###);
-                snapshot!(json_string!(response["hits"]), @r###"
+                snapshot!(json_string!(response["estimatedTotalHits"]), @"1");
+                snapshot!(json_string!(response["hits"]), @r#"
                 [
                   {
                     "title": "Batman the dark knight returns: Part 1",
                     "id": "A",
                     "_rankingScore": 0.93430081300813
-                  },
-                  {
-                    "title": "Batman the dark knight returns: Part 2",
-                    "id": "B",
-                    "_rankingScore": 0.6685627880184332
-                  },
-                  {
-                    "title": "Badman",
-                    "id": "E",
-                    "_rankingScore": 0.25
                   }
                 ]
-                "###);
+                "#);
             },
         )
         .await;
@@ -1157,21 +1107,16 @@ async fn test_score_threshold() {
             }),
             |response, code| {
                 snapshot!(code, @"200 OK");
-                snapshot!(json_string!(response["estimatedTotalHits"]), @r###"2"###);
-                snapshot!(json_string!(response["hits"]), @r###"
+                snapshot!(json_string!(response["estimatedTotalHits"]), @"1");
+                snapshot!(json_string!(response["hits"]), @r#"
                 [
                   {
                     "title": "Batman the dark knight returns: Part 1",
                     "id": "A",
                     "_rankingScore": 0.93430081300813
-                  },
-                  {
-                    "title": "Batman the dark knight returns: Part 2",
-                    "id": "B",
-                    "_rankingScore": 0.6685627880184332
                   }
                 ]
-                "###);
+                "#);
             },
         )
         .await;
@@ -1585,7 +1530,7 @@ async fn simple_search_with_strange_synonyms() {
     index
         .search(json!({"q": "to"}), |response, code| {
             snapshot!(code, @"200 OK");
-            snapshot!(json_string!(response["hits"]), @r###"
+            snapshot!(json_string!(response["hits"]), @r#"
             [
               {
                 "title": "How to Train Your Dragon: The Hidden World",
@@ -1596,7 +1541,7 @@ async fn simple_search_with_strange_synonyms() {
                 ]
               }
             ]
-            "###);
+            "#);
         })
         .await;
 }

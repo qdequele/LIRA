@@ -175,6 +175,21 @@ test_setting_routes!(
         default_value: "indexingTime"
     },
     {
+        setting: stemming,
+        update_verb: patch,
+        default_value: { "enabled": false, "disableOnAttributes": [] }
+    },
+    {
+        setting: experimental_stemming_rank_as_exact,
+        update_verb: put,
+        default_value: null
+    },
+    {
+        setting: experimental_stemming_max_variants,
+        update_verb: put,
+        default_value: null
+    },
+    {
         setting: proximity_precision,
         update_verb: put,
         default_value: "byWord"
@@ -223,7 +238,7 @@ async fn get_settings() {
     let (response, code) = index.settings().await;
     assert_eq!(code, 200);
     let settings = response.as_object().unwrap();
-    assert_eq!(settings.keys().len(), 21);
+    assert_eq!(settings.keys().len(), 22);
     assert_eq!(settings["displayedAttributes"], json!(["*"]));
     assert_eq!(settings["searchableAttributes"], json!(["*"]));
     assert_eq!(settings["filterableAttributes"], json!([]));
@@ -261,6 +276,7 @@ async fn get_settings() {
     assert_eq!(settings["proximityPrecision"], json!("byWord"));
     assert_eq!(settings["searchCutoffMs"], json!(null));
     assert_eq!(settings["prefixSearch"], json!("indexingTime"));
+    assert_eq!(settings["stemming"], json!({ "enabled": false, "disableOnAttributes": [] }));
     assert_eq!(settings["facetSearch"], json!(true));
     assert_eq!(settings["embedders"], json!({}));
     assert_eq!(settings["synonyms"], json!({}));
@@ -383,7 +399,11 @@ async fn secrets_are_hidden_in_settings() {
       "searchCutoffMs": null,
       "localizedAttributes": null,
       "facetSearch": true,
-      "prefixSearch": "indexingTime"
+      "prefixSearch": "indexingTime",
+      "stemming": {
+        "enabled": false,
+        "disableOnAttributes": []
+      }
     }
     "###);
 
