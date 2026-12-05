@@ -2320,7 +2320,7 @@ fn embedders(
         .map(
             |IndexEmbeddingConfig {
                  name,
-                 config: EmbeddingConfig { embedder_options, prompt, quantized },
+                 config: EmbeddingConfig { embedder_options, prompt, quantized, rescore },
                  fragments,
              }| {
                 let document_template = prompt.try_into().map_err(crate::Error::from)?;
@@ -2346,12 +2346,15 @@ fn embedders(
 
                 Ok((
                     name,
-                    Arc::new(RuntimeEmbedder::new(
-                        embedder,
-                        document_template,
-                        fragments,
-                        quantized.unwrap_or_default(),
-                    )),
+                    Arc::new(
+                        RuntimeEmbedder::new(
+                            embedder,
+                            document_template,
+                            fragments,
+                            quantized.unwrap_or_default(),
+                        )
+                        .with_rescore(rescore.unwrap_or_default()),
+                    ),
                 ))
             },
         )
@@ -2416,6 +2419,7 @@ pub fn validate_embedding_settings(
         distribution,
         headers,
         binary_quantized: binary_quantize,
+        rescore,
     } = settings;
 
     let document_template = validate_prompt(name, document_template, document_template_max_bytes)?;
@@ -2552,6 +2556,7 @@ pub fn validate_embedding_settings(
             distribution,
             headers,
             binary_quantized: binary_quantize,
+            rescore,
         }));
     };
     EmbeddingSettings::check_settings(
@@ -2745,6 +2750,7 @@ pub fn validate_embedding_settings(
         distribution,
         headers,
         binary_quantized: binary_quantize,
+        rescore,
     }))
 }
 

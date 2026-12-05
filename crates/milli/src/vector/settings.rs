@@ -116,6 +116,22 @@ pub struct EmbeddingSettings {
     )]
     pub binary_quantized: Setting<bool>,
 
+    /// When true, the full-precision vectors are kept next to the binary-quantized ones,
+    /// and vector search rescores its results with them.
+    ///
+    /// - Only has an effect when `binaryQuantized` is true. Costs as much storage as a
+    ///   non-quantized embedder, but the full-precision vectors are only read for the
+    ///   results being rescored.
+    /// - Must be set before or together with `binaryQuantized`; cannot be changed once
+    ///   the embedder is binary quantized.
+    /// - LIRA only: not part of Meilisearch.
+    #[request(
+        default,
+        skip_serializing_if = "Setting::is_not_set",
+        schema_type = Option<bool>
+    )]
+    pub rescore: Setting<bool>,
+
     /// [Liquid template](https://shopify.github.io/liquid/) to build the text sent to the embedder for each document.
     ///
     /// - Available for `openAi`, `huggingFace`, `ollama`, `rest`.
@@ -588,6 +604,7 @@ impl SettingsDiff {
                     mut headers,
                     mut document_template_max_bytes,
                     binary_quantized: mut binary_quantize,
+                    mut rescore,
                 } = old;
 
                 let EmbeddingSettings {
@@ -609,6 +626,7 @@ impl SettingsDiff {
                     headers: new_headers,
                     document_template_max_bytes: new_document_template_max_bytes,
                     binary_quantized: new_binary_quantize,
+                    rescore: new_rescore,
                 } = new;
 
                 if matches!(binary_quantize, Setting::Set(true))
@@ -617,6 +635,21 @@ impl SettingsDiff {
                     return Err(UserError::InvalidDisableBinaryQuantization {
                         embedder_name: embedder_name.to_string(),
                     });
+                }
+
+                // Once quantized, the originals are either all kept or all gone.
+                if matches!(binary_quantize, Setting::Set(true)) {
+                    let was_rescored = rescore.set().unwrap_or_default();
+                    let will_rescore = match new_rescore {
+                        Setting::Set(new) => new,
+                        Setting::Reset => false,
+                        Setting::NotSet => was_rescored,
+                    };
+                    if was_rescored != will_rescore {
+                        return Err(UserError::InvalidChangeRescoreAfterQuantization {
+                            embedder_name: embedder_name.to_string(),
+                        });
+                    }
                 }
 
                 let mut reindex_action = None;
@@ -654,6 +687,7 @@ impl SettingsDiff {
                 );
 
                 let binary_quantize_changed = binary_quantize.apply(new_binary_quantize);
+                rescore.apply(new_rescore);
 
                 // changes to the *search* embedder never triggers any reindexing
                 search_embedder.apply(new_search_embedder);
@@ -684,6 +718,7 @@ impl SettingsDiff {
                     headers,
                     document_template_max_bytes,
                     binary_quantized: binary_quantize,
+                    rescore,
                 };
 
                 match reindex_action {
@@ -1647,6 +1682,7 @@ impl EmbeddingSettings {
             indexing_embedder: Setting::NotSet,
             distribution: Setting::some_or_not_set(distribution),
             binary_quantized: Setting::some_or_not_set(quantized),
+            rescore: Setting::NotSet,
         }
     }
 
@@ -1681,6 +1717,7 @@ impl EmbeddingSettings {
             indexing_embedder: Setting::NotSet,
             distribution: Setting::some_or_not_set(distribution),
             binary_quantized: Setting::some_or_not_set(quantized),
+            rescore: Setting::NotSet,
         }
     }
 
@@ -1715,6 +1752,7 @@ impl EmbeddingSettings {
             indexing_embedder: Setting::NotSet,
             distribution: Setting::some_or_not_set(distribution),
             binary_quantized: Setting::some_or_not_set(quantized),
+            rescore: Setting::NotSet,
         }
     }
 
@@ -1741,6 +1779,7 @@ impl EmbeddingSettings {
             indexing_embedder: Setting::NotSet,
             distribution: Setting::some_or_not_set(distribution),
             binary_quantized: Setting::some_or_not_set(quantized),
+            rescore: Setting::NotSet,
         }
     }
 
@@ -1807,16 +1846,17 @@ impl EmbeddingSettings {
             search_embedder: Setting::NotSet,
             indexing_embedder: Setting::NotSet,
             binary_quantized: Setting::some_or_not_set(quantized),
+            rescore: Setting::NotSet,
         }
     }
 }
 
 impl From<EmbeddingConfig> for EmbeddingSettings {
     fn from(value: EmbeddingConfig) -> Self {
-        let EmbeddingConfig { embedder_options, prompt, quantized } = value;
+        let EmbeddingConfig { embedder_options, prompt, quantized, rescore } = value;
         let document_template_max_bytes =
             Setting::Set(prompt.max_bytes.unwrap_or(default_max_bytes()).get());
-        match embedder_options {
+        let mut settings = match embedder_options {
             super::EmbedderOptions::HuggingFace(options) => Self::from_hugging_face(
                 options,
                 Setting::Set(prompt.template),
@@ -1853,6 +1893,7 @@ impl From<EmbeddingConfig> for EmbeddingSettings {
                     api_key: Setting::NotSet,
                     dimensions: Setting::NotSet,
                     binary_quantized: Setting::some_or_not_set(quantized),
+                    rescore: Setting::NotSet,
                     document_template: Setting::NotSet,
                     document_template_max_bytes: Setting::NotSet,
                     url: Setting::NotSet,
@@ -1874,7 +1915,9 @@ impl From<EmbeddingConfig> for EmbeddingSettings {
                     )),
                 }
             }
-        }
+        };
+        settings.rescore = Setting::some_or_not_set(rescore);
+        settings
     }
 }
 
@@ -1937,6 +1980,7 @@ impl From<EmbeddingSettings> for SubEmbeddingSettings {
             response,
             headers,
             binary_quantized: _,
+            rescore: _,
             search_embedder: _,
             indexing_embedder: _,
             distribution: _,
@@ -1984,11 +2028,13 @@ impl From<EmbeddingSettings> for EmbeddingConfig {
             distribution,
             headers,
             binary_quantized,
+            rescore,
             search_embedder,
             mut indexing_embedder,
         } = value;
 
         this.quantized = binary_quantized.set();
+        this.rescore = rescore.set();
         if let Some((template, document_template_max_bytes)) =
             match (document_template, &mut indexing_embedder) {
                 (Setting::Set(template), _) => Some((template, document_template_max_bytes)),

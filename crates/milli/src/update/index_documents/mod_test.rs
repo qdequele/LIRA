@@ -2104,6 +2104,7 @@ fn test_multiple_vectors() {
                     search_embedder: Setting::NotSet,
                     indexing_embedder: Setting::NotSet,
                     binary_quantized: Setting::NotSet,
+                    rescore: Setting::NotSet,
                 }),
             );
             settings.set_embedder_settings(embedders);

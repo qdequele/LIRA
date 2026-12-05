@@ -67,6 +67,53 @@ Correctness only, on a debug build on macOS (2026-12-04):
 - No test compares a snapshot made on ZeroDB with one made on LMDB.
 - The copy in cellulite's `FrozenItems` has a cost that is not measured.
 
+## 2. Rescoring binary-quantized vector search with full-precision vectors
+
+Status: proposed on branch `qdequele/hannoy-rescoring`, not merged.
+
+### What
+
+- A new embedder setting, `rescore` (boolean, LIRA only). When it is true and the embedder is binary quantized, the full-precision vectors are kept next to the 1-bit ones.
+- hannoy (vendored) stores them under a new key kind, `Original`, in the same database as the quantized vectors and the graph: `Writer::store_originals` keeps them on insert, `Writer::prepare_changing_distance` keeps them when an existing embedder is quantized, and deleting or clearing an item removes them. `Reader::rescore` recomputes the distance of a list of candidates on the originals, and `Reader::has_originals` tells whether a store has any.
+- A vector search on a quantized embedder whose stores have originals fetches 3 times more neighbours by Hamming distance, rescores them with the cosine distance on the originals, and keeps the best `limit`. The ranking scores are then cosine scores, as for a non-quantized embedder.
+- Documents fetched with `retrieveVectors` return the full-precision vectors instead of the 0/1 ones.
+- `rescore` must be set before or together with `binaryQuantized`. Changing it on an embedder that is already quantized fails with `invalid_settings_embedders`, because the originals are already gone or already kept.
+
+### Why
+
+Taken from Qdrant: binary quantization keeps the graph small and fast to walk, but it orders close neighbours coarsely. Qdrant searches the quantized vectors with oversampling, then rescores the candidates with the original vectors, which it keeps on disk. The originals are only read for the few candidates of each search, so they can stay out of memory.
+
+### Result
+
+Recall on synthetic vectors only, on a release build on macOS (2026-12-05), with hannoy's `measure_rescoring_recall` test (`cargo test --release -p hannoy measure_rescoring_recall -- --ignored --nocapture`): 20,000 vectors of 256 dimensions drawn from 64 Gaussian clusters, 200 queries from the same distribution, recall@10 against exact cosine search, one thread.
+
+| Oversampling | Hamming only | Rescored | Time per query |
+|---|---|---|---|
+| 1× | 0.162 | 0.162 | 267 µs |
+| 2× | 0.162 | 0.262 | 361 µs |
+| **3× (the default)** | 0.162 | **0.343** | 492 µs |
+| 4× | 0.162 | 0.409 | 797 µs |
+| 8× | 0.162 | 0.617 | 2.19 ms |
+
+- At the default 3×, rescoring doubles recall@10 on this data, for about 1.8 times the search time.
+- Recall keeps rising with oversampling, so 3× is a starting point, not a measured optimum.
+- The time per query includes the search's larger `ef` (10 times the neighbours fetched), so it overstates what the rescoring itself costs.
+
+In the HTTP tests, three documents with the same binary quantization all score 1.0 without rescoring, with the exact match ranked last; with rescoring they rank by cosine, with cosine scores.
+
+**Recall on real embeddings, search latency on a full index and disk size are not measured yet.**
+
+### Limits
+
+- **Storage**: the originals cost 32 bits per dimension, about 33 times the 1-bit vectors (3 KB per vector at 768 dimensions). The disk size of a real index is not measured.
+- **Search cost**: each search fetches 3 times more neighbours and reads their originals. Search latency on a real index is not measured.
+- The oversampling factor is fixed at 3; it is not a setting or a search parameter.
+- An embedder that is already quantized cannot turn rescoring on: its full-precision vectors were discarded. It needs a new embedder and new vectors.
+- If a store has originals for some items but not all, the search falls back to the Hamming order for that query rather than mix the two kinds of scores. This should not happen with the setting's rules, but it is not prevented at the storage level.
+- Only the hannoy backend rescores. An index still on arroy ignores the setting.
+- Only searches by vector rescore. "Similar documents" (search by item) still uses the quantized vector of the item.
+- The distance used for rescoring is cosine, the distance of every non-quantized embedder in LIRA.
+
 ## 3. One tokenization for the word and proximity databases
 
 ### What
