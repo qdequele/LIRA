@@ -15,4 +15,4 @@ time = { version = "0.3.55", features = ["parsing"] }
 
 [build-dependencies]
 anyhow = "1.0.104"
-vergen-gitcl = "1.0.8"
+vergen-gitcl = "10.1.0"

@@ -24,8 +24,8 @@ reqwest = { version = "0.12.28", features = [
 semver = "1.0.28"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
-sha2 = "0.10.9"
-sysinfo = { version = "0.38.4", default-features = false, features = ["system"] }
+sha2 = "0.11.3"
+sysinfo = { version = "0.40.5", default-features = false, features = ["system"] }
 time = { version = "0.3.55", features = [
     "serde",
     "serde-human-readable",
@@ -42,4 +42,4 @@ tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 tracing-trace = { version = "0.1.0", path = "../tracing-trace" }
 uuid = { version = "1.24.0", features = ["v7", "serde"] }
-similar-asserts = "1.7.0"
+similar-asserts = "2.0.0"

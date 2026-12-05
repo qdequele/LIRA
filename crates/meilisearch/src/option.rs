@@ -1163,17 +1163,10 @@ impl MaxMemory {
 
 /// Returns the total amount of bytes available or `None` if this system isn't supported.
 fn total_memory_bytes() -> Option<u64> {
-    if sysinfo::IS_SUPPORTED_SYSTEM {
-        let mem_kind = RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram());
-        let mut system = System::new_with_specifics(mem_kind);
-        system.refresh_memory();
-        system
-            .cgroup_limits()
-            .map(|limits| limits.total_memory)
-            .or_else(|| Some(system.total_memory()))
-    } else {
-        None
-    }
+    let mem_kind = RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram());
+    let mut system = System::new_with_specifics(mem_kind).ok()?;
+    system.refresh_memory();
+    system.cgroup_limits().map(|limits| limits.total_memory).or_else(|| Some(system.total_memory()))
 }
 
 #[derive(Default, Debug, Clone, Copy, Deserialize, Serialize)]

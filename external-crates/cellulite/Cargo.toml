@@ -21,7 +21,7 @@ h3o = { version = "0.9.0", features = ["geo"] }
 zerodb-typed = { workspace = true }
 ordered-float = "5.0.0"
 roaring = "0.11.1"
-thiserror = "2.0.12"
+thiserror = "2.0.21"
 steppe = { version = "0.4.0", default-features = false }
 zerometry = { version = "0.3.0" }
 intmap = "3.1.2"

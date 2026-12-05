@@ -16,7 +16,7 @@ actix-web = { version = "4.14.1", default-features = false, features = [
     "cookies",
     "rustls-0_23",
 ] }
-utoipa = { version = "5.5.0", features = [
+utoipa = { version = "6.0.0", features = [
     "actix_extras",
     "macros",
     "non_strict_integers",

@@ -251,6 +251,7 @@ impl McpTool for ListIndexes {
         // We retrieve the offset and limit from the query parameters
         let mut properties = ObjectBuilder::new();
         for parameter in operation.parameters.as_ref().context("retrieving the parameters")? {
+            let parameter = inline_item(parameter)?;
             let ref_or_schema = parameter.schema.as_ref().context("retrieving the schema")?.clone();
             let mut schema = clean_refs_from_schema(components, ref_or_schema)
                 .context("cleaning the refs from the schema")?;
@@ -437,6 +438,7 @@ impl McpTool for FacetSearch {
         // We modify the schema's properties a bit to expose
         // the original-in-the-path index uid.
         let params = operation.parameters.as_ref().context("extracting operation parameters")?;
+        let params = params.iter().map(inline_item).collect::<anyhow::Result<Vec<_>>>()?;
         if let Some(param) = params.iter().find(|param| param.name == "index_uid") {
             if let Schema::Object(object) = &mut schema {
                 let field_name = "indexUid";
@@ -1086,13 +1088,24 @@ fn retrieve_schema(
         .as_ref()
         .context("retrieving the Meilisearch components")?;
     let operation = paths.post.as_ref().context("retrieving the POST data")?;
-    let request_body = operation.request_body.as_ref().context("retrieving the request body")?;
-    let content =
-        request_body.content.get("application/json").context("retrieving the body content")?;
+    let request_body =
+        inline_item(operation.request_body.as_ref().context("retrieving the request body")?)?;
+    let content = inline_item(
+        request_body.content.get("application/json").context("retrieving the body content")?,
+    )?;
     let ref_or_schema = content.schema.clone().context("retrieving the schema")?;
     clean_refs_from_schema(components, ref_or_schema)
         .context("cleaning the refs from the schema")
         .map(|schema| (schema, components, operation))
+}
+
+/// Returns the item of an OpenAPI reference-or-item. The routes declare their
+/// parameters, request bodies and contents inline, never as references.
+fn inline_item<T>(ref_or_item: &RefOr<T>) -> anyhow::Result<&T> {
+    match ref_or_item {
+        RefOr::T(item) => Ok(item),
+        RefOr::Ref(r#ref) => anyhow::bail!("unexpected reference to `{}`", r#ref.ref_location),
+    }
 }
 
 fn ref_to_schema<'a>(components: &'a Components, r#ref: &Ref) -> Option<&'a Schema> {

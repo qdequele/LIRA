@@ -29,14 +29,14 @@ rand = { version = "0.10.2", features = ["alloc"] }
 rayon = "1.12.0"
 roaring = "0.11.4"
 tempfile = "3.27.0"
-thiserror = "2.0.20"
+thiserror = "2.0.21"
 nohash = "0.2.0"
 page_size = "0.6.0"
 enum-iterator = "2.3.0"
 
 [dev-dependencies]
 anyhow = "1.0.104"
-approx = "0.5.1"
+approx = "0.7.0"
 arbitrary = { version = "1.4.2", features = ["derive"] }
 insta = "1.39.0"  # the workspace pins =1.39.0 (crates/meilisearch)
 proptest = "~1.11.0"  # 1.12 needs a newer borsh than the workspace locks

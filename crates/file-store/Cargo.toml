@@ -12,6 +12,6 @@ license.workspace = true
 
 [dependencies]
 tempfile = "3.27.0"
-thiserror = "2.0.20"
+thiserror = "2.0.21"
 tracing = "0.1.44"
 uuid = { version = "1.24.0", features = ["serde", "v4"] }
