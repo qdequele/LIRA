@@ -196,6 +196,7 @@ pub async fn perform_federated_search(
         query_outcomes,
         previous_query_data: _,
         facet_order,
+        index_count: _,
     } = search_by_index;
 
     progress.update_progress(PerformRetrievalStep::WaitForRemote);
@@ -1330,6 +1331,8 @@ struct SearchByIndex {
     // Outcome of inline rules per query
     query_outcomes: BTreeMap<usize, ConditionOutcomes>,
     previous_query_data: Option<(RankingRules, usize, String)>,
+    // number of local indexes searched by the request
+    index_count: usize,
     // remember the order and name of first index for each facet when merging with index settings
     // to detect if the order is inconsistent for a facet.
     facet_order: FacetOrder,
@@ -1352,6 +1355,7 @@ impl SearchByIndex {
             show_federation_info,
             semantic_hit_count: None,
             results_by_index: Vec::with_capacity(index_count),
+            index_count,
             query_vectors: BTreeMap::new(),
             query_outcomes: BTreeMap::new(),
             previous_query_data: None,
@@ -1553,8 +1557,6 @@ impl SearchByIndex {
                     progress,
                 )?;
 
-                search.scoring_strategy(milli::score_details::ScoringStrategy::Detailed);
-
                 search.offset(0);
                 search.limit(required_hit_count);
                 search.exhaustive_number_hits(params.is_exhaustive);
@@ -1566,6 +1568,28 @@ impl SearchByIndex {
                     .ok()
                     .and_then(|dsrs| dsrs.milli_dsrs().transpose())
                     .transpose()?;
+
+                // Score details are needed to show a score, to apply a score threshold, to merge
+                // the results of several queries, indexes or remotes, to merge keyword and
+                // semantic results, and to recognize pinned documents. A lone keyword query
+                // needs none of this: its hits are already in their final order.
+                let needs_scores = query.show_ranking_score
+                    || query.show_ranking_score_details
+                    || query.ranking_score_threshold.is_some()
+                    || self.show_federation_info == ShowFederationInfo::Always
+                    || self.federation.personalize.is_some()
+                    || params.has_remote
+                    || params.is_proxy
+                    || self.index_count > 1
+                    || queries_len > 1
+                    || !matches!(search_kind, SearchKind::KeywordOnly)
+                    || dsrs.is_some()
+                    || rule_preview.is_some();
+                search.scoring_strategy(if needs_scores {
+                    milli::score_details::ScoringStrategy::Detailed
+                } else {
+                    milli::score_details::ScoringStrategy::Skip
+                });
 
                 if dsrs.is_some() || rule_preview.is_some() {
                     search.dynamic_search_rules(
