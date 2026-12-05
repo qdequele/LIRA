@@ -9,6 +9,7 @@ pub mod integration;
 pub mod language;
 pub mod ngram_split_words;
 pub mod proximity;
+pub mod proximity_by_position;
 pub mod proximity_typo;
 pub mod sort;
 pub mod stemming;

@@ -1445,6 +1445,7 @@ pub enum ProximityPrecisionView {
     #[default]
     ByWord,
     ByAttribute,
+    ByPosition,
 }
 
 impl From<ProximityPrecision> for ProximityPrecisionView {
@@ -1452,6 +1453,7 @@ impl From<ProximityPrecision> for ProximityPrecisionView {
         match value {
             ProximityPrecision::ByWord => ProximityPrecisionView::ByWord,
             ProximityPrecision::ByAttribute => ProximityPrecisionView::ByAttribute,
+            ProximityPrecision::ByPosition => ProximityPrecisionView::ByPosition,
         }
     }
 }
@@ -1460,6 +1462,7 @@ impl From<ProximityPrecisionView> for ProximityPrecision {
         match value {
             ProximityPrecisionView::ByWord => ProximityPrecision::ByWord,
             ProximityPrecisionView::ByAttribute => ProximityPrecision::ByAttribute,
+            ProximityPrecisionView::ByPosition => ProximityPrecision::ByPosition,
         }
     }
 }

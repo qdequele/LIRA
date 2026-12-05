@@ -33,6 +33,7 @@ impl<'t, 'i> ClearDocuments<'t, 'i> {
             word_prefix_docids,
             exact_word_prefix_docids,
             word_pair_proximity_docids,
+            docid_word_positions,
             word_position_docids,
             word_fid_docids,
             field_id_word_count_docids,
@@ -52,6 +53,7 @@ impl<'t, 'i> ClearDocuments<'t, 'i> {
             cellulite,
             documents,
             shard_docids: _,
+            term_derivation_cache: _,
         } = self.index;
 
         let empty_roaring = RoaringBitmap::default();
@@ -81,6 +83,7 @@ impl<'t, 'i> ClearDocuments<'t, 'i> {
         word_prefix_docids.clear(self.wtxn)?;
         exact_word_prefix_docids.clear(self.wtxn)?;
         word_pair_proximity_docids.clear(self.wtxn)?;
+        docid_word_positions.clear(self.wtxn)?;
         word_position_docids.clear(self.wtxn)?;
         word_fid_docids.clear(self.wtxn)?;
         field_id_word_count_docids.clear(self.wtxn)?;

@@ -286,9 +286,15 @@ where
     let old_proximity_precision = settings_delta.old_proximity_precision();
     let new_proximity_precision = settings_delta.new_proximity_precision();
     if *old_proximity_precision == ProximityPrecision::ByWord
-        && *new_proximity_precision == ProximityPrecision::ByAttribute
+        && *new_proximity_precision != ProximityPrecision::ByWord
     {
         index.word_pair_proximity_docids.clear(wtxn)?;
+    }
+    // Clear the positions of the words of the documents when leaving byPosition
+    if *old_proximity_precision == ProximityPrecision::ByPosition
+        && *new_proximity_precision != ProximityPrecision::ByPosition
+    {
+        index.docid_word_positions.clear(wtxn)?;
     }
 
     if *settings_delta.new_prefix_search() == PrefixSearch::Disabled {

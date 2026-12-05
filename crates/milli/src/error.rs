@@ -140,6 +140,10 @@ pub enum UserError {
     MalformedGeojson(serde_json::Error),
     #[error("A document cannot contain more than 65,535 fields.")]
     AttributeLimitReached,
+    #[error(
+        "The `byPosition` proximity precision does not work with the legacy settings indexer."
+    )]
+    ProximityByPositionWithLegacyIndexer,
     #[error(transparent)]
     CriterionError(#[from] CriterionError),
     #[error("Maximum number of documents reached.")]
