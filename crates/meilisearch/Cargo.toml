@@ -24,6 +24,7 @@ actix-web = { version = "4.14.1", default-features = false, features = [
     "compress-brotli",
     "compress-gzip",
     "cookies",
+    "http2",
     "rustls-0_23",
 ] }
 anyhow = { version = "1.0.104", features = ["backtrace"] }
@@ -61,7 +62,7 @@ prometheus = { version = "0.14.0", default-features = false, features = ["proces
 rand = "0.10.2"
 
 regex = "1.13.1"
-rustls = { version = "0.23.43", features = ["ring"], default-features = false }
+rustls = { version = "0.23.48", features = ["aws_lc_rs"], default-features = false }
 
 rustls-pemfile = "2.2.0"
 segment = { version = "0.2.6" }
