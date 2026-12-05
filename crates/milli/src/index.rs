@@ -4,6 +4,7 @@ use std::error::Error;
 use std::fmt;
 use std::fs::File;
 use std::path::Path;
+use std::sync::Arc;
 
 use cellulite::Cellulite;
 use charabia::Tokenizer;
@@ -32,6 +33,7 @@ use crate::order_by_map::OrderByMap;
 use crate::progress::Progress;
 use crate::prompt::PromptData;
 use crate::proximity::ProximityPrecision;
+use crate::search::derivation_cache::TermDerivationCache;
 use crate::sharding::{DbShardDocids, Shards};
 use crate::update::new::StdResult;
 use crate::update::settings::normalize;
@@ -203,6 +205,9 @@ pub struct Index {
 
     /// Maps the document id to the document as an obkv store.
     pub(crate) documents: Database<BEU32, ObkvCodec>,
+
+    /// The derivations of query words, shared by the searches of this index.
+    pub(crate) term_derivation_cache: Arc<TermDerivationCache>,
 }
 
 pub enum CreateOrOpen {
@@ -480,6 +485,7 @@ impl Index {
             shard_docids,
             cellulite,
             documents,
+            term_derivation_cache: Arc::default(),
         };
 
         Index::set_creation_dates(&this.env, this.main, created_at, updated_at)?;
@@ -661,6 +667,7 @@ impl Index {
             shard_docids,
             cellulite,
             documents,
+            term_derivation_cache: _,
         } = self;
 
         let total_size: usize = [
@@ -2292,6 +2299,7 @@ impl Index {
             shard_docids,
             cellulite,
             documents,
+            term_derivation_cache: _,
         } = self;
 
         fn compute_size(stats: DatabaseStat) -> usize {
