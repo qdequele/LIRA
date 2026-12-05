@@ -278,6 +278,8 @@ pub struct Writer<'e, D: Distance> {
     dimensions: usize,
     /// The folder in which tempfile will write its temporary files.
     tmpdir: Option<PathBuf>,
+    /// Whether [`Writer::add_item`] also keeps the full-precision vector.
+    store_originals: bool,
     /// ZeroDB port: `'e` was the database's lifetime; it is kept for callers.
     _lifetime: std::marker::PhantomData<&'e ()>,
 }
@@ -285,7 +287,27 @@ pub struct Writer<'e, D: Distance> {
 impl<'e, D: Distance> Writer<'e, D> {
     /// Creates a new writer from a database, index and dimensions.
     pub fn new(database: Database<'e, D>, index: u16, dimensions: usize) -> Writer<'e, D> {
-        Writer { database, index, dimensions, tmpdir: None, _lifetime: std::marker::PhantomData }
+        Writer {
+            database,
+            index,
+            dimensions,
+            tmpdir: None,
+            store_originals: false,
+            _lifetime: std::marker::PhantomData,
+        }
+    }
+
+    /// Keeps the full-precision vector of each item added from now on, next to
+    /// the vector encoded for the distance `D`.
+    ///
+    /// This is meant for quantized distances: [`crate::Reader::rescore`] uses the
+    /// originals to reorder the candidates of a search with the exact distance.
+    /// [`Writer::prepare_changing_distance`] also keeps them when it quantizes a
+    /// full-precision index. Originals are deleted with their item whether or not
+    /// this option is set.
+    pub fn store_originals(&mut self, store: bool) -> &mut Self {
+        self.store_originals = store;
+        self
     }
 
     /// After opening an arroy database this function will prepare it for conversion,
@@ -378,12 +400,20 @@ impl<'e, D: Distance> Writer<'e, D> {
                 .prefix_iter_mut(wtxn, &Prefix::item(self.index))?
                 .remap_key_type::<KeyCodec>();
 
+            // The vectors can only be kept as originals while they are still full precision.
+            let keep_originals =
+                self.store_originals && TypeId::of::<D::VectorCodec>() == TypeId::of::<f32>();
+            let mut originals = Vec::new();
             let mut updated_items = RoaringBitmap::new();
             while let Some((item_id, node)) = cursor.next().transpose()? {
                 match node {
                     Node::Item(Item { header: _, vector }) => {
                         updated_items.insert(item_id.node.item);
-                        let vector = vector.to_vec();
+                        let mut vector = vector.to_vec();
+                        if keep_originals {
+                            vector.truncate(self.dimensions);
+                            originals.push((item_id.node.item, vector.clone()));
+                        }
                         let vector = UnalignedVector::from_vec(vector);
                         let new_leaf = Node::Item(Item { header: ND::new_header(&vector), vector });
                         // ZeroDB port: the typed write iterator is safe.
@@ -399,6 +429,10 @@ impl<'e, D: Distance> Writer<'e, D> {
 
             drop(cursor);
 
+            for (item, vector) in originals {
+                crate::original::put(self.database, wtxn, self.index, item, &vector)?;
+            }
+
             for item in updated_items {
                 self.database.remap_types::<KeyCodec, UpdateStatusCodec>().put(
                     wtxn,
@@ -408,8 +442,15 @@ impl<'e, D: Distance> Writer<'e, D> {
             }
         }
 
-        let Writer { database, index, dimensions, tmpdir, _lifetime } = self;
-        Ok(Writer { database: database.remap_data_type(), index, dimensions, tmpdir, _lifetime })
+        let Writer { database, index, dimensions, tmpdir, store_originals, _lifetime } = self;
+        Ok(Writer {
+            database: database.remap_data_type(),
+            index,
+            dimensions,
+            tmpdir,
+            store_originals,
+            _lifetime,
+        })
     }
 
     /// Sets the path to the temporary directory where files are written.
@@ -470,6 +511,10 @@ impl<'e, D: Distance> Writer<'e, D> {
             });
         }
 
+        if self.store_originals {
+            crate::original::put(self.database, wtxn, self.index, item, vector)?;
+        }
+
         let vector = UnalignedVector::from_slice(vector);
         let db_item = Item { header: D::new_header(&vector), vector };
         self.database.put(wtxn, &Key::item(self.index, item), &Node::Item(db_item))?;
@@ -484,6 +529,7 @@ impl<'e, D: Distance> Writer<'e, D> {
 
     /// Deletes an item stored in this database and returns `true` if it existed.
     pub fn del_item(&self, wtxn: &mut RwTxn, item: ItemId) -> Result<bool> {
+        crate::original::delete(self.database, wtxn, self.index, item)?;
         if self.database.delete(wtxn, &Key::item(self.index, item))? {
             self.database.remap_data_type::<UpdateStatusCodec>().put(
                 wtxn,

@@ -95,6 +95,7 @@ impl Error {
                 NodeMode::Links => "Links",
                 NodeMode::Metadata => "Metadata",
                 NodeMode::Updated => "Updated",
+                NodeMode::Original => "Original",
             },
             item: key.node.item,
             layer: key.node.layer,

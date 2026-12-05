@@ -591,6 +591,66 @@ impl<'e, D: Distance> Reader<'e, D> {
         }))
     }
 
+    /// Returns `true` if at least one item of this index has a stored
+    /// full-precision vector (see [`crate::Writer::store_originals`]).
+    pub fn has_originals(&self, rtxn: &impl TxnRead) -> Result<bool> {
+        Ok(self
+            .database
+            .remap_types::<PrefixCodec, DecodeIgnore>()
+            .prefix_iter(rtxn, &Prefix::original(self.index))?
+            .remap_key_type::<KeyCodec>()
+            .next()
+            .is_some())
+    }
+
+    /// Returns the full-precision vector of item `i`, if the writer kept it
+    /// (see [`crate::Writer::store_originals`]).
+    pub fn item_original_vector(
+        &self,
+        rtxn: &impl TxnRead,
+        item_id: ItemId,
+    ) -> Result<Option<Vec<f32>>> {
+        crate::original::get(self.database, rtxn, self.index, item_id)
+    }
+
+    /// Recomputes the distance of each candidate between `query` and the item's
+    /// full-precision vector, with the distance `RD`, and returns the candidates
+    /// sorted by that distance, nearest first.
+    ///
+    /// The candidates are typically the result of a search on a quantized
+    /// distance asked for more neighbours than needed (oversampling): the
+    /// quantized distance finds the right region of the graph, and the exact
+    /// distance orders the neighbours within it. The caller truncates the result.
+    ///
+    /// Returns `None`, and leaves the order to the caller, when one of the
+    /// candidates has no stored original: mixing exact and quantized distances
+    /// would make the scores incomparable.
+    pub fn rescore<RD>(
+        &self,
+        rtxn: &impl TxnRead,
+        query: &[f32],
+        candidates: &[(ItemId, f32)],
+    ) -> Result<Option<Vec<(ItemId, f32)>>>
+    where
+        RD: Distance<VectorCodec = f32>,
+    {
+        let query = UnalignedVector::from_slice(query);
+        let query = Item::<RD> { header: RD::new_header(&query), vector: query };
+
+        let mut rescored = Vec::with_capacity(candidates.len());
+        for &(item_id, _) in candidates {
+            let Some(original) = self.item_original_vector(rtxn, item_id)? else {
+                return Ok(None);
+            };
+            let vector = UnalignedVector::from_vec(original);
+            let item = Item::<RD> { header: RD::new_header(&vector), vector };
+            rescored.push((item_id, RD::distance(&query, &item)));
+        }
+
+        rescored.sort_unstable_by_key(|&(_, distance)| OrderedFloat(distance));
+        Ok(Some(rescored))
+    }
+
     /// Returns `true` if the index is empty.
     pub fn is_empty(&self, rtxn: &impl TxnRead) -> Result<bool> {
         self.iter(rtxn).map(|mut iter| iter.next().is_none())
