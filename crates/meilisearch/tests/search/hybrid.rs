@@ -837,9 +837,9 @@ async fn distinct_is_applied() {
         )
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(response["hits"], @r###"[{"id":1,"search":"Captain Marvel","desc":"#1 for keyword search, #4 for hybrid search","distinct":1},{"id":0,"search":"Captain Planet","desc":"#2 for keyword search, #3 for hybrid search","distinct":0}]"###);
+    snapshot!(response["hits"], @r##"[{"id":1,"search":"Captain Marvel","desc":"#1 for keyword search, #4 for hybrid search","distinct":1}]"##);
     snapshot!(response["semanticHitCount"], @"null");
-    snapshot!(response["estimatedTotalHits"], @"2");
+    snapshot!(response["estimatedTotalHits"], @"1");
 
     // pure semantic
     let (response, code) = index

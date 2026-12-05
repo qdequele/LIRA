@@ -5,6 +5,9 @@ use crate::common::index::Index;
 use crate::common::{Server, Shared, Value};
 use crate::json;
 
+// Every query pins `"matchingStrategy": "last"`, the strategy these expected hits were written
+// for: the tests are about restricting the searched attributes, not about which query words may be dropped.
+
 async fn index_with_documents<'a>(server: &'a Server<Shared>, documents: &Value) -> Index<'a> {
     let index = server.unique_index();
 
@@ -40,7 +43,7 @@ async fn simple_search_on_title() {
     // simple search should return 2 documents (ids: 2 and 3).
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["title"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["title"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(response["hits"].as_array().unwrap().len(), @"2");
@@ -56,7 +59,7 @@ async fn search_no_searchable_attribute_set() {
 
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["unknown"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["unknown"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(response["hits"].as_array().unwrap().len(), @"0");
@@ -69,7 +72,7 @@ async fn search_no_searchable_attribute_set() {
 
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["unknown"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["unknown"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(response["hits"].as_array().unwrap().len(), @"0");
@@ -82,7 +85,7 @@ async fn search_no_searchable_attribute_set() {
 
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["unknown", "title"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["unknown", "title"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(response["hits"].as_array().unwrap().len(), @"2");
@@ -97,7 +100,7 @@ async fn search_on_all_attributes() {
     let index = index_with_documents(server, &SIMPLE_SEARCH_DOCUMENTS).await;
 
     index
-        .search(json!({"q": "Captain Marvel", "attributesToSearchOn": ["*"]}), |response, code| {
+        .search(json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["*"]}), |response, code| {
             snapshot!(code, @"200 OK");
             snapshot!(response["hits"].as_array().unwrap().len(), @"3");
         })
@@ -112,7 +115,7 @@ async fn search_on_all_attributes_restricted_set() {
     server.wait_task(task.uid()).await.succeeded();
 
     index
-        .search(json!({"q": "Captain Marvel", "attributesToSearchOn": ["*"]}), |response, code| {
+        .search(json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["*"]}), |response, code| {
             snapshot!(code, @"200 OK");
             snapshot!(response["hits"].as_array().unwrap().len(), @"2");
         })
@@ -126,7 +129,7 @@ async fn simple_prefix_search_on_title() {
 
     // simple search should return 2 documents (ids: 2 and 3).
     index
-        .search(json!({"q": "Captain Mar", "attributesToSearchOn": ["title"]}), |response, code| {
+        .search(json!({"q": "Captain Mar", "matchingStrategy": "last", "attributesToSearchOn": ["title"]}), |response, code| {
             snapshot!(code, @"200 OK");
             snapshot!(response["hits"].as_array().unwrap().len(), @"2");
         })
@@ -152,10 +155,13 @@ async fn simple_search_on_no_field() {
     let index = index_with_documents(server, &SIMPLE_SEARCH_DOCUMENTS).await;
     // simple search on no field shouldn't return any document.
     index
-        .search(json!({"q": "Captain Marvel", "attributesToSearchOn": []}), |response, code| {
-            snapshot!(code, @"200 OK");
-            snapshot!(response["hits"].as_array().unwrap().len(), @"0");
-        })
+        .search(
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": []}),
+            |response, code| {
+                snapshot!(code, @"200 OK");
+                snapshot!(response["hits"].as_array().unwrap().len(), @"0");
+            },
+        )
         .await;
 }
 
@@ -167,7 +173,7 @@ async fn word_ranking_rule_order() {
     // Document 3 should appear before document 2.
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["title"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["title"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -199,7 +205,7 @@ async fn word_ranking_rule_order_exact_words() {
     // simple search should return 2 documents (ids: 2 and 3).
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["title"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["title"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -240,7 +246,7 @@ async fn typo_ranking_rule_order() {
 
     // Document 2 should appear before document 1.
     index
-        .search(json!({"q": "Captain Marvel", "attributesToSearchOn": ["title"], "attributesToRetrieve": ["id"]}), |response, code| {
+        .search(json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["title"], "attributesToRetrieve": ["id"]}), |response, code| {
             snapshot!(code, @"200 OK");
             snapshot!(json_string!(response["hits"]),
                 @r###"
@@ -281,7 +287,7 @@ async fn attributes_ranking_rule_order() {
 
     // Document 2 should appear before document 1.
     index
-        .search(json!({"q": "Captain Marvel", "attributesToSearchOn": ["desc", "footer"], "attributesToRetrieve": ["id"]}), |response, code| {
+        .search(json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["desc", "footer"], "attributesToRetrieve": ["id"]}), |response, code| {
             snapshot!(code, @"200 OK");
             snapshot!(json_string!(response["hits"]),
                 @r###"
@@ -320,7 +326,7 @@ async fn exactness_ranking_rule_order() {
 
     // Document 2 should appear before document 1.
     index
-        .search(json!({"q": "Captain Marvel", "attributesToRetrieve": ["id"], "attributesToSearchOn": ["desc"]}), |response, code| {
+        .search(json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToRetrieve": ["id"], "attributesToSearchOn": ["desc"]}), |response, code| {
             snapshot!(code, @"200 OK");
             snapshot!(json_string!(response["hits"]),
                 @r###"
@@ -363,10 +369,13 @@ async fn search_on_exact_field() {
     server.wait_task(response.uid()).await.succeeded();
     // Searching on an exact attribute should only return the document matching without typo.
     index
-        .search(json!({"q": "Marvel", "attributesToSearchOn": ["exact"]}), |response, code| {
-            snapshot!(code, @"200 OK");
-            snapshot!(response["hits"].as_array().unwrap().len(), @"1");
-        })
+        .search(
+            json!({"q": "Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["exact"]}),
+            |response, code| {
+                snapshot!(code, @"200 OK");
+                snapshot!(response["hits"].as_array().unwrap().len(), @"1");
+            },
+        )
         .await;
 }
 
@@ -387,7 +396,7 @@ async fn phrase_search_on_title() {
 
     index
         .search(
-            json!({"q": "\"Document Review\"", "attributesToSearchOn": ["title"], "attributesToRetrieve": ["title"]}),
+            json!({"q": "\"Document Review\"", "matchingStrategy": "last", "attributesToSearchOn": ["title"], "attributesToRetrieve": ["title"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]), @r###"
@@ -466,7 +475,7 @@ async fn nested_search_on_title_with_prefix_wildcard() {
     // Wildcard should match to 'details.' attribute
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["*.title"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["*.title"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -493,7 +502,7 @@ async fn nested_search_with_suffix_wildcard() {
     // It's worth noting the difference between 'details.*' and '*.title'
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -516,7 +525,7 @@ async fn nested_search_with_suffix_wildcard() {
     // Should return 1 document (ids: 1)
     index
         .search(
-            json!({"q": "gold", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "gold", "matchingStrategy": "last", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -533,7 +542,7 @@ async fn nested_search_with_suffix_wildcard() {
     // Should return 2 documents (ids: 1 and 2)
     index
         .search(
-            json!({"q": "true", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "true", "matchingStrategy": "last", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -561,7 +570,7 @@ async fn nested_search_on_title_restricted_set_with_suffix_wildcard() {
 
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -586,7 +595,7 @@ async fn nested_search_no_searchable_attribute_set_with_any_wildcard() {
 
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["unknown.*", "*.unknown"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["unknown.*", "*.unknown"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(response["hits"].as_array().unwrap().len(), @"0");
@@ -599,7 +608,7 @@ async fn nested_search_no_searchable_attribute_set_with_any_wildcard() {
 
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["unknown.*", "*.unknown"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["unknown.*", "*.unknown"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(response["hits"].as_array().unwrap().len(), @"0");
@@ -612,7 +621,7 @@ async fn nested_search_no_searchable_attribute_set_with_any_wildcard() {
 
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["unknown.*", "*.unknown", "*.title"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["unknown.*", "*.unknown", "*.title"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -638,7 +647,7 @@ async fn nested_prefix_search_on_title_with_prefix_wildcard() {
     // Nested prefix search with prefix wildcard should return 2 documents (ids: 2 and 3).
     index
         .search(
-            json!({"q": "Captain Mar", "attributesToSearchOn": ["*.title"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "Captain Mar", "matchingStrategy": "last", "attributesToSearchOn": ["*.title"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -663,7 +672,7 @@ async fn nested_prefix_search_on_details_with_suffix_wildcard() {
 
     index
         .search(
-            json!({"q": "Captain Mar", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "Captain Mar", "matchingStrategy": "last", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -692,7 +701,7 @@ async fn nested_prefix_search_on_weaknesses_with_suffix_wildcard() {
     // Wildcard search on nested weaknesses should return 2 documents (ids: 1 and 3)
     index
         .search(
-            json!({"q": "mag", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "mag", "matchingStrategy": "last", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -741,7 +750,7 @@ async fn nested_attributes_ranking_rule_order_with_prefix_wildcard() {
     // Document 3 should appear before documents 1 and 2
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["*.desc", "*.title"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["*.desc", "*.title"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -772,7 +781,7 @@ async fn nested_attributes_ranking_rule_order_with_suffix_wildcard() {
     // Document 3 should appear before documents 1 and 2
     index
         .search(
-            json!({"q": "Captain Marvel", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
+            json!({"q": "Captain Marvel", "matchingStrategy": "last", "attributesToSearchOn": ["details.*"], "attributesToRetrieve": ["id"]}),
             |response, code| {
                 snapshot!(code, @"200 OK");
                 snapshot!(json_string!(response["hits"]),
@@ -813,7 +822,7 @@ async fn search_on_empty_index_with_searchable_attributes() {
     index
         .search(
             json!({
-                "q": "test",
+                "q": "test", "matchingStrategy": "last",
                 "attributesToSearchOn": ["title"]
             }),
             |response, code| {
@@ -826,7 +835,7 @@ async fn search_on_empty_index_with_searchable_attributes() {
     index
         .search(
             json!({
-                "q": "test",
+                "q": "test", "matchingStrategy": "last",
                 "attributesToSearchOn": ["name", "title"]
             }),
             |response, code| {
@@ -847,7 +856,7 @@ async fn search_on_empty_index_with_searchable_attributes() {
     index
         .search(
             json!({
-                "q": "Man",
+                "q": "Man", "matchingStrategy": "last",
                 "attributesToSearchOn": ["name", "title"]
             }),
             |response, code| {

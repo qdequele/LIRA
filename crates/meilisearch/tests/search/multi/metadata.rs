@@ -20,7 +20,7 @@ async fn federated_search_with_metadata_header() {
         )
         .await;
     snapshot!(code, @"200 OK");
-    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]", ".metadata.**.queryUid" => "[queryUid]" }), @r###"
+    snapshot!(json_string!(response, { ".processingTimeMs" => "[duration]", ".**._rankingScore" => "[score]", ".**.requestUid" => "[uuid]", ".metadata.**.queryUid" => "[queryUid]" }), @r#"
     {
       "hits": [
         {
@@ -64,8 +64,8 @@ async fn federated_search_with_metadata_header() {
           "id": "E",
           "_federation": {
             "indexUid": "SHARED_SCORE_DOCUMENTS",
-            "queriesPosition": 1,
-            "weightedRankingScore": 0.5
+            "queriesPosition": 2,
+            "weightedRankingScore": 0.4621212121212121
           }
         }
       ],
@@ -101,5 +101,5 @@ async fn federated_search_with_metadata_header() {
         }
       ]
     }
-    "###);
+    "#);
 }

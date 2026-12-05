@@ -848,11 +848,11 @@ pub struct SearchResult {
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TermsMatchingStrategy {
     // remove last word first
-    #[default]
     Last,
     // all words are mandatory
     All,
     // remove more frequent word first
+    #[default]
     Frequency,
 }
 

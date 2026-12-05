@@ -2507,11 +2507,11 @@ pub struct PrefixSettings {
 #[derive(Default, Debug, Copy, Clone, PartialEq, Eq)]
 pub enum MatchingStrategy {
     /// Remove query words from last to first
-    #[default]
     Last,
     /// All query words are mandatory
     All,
     /// Remove query words from the most frequent to the least
+    #[default]
     Frequency,
 }
 

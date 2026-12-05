@@ -8,6 +8,10 @@ use wiremock::{Mock, MockServer, Request, ResponseTemplate};
 use crate::common::{Server, Value, SCORE_DOCUMENTS};
 use crate::json;
 
+// Queries pin `matchingStrategy: last`. With `frequency`, each remote picks the words to drop from
+// its own documents, so results depend on how documents are spread across remotes, and the
+// snapshots below are about the proxy, not about matching.
+
 #[actix_rt::test]
 async fn error_feature() {
     let server = Server::new().await;
@@ -209,6 +213,7 @@ async fn remote_sharding() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -216,6 +221,7 @@ async fn remote_sharding() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -223,6 +229,7 @@ async fn remote_sharding() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms2"
@@ -927,6 +934,7 @@ async fn remote_sharding_auto_search() {
     let request = json!(
     {
         "q": query,
+        "matchingStrategy": "last",
         "useNetwork": true,
     });
 
@@ -1131,6 +1139,7 @@ async fn remote_sharding_auto_search() {
     let request = json!(
     {
         "q": query,
+        "matchingStrategy": "last",
         "useNetwork": true,
         "showPerformanceDetails": true,
     });
@@ -1599,6 +1608,7 @@ async fn remote_auto_sharding_auto_search_dsr() {
     let request = json!(
     {
         "q": query,
+        "matchingStrategy": "last",
         "useNetwork": true,
         "showRankingScoreDetails": true,
     });
@@ -1879,6 +1889,7 @@ async fn remote_auto_sharding_auto_search_dsr() {
     let request = json!(
     {
         "q": query,
+        "matchingStrategy": "last",
         "useNetwork": true,
         "showRankingScoreDetails": true,
         "inlineRule":
@@ -2284,6 +2295,7 @@ async fn remote_auto_sharding_auto_search_dsr() {
     let request = json!(
     {
         "q": query,
+        "matchingStrategy": "last",
         "useNetwork": true,
         "showRankingScoreDetails": true,
     });
@@ -2685,6 +2697,7 @@ async fn remote_search_filters_out_pinned_documents_excluded_by_filters() {
         .index("test")
         .search_post(json!({
             "q": "Batman Returns",
+            "matchingStrategy": "last",
             "filter": "kind = keep",
             "useNetwork": true
         }))
@@ -2792,6 +2805,7 @@ async fn remote_search_keeps_remote_pins() {
         .index("test")
         .search_post(json!({
             "q": "batman returns",
+            "matchingStrategy": "last",
             "useNetwork": true
         }))
         .await;
@@ -2881,6 +2895,7 @@ async fn remote_search_pagination_counts_pins_that_miss_query() {
         .index("test")
         .search_post(json!({
             "q": "Batman Returns",
+            "matchingStrategy": "last",
             "page": 2,
             "hitsPerPage": 1,
             "useNetwork": true
@@ -2997,6 +3012,7 @@ async fn remote_search_pumps_pins_when_organic_results_run_out() {
         .index("test")
         .search_post(json!({
             "q": "Batman",
+            "matchingStrategy": "last",
             "limit": 10,
             "useNetwork": true
         }))
@@ -3060,6 +3076,7 @@ async fn remote_search_pumps_pins_when_organic_results_run_out() {
         .index("test")
         .search_post(json!({
             "q": "Batman",
+            "matchingStrategy": "last",
             "offset": 2,
             "limit": 2,
             "useNetwork": true
@@ -3187,6 +3204,7 @@ async fn remote_search_distinct_deduplicates_pinned_documents() {
         .index("test")
         .search_post(json!({
             "q": "batman",
+            "matchingStrategy": "last",
             "distinct": "series",
             "useNetwork": true
         }))
@@ -3320,6 +3338,7 @@ async fn remote_search_facet_distribution_counts_pins_that_miss_query() {
         .index("test")
         .search_post(json!({
             "q": "Batman Returns",
+            "matchingStrategy": "last",
             "facets": ["color"],
             "useNetwork": true
         }))
@@ -3473,11 +3492,13 @@ async fn remote_sharding_federated_auto_search() {
         "queries": [
             {
                 "q": query_1,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "useNetwork": true,
             },
             {
                 "q": query_2,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "useNetwork": true,
             },
@@ -3821,6 +3842,7 @@ async fn remote_sharding_retrieve_vectors() {
         "queries": [
             {
                 "q": "batman",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -3833,6 +3855,7 @@ async fn remote_sharding_retrieve_vectors() {
             },
             {
                 "q": "dark knight",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -3845,6 +3868,7 @@ async fn remote_sharding_retrieve_vectors() {
             },
             {
                 "q": "returns",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -3897,6 +3921,7 @@ async fn remote_sharding_retrieve_vectors() {
         "queries": [
             {
                 "q": "batman",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -3909,6 +3934,7 @@ async fn remote_sharding_retrieve_vectors() {
             },
             {
                 "q": "dark knight",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -3921,6 +3947,7 @@ async fn remote_sharding_retrieve_vectors() {
             },
             {
                 "q": "returns",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -3973,6 +4000,7 @@ async fn remote_sharding_retrieve_vectors() {
         "queries": [
             {
                 "q": "batman",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -3985,6 +4013,7 @@ async fn remote_sharding_retrieve_vectors() {
             },
             {
                 "q": "dark knight",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -3997,6 +4026,7 @@ async fn remote_sharding_retrieve_vectors() {
             },
             {
                 "q": "returns",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -4049,6 +4079,7 @@ async fn remote_sharding_retrieve_vectors() {
         "queries": [
             {
                 "q": "batman",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -4061,6 +4092,7 @@ async fn remote_sharding_retrieve_vectors() {
             },
             {
                 "q": "dark knight",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 0.0,
@@ -4073,6 +4105,7 @@ async fn remote_sharding_retrieve_vectors() {
             },
             {
                 "q": "returns",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -4120,6 +4153,7 @@ async fn remote_sharding_retrieve_vectors() {
         "queries": [
             {
                 "q": "batman",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -4132,6 +4166,7 @@ async fn remote_sharding_retrieve_vectors() {
             },
             {
                 "q": "dark knight",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -4144,6 +4179,7 @@ async fn remote_sharding_retrieve_vectors() {
             },
             {
                 "q": "returns",
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "hybrid": {
                     "semanticRatio": 1.0,
@@ -4269,6 +4305,7 @@ async fn error_unregistered_remote() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -4276,6 +4313,7 @@ async fn error_unregistered_remote() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -4283,6 +4321,7 @@ async fn error_unregistered_remote() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms2"
@@ -4395,6 +4434,7 @@ async fn error_no_weighted_score() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -4402,6 +4442,7 @@ async fn error_no_weighted_score() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -4538,6 +4579,7 @@ async fn error_bad_response() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -4545,6 +4587,7 @@ async fn error_bad_response() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -4675,6 +4718,7 @@ async fn error_bad_request() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -4682,6 +4726,7 @@ async fn error_bad_request() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "nottest",
                 "federationOptions": {
                     "remote": "ms1"
@@ -4817,6 +4862,7 @@ async fn error_bad_request_facets_by_index() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test0",
                 "federationOptions": {
                     "remote": "ms0"
@@ -4824,6 +4870,7 @@ async fn error_bad_request_facets_by_index() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test1",
                 "federationOptions": {
                     "remote": "ms1"
@@ -4968,6 +5015,7 @@ async fn error_bad_request_facets_by_index_facet() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -4975,6 +5023,7 @@ async fn error_bad_request_facets_by_index_facet() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -5118,6 +5167,7 @@ async fn error_remote_does_not_answer() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -5125,6 +5175,7 @@ async fn error_remote_does_not_answer() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -5132,6 +5183,7 @@ async fn error_remote_does_not_answer() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms2"
@@ -5323,6 +5375,7 @@ async fn error_remote_404() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -5330,6 +5383,7 @@ async fn error_remote_404() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -5531,6 +5585,7 @@ async fn error_remote_sharding_auth() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -5538,6 +5593,7 @@ async fn error_remote_sharding_auth() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1-nottest"
@@ -5545,6 +5601,7 @@ async fn error_remote_sharding_auth() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1-notsearch"
@@ -5697,6 +5754,7 @@ async fn remote_sharding_auth() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -5704,6 +5762,7 @@ async fn remote_sharding_auth() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -5711,6 +5770,7 @@ async fn remote_sharding_auth() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1-alias"
@@ -5859,6 +5919,7 @@ async fn error_remote_500() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -5866,6 +5927,7 @@ async fn error_remote_500() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -6046,6 +6108,7 @@ async fn error_remote_500_once() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -6053,6 +6116,7 @@ async fn error_remote_500_once() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -6233,6 +6297,7 @@ async fn error_remote_timeout() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -6240,6 +6305,7 @@ async fn error_remote_timeout() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -6690,6 +6756,7 @@ async fn remote_auto_sharding() {
         "queries": [
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms0"
@@ -6697,6 +6764,7 @@ async fn remote_auto_sharding() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms1"
@@ -6704,6 +6772,7 @@ async fn remote_auto_sharding() {
             },
             {
                 "q": query,
+                "matchingStrategy": "last",
                 "indexUid": "test",
                 "federationOptions": {
                     "remote": "ms2"
@@ -7496,6 +7565,7 @@ async fn remote_auto_sharding_auto_search() {
     let request = json!(
     {
         "q": query,
+        "matchingStrategy": "last",
         "useNetwork": true,
     });
 
@@ -7700,6 +7770,7 @@ async fn remote_auto_sharding_auto_search() {
     let request = json!(
     {
         "q": query,
+        "matchingStrategy": "last",
         // default to useNetwork: true in sharding context
     });
 
@@ -7774,6 +7845,7 @@ async fn remote_auto_sharding_auto_search() {
     let request = json!(
     {
         "q": query,
+        "matchingStrategy": "last",
         "useNetwork": false,
     });
 
@@ -8043,6 +8115,7 @@ async fn remote_auto_sharding_federated_auto_search() {
     let request = json!(
     {
         "q": query,
+        "matchingStrategy": "last",
         "useNetwork": true,
     });
 
@@ -8250,11 +8323,13 @@ async fn remote_auto_sharding_federated_auto_search() {
         "queries": [
           {
               "q": query_1,
+              "matchingStrategy": "last",
               "indexUid": "test",
               "useNetwork": true,
           },
           {
               "q": query_2,
+              "matchingStrategy": "last",
               "indexUid": "test",
               "useNetwork": true,
           },

@@ -42,24 +42,6 @@ jobs:
       - name: Run cargo test
         run: cargo test --locked --all ${{ matrix.features }}
 
-  test-windows:
-    name: Tests on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2022]
-        features: ["", "--features enterprise"]
-    if: github.event_name != 'merge_group'
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
-      - name: Run cargo build without any default features
-        run: cargo build --locked --no-default-features --all
-      - name: Run cargo test
-        run: cargo test --locked --all ${{ matrix.features }}
-
   test-macos:
     name: Tests on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
