@@ -35,6 +35,8 @@ cargo clippy --all-targets --features enterprise -- --deny warnings -D clippy::t
 cargo fmt --all -- --check
 ```
 
+On a pull request, CI tests only the crates the change affects: those it touches and those that depend on them (`.github/scripts/affected-crates.py`). The whole suite runs every night, on each pushed tag and on manual runs; a merge to `main` runs nothing more. The workflows that publish a release (binaries, Docker images, APT and Homebrew) wait for the run on its tag and publish nothing when it fails (`wait-for-test-suite.yml`). A new top-level file or directory that a build or a test reads must be listed in that script's `EVERYTHING`; one that no crate reads, in `NOTHING`. A path in neither list selects the whole suite.
+
 CI sets `RUSTFLAGS="-D warnings"`. `clippy.toml` forbids `dbg!` and `tar::Archive::unpack` (use `ArchiveExt::safe_unpack`).
 
 Running one test:

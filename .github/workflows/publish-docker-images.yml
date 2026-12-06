@@ -14,7 +14,14 @@ on:
   workflow_dispatch:
 
 jobs:
+  tests:
+    name: Wait for the test suite
+    permissions:
+      actions: read
+    uses: ./.github/workflows/wait-for-test-suite.yml
+
   build:
+    needs: tests
     runs-on: ${{ matrix.runner }}
 
     strategy:
