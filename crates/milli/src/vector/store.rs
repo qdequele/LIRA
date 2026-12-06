@@ -1,4 +1,4 @@
-use hannoy::distances::{Cosine, Hamming};
+use hannoy::distances::{Cosine, Hamming, ScalarQuantizedCosine};
 use hannoy::{ItemId, Searched};
 use ordered_float::OrderedFloat;
 use roaring::RoaringBitmap;
@@ -52,18 +52,159 @@ pub enum VectorStoreBackend {
     Hannoy,
 }
 
-/// How many neighbours a search on binary-quantized vectors fetches for each
-/// result it returns, before rescoring them with the full-precision vectors.
-const RESCORE_OVERSAMPLING: usize = 3;
+/// How the vectors of an embedder are stored.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Default,
+    Serialize,
+    Deserialize,
+    deserr::Deserr,
+    utoipa::ToSchema,
+)]
+#[serde(rename_all = "camelCase")]
+#[deserr(rename_all = camelCase, deny_unknown_fields)]
+#[schema(rename_all = "camelCase")]
+pub enum Quantization {
+    /// Full precision: 32 bits per dimension.
+    #[default]
+    None,
+    /// 1 bit per dimension, compared with the Hamming distance.
+    Binary,
+    /// 8 bits per dimension, compared with the cosine distance. Only with the
+    /// hannoy backend.
+    Scalar,
+}
+
+impl Quantization {
+    /// Whether the vectors are stored with less than their full precision.
+    pub fn is_quantized(self) -> bool {
+        self != Quantization::None
+    }
+
+    /// The quantization of an embedder that only knows whether it is binary quantized.
+    pub fn from_binary_quantized(binary_quantized: bool) -> Self {
+        if binary_quantized {
+            Quantization::Binary
+        } else {
+            Quantization::None
+        }
+    }
+}
+
+impl std::fmt::Display for Quantization {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Quantization::None => "none",
+            Quantization::Binary => "binary",
+            Quantization::Scalar => "scalar",
+        })
+    }
+}
+
+impl routes::RequestBody for Quantization {}
+
+/// How many neighbours a search on quantized vectors fetches for each result
+/// it returns, before rescoring them with the full-precision vectors.
+///
+/// Always within [`RESCORE_OVERSAMPLING_RANGE`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "f32", into = "f32")]
+pub struct Oversampling(OrderedFloat<f32>);
+
+impl Oversampling {
+    pub fn get(self) -> f32 {
+        self.0 .0
+    }
+}
+
+impl TryFrom<f32> for Oversampling {
+    type Error = String;
+
+    fn try_from(value: f32) -> Result<Self, Self::Error> {
+        if RESCORE_OVERSAMPLING_RANGE.contains(&value) {
+            Ok(Self(OrderedFloat(value)))
+        } else {
+            Err(format!(
+                "the oversampling must be in the range [{}, {}], got {value}",
+                RESCORE_OVERSAMPLING_RANGE.start(),
+                RESCORE_OVERSAMPLING_RANGE.end(),
+            ))
+        }
+    }
+}
+
+impl From<Oversampling> for f32 {
+    fn from(value: Oversampling) -> Self {
+        value.get()
+    }
+}
+
+impl<E: deserr::DeserializeError> deserr::Deserr<E> for Oversampling {
+    fn deserialize_from_value<V: deserr::IntoValue>(
+        value: deserr::Value<V>,
+        location: deserr::ValuePointerRef<'_>,
+    ) -> Result<Self, E> {
+        let value = f32::deserialize_from_value(value, location)?;
+        Self::try_from(value).map_err(|msg| {
+            deserr::take_cf_content(E::error::<std::convert::Infallible>(
+                None,
+                deserr::ErrorKind::Unexpected { msg },
+                location,
+            ))
+        })
+    }
+}
+
+/// What a search needs to know about how an embedder stores its vectors.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SearchQuantization {
+    pub quantization: Quantization,
+    /// See [`VectorStore::with_oversampling`].
+    pub oversampling: Option<f32>,
+}
+
+/// How many neighbours a search on quantized vectors fetches for each result
+/// it returns, before rescoring them with the full-precision vectors, when the
+/// embedder does not set it.
+pub const DEFAULT_RESCORE_OVERSAMPLING: f32 = 3.0;
+/// The bounds of the oversampling an embedder can set.
+pub const RESCORE_OVERSAMPLING_RANGE: std::ops::RangeInclusive<f32> = 1.0..=100.0;
 
 pub struct VectorStore {
     backend: VectorStoreBackend,
     database: hannoy::Database<'static, Unspecified>,
     embedder_index: u8,
-    quantized: bool,
-    /// Whether a binary-quantized hannoy store keeps the full-precision vectors,
+    quantization: Quantization,
+    /// Whether a quantized hannoy store keeps the full-precision vectors,
     /// to rescore search results with the exact cosine distance.
     rescore: bool,
+    oversampling: f32,
+}
+
+/// Runs `$body` with `$db` bound to the hannoy database typed for the
+/// quantization of the store.
+macro_rules! with_hannoy_db {
+    ($store:expr, |$db:ident| $body:expr) => {
+        match $store.quantization {
+            Quantization::None => {
+                let $db = $store._hannoy_angular_db();
+                $body
+            }
+            Quantization::Binary => {
+                let $db = $store._hannoy_quantized_db();
+                $body
+            }
+            Quantization::Scalar => {
+                let $db = $store._hannoy_scalar_db();
+                $body
+            }
+        }
+    };
 }
 
 impl VectorStore {
@@ -73,12 +214,41 @@ impl VectorStore {
         backend: VectorStoreBackend,
         database: hannoy::Database<'static, Unspecified>,
         embedder_index: u8,
-        quantized: bool,
+        quantization: Quantization,
     ) -> Self {
-        Self { backend, database, embedder_index, quantized, rescore: false }
+        Self {
+            backend,
+            database,
+            embedder_index,
+            quantization,
+            rescore: false,
+            oversampling: DEFAULT_RESCORE_OVERSAMPLING,
+        }
     }
 
-    /// Makes the writes of a binary-quantized hannoy store keep the full-precision
+    /// Sets how many neighbours a search on quantized vectors fetches for each
+    /// result it returns, before rescoring them with the full-precision vectors.
+    ///
+    /// Only searches read it, and only when the stores kept the full-precision
+    /// vectors. `None` keeps [`DEFAULT_RESCORE_OVERSAMPLING`].
+    pub fn with_oversampling(mut self, oversampling: Option<f32>) -> Self {
+        if let Some(oversampling) = oversampling {
+            self.oversampling = oversampling
+                .clamp(*RESCORE_OVERSAMPLING_RANGE.start(), *RESCORE_OVERSAMPLING_RANGE.end());
+        }
+        self
+    }
+
+    /// Whether an arroy store is binary quantized. arroy has no other quantization.
+    fn arroy_binary(&self) -> bool {
+        debug_assert!(
+            self.quantization != Quantization::Scalar,
+            "arroy has no scalar quantization"
+        );
+        self.quantization == Quantization::Binary
+    }
+
+    /// Makes the writes of a quantized hannoy store keep the full-precision
     /// vectors, and makes quantizing a store keep them, so that searches can
     /// rescore their candidates with the exact distance.
     ///
@@ -98,7 +268,7 @@ impl VectorStore {
         dimension: usize,
     ) -> hannoy::Writer<'static, D> {
         let mut writer = hannoy::Writer::new(database, index, dimension);
-        writer.store_originals(self.quantized && self.rescore);
+        writer.store_originals(self.quantization.is_quantized() && self.rescore);
         writer
     }
 
@@ -121,25 +291,23 @@ impl VectorStore {
         F: FnOnce(&RoaringBitmap) -> O,
     {
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 self._arroy_items_in_store(rtxn, self._arroy_quantized_db(), store_id, with_items)
                     .map_err(Into::into)
             } else {
                 self._arroy_items_in_store(rtxn, self._arroy_angular_db(), store_id, with_items)
                     .map_err(Into::into)
             }
-        } else if self.quantized {
-            self._hannoy_items_in_store(rtxn, self._hannoy_quantized_db(), store_id, with_items)
-                .map_err(Into::into)
         } else {
-            self._hannoy_items_in_store(rtxn, self._hannoy_angular_db(), store_id, with_items)
-                .map_err(Into::into)
+            with_hannoy_db!(self, |db| {
+                self._hannoy_items_in_store(rtxn, db, store_id, with_items).map_err(Into::into)
+            })
         }
     }
 
     pub fn dimensions(&self, rtxn: &impl TxnRead) -> crate::Result<Option<usize>> {
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 Ok(self
                     ._arroy_readers(rtxn, self._arroy_quantized_db())
                     .next()
@@ -152,18 +320,14 @@ impl VectorStore {
                     .transpose()?
                     .map(|reader| reader.dimensions()))
             }
-        } else if self.quantized {
-            Ok(self
-                ._hannoy_readers(rtxn, self._hannoy_quantized_db())
-                .next()
-                .transpose()?
-                .map(|reader| reader.dimensions()))
         } else {
-            Ok(self
-                ._hannoy_readers(rtxn, self._hannoy_angular_db())
-                .next()
-                .transpose()?
-                .map(|reader| reader.dimensions()))
+            with_hannoy_db!(self, |db| {
+                Ok(self
+                    ._hannoy_readers(rtxn, db)
+                    .next()
+                    .transpose()?
+                    .map(|reader| reader.dimensions()))
+            })
         }
     }
 
@@ -180,7 +344,7 @@ impl VectorStore {
     ) -> crate::Result<()> {
         let mut rng: rand::rngs::StdRng = rand::make_rng();
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 self._arroy_to_hannoy_bq::<arroy::distances::BinaryQuantizedCosine, hannoy::distances::Hamming, _>(rtxn, wtxn, &progress, &mut rng, must_stop_processing)
             } else {
                 let dimensions = self
@@ -208,7 +372,9 @@ impl VectorStore {
 
                 Ok(())
             }
-        } else if self.quantized {
+        } else if self.quantization == Quantization::Scalar {
+            Err(crate::UserError::ScalarQuantizationNeedsHannoy.into())
+        } else if self.quantization == Quantization::Binary {
             self._hannoy_to_arroy_bq::<
                 hannoy::distances::Hamming,
                 arroy::distances::BinaryQuantizedCosine,
@@ -241,13 +407,13 @@ impl VectorStore {
         progress: Progress,
         rng: &mut R,
         dimension: usize,
-        quantizing: bool,
+        quantize_to: Option<Quantization>,
         available_memory: Option<usize>,
         cancel: &MustStopProcessing,
     ) -> Result<(), crate::Error> {
         for index in vector_store_range_for_embedder(self.embedder_index) {
             if self.backend == VectorStoreBackend::Arroy {
-                if self.quantized {
+                if self.arroy_binary() {
                     let writer = arroy::Writer::new(self._arroy_quantized_db(), index, dimension);
                     if writer.need_build(wtxn)? {
                         arroy_build(wtxn, &progress, rng, available_memory, cancel, &writer)?;
@@ -261,7 +427,7 @@ impl VectorStore {
                     // to quantize everything and can't stop early. Since this operation can
                     // only happens once in the life of an embedder, it's not very performance
                     // sensitive.
-                    if quantizing && !self.quantized {
+                    if quantize_to == Some(Quantization::Binary) {
                         let writer = writer
                             .prepare_changing_distance::<arroy::distances::BinaryQuantizedCosine>(
                                 wtxn,
@@ -273,37 +439,57 @@ impl VectorStore {
                         continue;
                     }
                 }
-            } else if self.quantized {
-                let writer = self.hannoy_writer(self._hannoy_quantized_db(), index, dimension);
-                if writer.need_build(wtxn)? {
-                    hannoy_build(wtxn, &progress, rng, cancel, &writer)?;
-                } else if writer.is_empty(wtxn)? {
-                    continue;
-                }
             } else {
-                let writer = self.hannoy_writer(self._hannoy_angular_db(), index, dimension);
-                // If we are quantizing the databases, we can't know from meilisearch
-                // if the db was empty but still contained the wrong metadata, thus we need
-                // to quantize everything and can't stop early. Since this operation can
-                // only happens once in the life of an embedder, it's not very performance
-                // sensitive.
-                if quantizing && !self.quantized {
-                    let mut writer = writer;
-                    writer.store_originals(self.rescore);
-                    let writer = writer.prepare_changing_distance::<Hamming>(wtxn)?;
-                    hannoy_build(wtxn, &progress, rng, cancel, &writer)?;
-                } else if writer.is_empty(wtxn)? {
-                    // If the writer is empty we switch the distance just in case so that we know that we have the
-                    // correct metadata in stores
-                    if self.quantized {
+                match (self.quantization, quantize_to) {
+                    // If we are quantizing the databases, we can't know from meilisearch
+                    // if the db was empty but still contained the wrong metadata, thus we need
+                    // to quantize everything and can't stop early. Since this operation can
+                    // only happens once in the life of an embedder, it's not very performance
+                    // sensitive.
+                    (Quantization::None, Some(Quantization::Binary)) => {
+                        let mut writer =
+                            self.hannoy_writer(self._hannoy_angular_db(), index, dimension);
+                        writer.store_originals(self.rescore);
                         let writer = writer.prepare_changing_distance::<Hamming>(wtxn)?;
                         hannoy_build(wtxn, &progress, rng, cancel, &writer)?;
-                    } else {
-                        let writer = writer.prepare_changing_distance::<Cosine>(wtxn)?;
+                    }
+                    (Quantization::None, Some(Quantization::Scalar)) => {
+                        let mut writer =
+                            self.hannoy_writer(self._hannoy_angular_db(), index, dimension);
+                        writer.store_originals(self.rescore);
+                        let writer =
+                            writer.prepare_changing_distance::<ScalarQuantizedCosine>(wtxn)?;
                         hannoy_build(wtxn, &progress, rng, cancel, &writer)?;
                     }
-                } else if writer.need_build(wtxn)? {
-                    hannoy_build(wtxn, &progress, rng, cancel, &writer)?;
+                    (Quantization::None, _) => {
+                        let writer =
+                            self.hannoy_writer(self._hannoy_angular_db(), index, dimension);
+                        if writer.is_empty(wtxn)? {
+                            // If the writer is empty we switch the distance just in case so that we know that we have the
+                            // correct metadata in stores
+                            let writer = writer.prepare_changing_distance::<Cosine>(wtxn)?;
+                            hannoy_build(wtxn, &progress, rng, cancel, &writer)?;
+                        } else if writer.need_build(wtxn)? {
+                            hannoy_build(wtxn, &progress, rng, cancel, &writer)?;
+                        }
+                    }
+                    (Quantization::Binary, _) => {
+                        let writer =
+                            self.hannoy_writer(self._hannoy_quantized_db(), index, dimension);
+                        if writer.need_build(wtxn)? {
+                            hannoy_build(wtxn, &progress, rng, cancel, &writer)?;
+                        } else if writer.is_empty(wtxn)? {
+                            continue;
+                        }
+                    }
+                    (Quantization::Scalar, _) => {
+                        let writer = self.hannoy_writer(self._hannoy_scalar_db(), index, dimension);
+                        if writer.need_build(wtxn)? {
+                            hannoy_build(wtxn, &progress, rng, cancel, &writer)?;
+                        } else if writer.is_empty(wtxn)? {
+                            continue;
+                        }
+                    }
                 }
             }
         }
@@ -320,17 +506,12 @@ impl VectorStore {
     ) -> Result<(), crate::Error> {
         for index in vector_store_range_for_embedder(self.embedder_index) {
             if self.backend == VectorStoreBackend::Hannoy {
-                if self.quantized {
-                    let writer = self.hannoy_writer(self._hannoy_quantized_db(), index, dimension);
+                with_hannoy_db!(self, |db| {
+                    let writer = self.hannoy_writer(db, index, dimension);
                     if !writer.is_empty(wtxn)? {
                         hannoy_rebuild_graph(wtxn, &progress, rng, cancel, &writer)?;
                     }
-                } else {
-                    let writer = self.hannoy_writer(self._hannoy_angular_db(), index, dimension);
-                    if !writer.is_empty(wtxn)? {
-                        hannoy_rebuild_graph(wtxn, &progress, rng, cancel, &writer)?;
-                    }
-                }
+                })
             }
         }
         Ok(())
@@ -351,19 +532,17 @@ impl VectorStore {
             vector_store_range_for_embedder(self.embedder_index).zip(embeddings.iter())
         {
             if self.backend == VectorStoreBackend::Arroy {
-                if self.quantized {
+                if self.arroy_binary() {
                     arroy::Writer::new(self._arroy_quantized_db(), index, dimension)
                         .add_item(wtxn, item_id, vector)?
                 } else {
                     arroy::Writer::new(self._arroy_angular_db(), index, dimension)
                         .add_item(wtxn, item_id, vector)?
                 }
-            } else if self.quantized {
-                self.hannoy_writer(self._hannoy_quantized_db(), index, dimension)
-                    .add_item(wtxn, item_id, vector)?
             } else {
-                self.hannoy_writer(self._hannoy_angular_db(), index, dimension)
-                    .add_item(wtxn, item_id, vector)?
+                with_hannoy_db!(self, |db| {
+                    self.hannoy_writer(db, index, dimension).add_item(wtxn, item_id, vector)?
+                })
             }
         }
         Ok(())
@@ -377,19 +556,17 @@ impl VectorStore {
         vector: &[f32],
     ) -> Result<(), crate::Error> {
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 self._arroy_add_item(wtxn, self._arroy_quantized_db(), item_id, vector)
                     .map_err(Into::into)
             } else {
                 self._arroy_add_item(wtxn, self._arroy_angular_db(), item_id, vector)
                     .map_err(Into::into)
             }
-        } else if self.quantized {
-            self._hannoy_add_item(wtxn, self._hannoy_quantized_db(), item_id, vector)
-                .map_err(Into::into)
         } else {
-            self._hannoy_add_item(wtxn, self._hannoy_angular_db(), item_id, vector)
-                .map_err(Into::into)
+            with_hannoy_db!(self, |db| {
+                self._hannoy_add_item(wtxn, db, item_id, vector).map_err(Into::into)
+            })
         }
     }
 
@@ -404,7 +581,7 @@ impl VectorStore {
         vector: &[f32],
     ) -> Result<(), crate::Error> {
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 self._arroy_add_item_in_store(
                     wtxn,
                     self._arroy_quantized_db(),
@@ -423,24 +600,11 @@ impl VectorStore {
                 )
                 .map_err(Into::into)
             }
-        } else if self.quantized {
-            self._hannoy_add_item_in_store(
-                wtxn,
-                self._hannoy_quantized_db(),
-                item_id,
-                store_id,
-                vector,
-            )
-            .map_err(Into::into)
         } else {
-            self._hannoy_add_item_in_store(
-                wtxn,
-                self._hannoy_angular_db(),
-                item_id,
-                store_id,
-                vector,
-            )
-            .map_err(Into::into)
+            with_hannoy_db!(self, |db| {
+                self._hannoy_add_item_in_store(wtxn, db, item_id, store_id, vector)
+                    .map_err(Into::into)
+            })
         }
     }
 
@@ -452,19 +616,17 @@ impl VectorStore {
         vector: &[f32],
     ) -> Result<bool, crate::Error> {
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 self._arroy_del_item(wtxn, self._arroy_quantized_db(), item_id, vector)
                     .map_err(Into::into)
             } else {
                 self._arroy_del_item(wtxn, self._arroy_angular_db(), item_id, vector)
                     .map_err(Into::into)
             }
-        } else if self.quantized {
-            self._hannoy_del_item(wtxn, self._hannoy_quantized_db(), item_id, vector)
-                .map_err(Into::into)
         } else {
-            self._hannoy_del_item(wtxn, self._hannoy_angular_db(), item_id, vector)
-                .map_err(Into::into)
+            with_hannoy_db!(self, |db| {
+                self._hannoy_del_item(wtxn, db, item_id, vector).map_err(Into::into)
+            })
         }
     }
 
@@ -477,19 +639,18 @@ impl VectorStore {
     ) -> Result<(), crate::Error> {
         for index in vector_store_range_for_embedder(self.embedder_index) {
             if self.backend == VectorStoreBackend::Arroy {
-                if self.quantized {
+                if self.arroy_binary() {
                     let writer = arroy::Writer::new(self._arroy_quantized_db(), index, dimension);
                     writer.del_item(wtxn, item_id)?;
                 } else {
                     let writer = arroy::Writer::new(self._arroy_angular_db(), index, dimension);
                     writer.del_item(wtxn, item_id)?;
                 }
-            } else if self.quantized {
-                let writer = self.hannoy_writer(self._hannoy_quantized_db(), index, dimension);
-                writer.del_item(wtxn, item_id)?;
             } else {
-                let writer = self.hannoy_writer(self._hannoy_angular_db(), index, dimension);
-                writer.del_item(wtxn, item_id)?;
+                with_hannoy_db!(self, |db| {
+                    let writer = self.hannoy_writer(db, index, dimension);
+                    writer.del_item(wtxn, item_id)?;
+                })
             }
         }
 
@@ -511,7 +672,7 @@ impl VectorStore {
         dimensions: usize,
     ) -> Result<bool, crate::Error> {
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 self._arroy_del_item_in_store(
                     wtxn,
                     self._arroy_quantized_db(),
@@ -530,24 +691,11 @@ impl VectorStore {
                 )
                 .map_err(Into::into)
             }
-        } else if self.quantized {
-            self._hannoy_del_item_in_store(
-                wtxn,
-                self._hannoy_quantized_db(),
-                item_id,
-                store_id,
-                dimensions,
-            )
-            .map_err(Into::into)
         } else {
-            self._hannoy_del_item_in_store(
-                wtxn,
-                self._hannoy_angular_db(),
-                item_id,
-                store_id,
-                dimensions,
-            )
-            .map_err(Into::into)
+            with_hannoy_db!(self, |db| {
+                self._hannoy_del_item_in_store(wtxn, db, item_id, store_id, dimensions)
+                    .map_err(Into::into)
+            })
         }
     }
 
@@ -563,26 +711,24 @@ impl VectorStore {
         dimensions: usize,
     ) -> Result<(), crate::Error> {
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 self._arroy_clear_store(wtxn, self._arroy_quantized_db(), store_id, dimensions)
                     .map_err(Into::into)
             } else {
                 self._arroy_clear_store(wtxn, self._arroy_angular_db(), store_id, dimensions)
                     .map_err(Into::into)
             }
-        } else if self.quantized {
-            self._hannoy_clear_store(wtxn, self._hannoy_quantized_db(), store_id, dimensions)
-                .map_err(Into::into)
         } else {
-            self._hannoy_clear_store(wtxn, self._hannoy_angular_db(), store_id, dimensions)
-                .map_err(Into::into)
+            with_hannoy_db!(self, |db| {
+                self._hannoy_clear_store(wtxn, db, store_id, dimensions).map_err(Into::into)
+            })
         }
     }
 
     pub fn clear(&self, wtxn: &mut RwTxn, dimension: usize) -> Result<(), crate::Error> {
         for index in vector_store_range_for_embedder(self.embedder_index) {
             if self.backend == VectorStoreBackend::Arroy {
-                if self.quantized {
+                if self.arroy_binary() {
                     let writer = arroy::Writer::new(self._arroy_quantized_db(), index, dimension);
                     if writer.is_empty(wtxn)? {
                         continue;
@@ -595,18 +741,14 @@ impl VectorStore {
                     }
                     writer.clear(wtxn)?;
                 }
-            } else if self.quantized {
-                let writer = self.hannoy_writer(self._hannoy_quantized_db(), index, dimension);
-                if writer.is_empty(wtxn)? {
-                    continue;
-                }
-                writer.clear(wtxn)?;
             } else {
-                let writer = self.hannoy_writer(self._hannoy_angular_db(), index, dimension);
-                if writer.is_empty(wtxn)? {
-                    continue;
-                }
-                writer.clear(wtxn)?;
+                with_hannoy_db!(self, |db| {
+                    let writer = self.hannoy_writer(db, index, dimension);
+                    if writer.is_empty(wtxn)? {
+                        continue;
+                    }
+                    writer.clear(wtxn)?;
+                })
             }
         }
         Ok(())
@@ -620,7 +762,7 @@ impl VectorStore {
     ) -> crate::Result<bool> {
         for index in vector_store_range_for_embedder(self.embedder_index) {
             let contains = if self.backend == VectorStoreBackend::Arroy {
-                if self.quantized {
+                if self.arroy_binary() {
                     let writer = arroy::Writer::new(self._arroy_quantized_db(), index, dimension);
                     if writer.is_empty(rtxn)? {
                         continue;
@@ -633,18 +775,14 @@ impl VectorStore {
                     }
                     writer.contains_item(rtxn, item)?
                 }
-            } else if self.quantized {
-                let writer = self.hannoy_writer(self._hannoy_quantized_db(), index, dimension);
-                if writer.is_empty(rtxn)? {
-                    continue;
-                }
-                writer.contains_item(rtxn, item)?
             } else {
-                let writer = self.hannoy_writer(self._hannoy_angular_db(), index, dimension);
-                if writer.is_empty(rtxn)? {
-                    continue;
-                }
-                writer.contains_item(rtxn, item)?
+                with_hannoy_db!(self, |db| {
+                    let writer = self.hannoy_writer(db, index, dimension);
+                    if writer.is_empty(rtxn)? {
+                        continue;
+                    }
+                    writer.contains_item(rtxn, item)?
+                })
             };
             if contains {
                 return Ok(contains);
@@ -661,19 +799,17 @@ impl VectorStore {
         filter: Option<&RoaringBitmap>,
     ) -> crate::Result<Vec<(ItemId, f32)>> {
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 self._arroy_nns_by_item(rtxn, self._arroy_quantized_db(), item, limit, filter)
                     .map_err(Into::into)
             } else {
                 self._arroy_nns_by_item(rtxn, self._arroy_angular_db(), item, limit, filter)
                     .map_err(Into::into)
             }
-        } else if self.quantized {
-            self._hannoy_nns_by_item(rtxn, self._hannoy_quantized_db(), item, limit, filter)
-                .map_err(Into::into)
         } else {
-            self._hannoy_nns_by_item(rtxn, self._hannoy_angular_db(), item, limit, filter)
-                .map_err(Into::into)
+            with_hannoy_db!(self, |db| {
+                self._hannoy_nns_by_item(rtxn, db, item, limit, filter).map_err(Into::into)
+            })
         }
     }
     pub fn nns_by_vector(
@@ -685,25 +821,40 @@ impl VectorStore {
         deadline: &Deadline,
     ) -> crate::Result<Vec<(ItemId, f32)>> {
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 self._arroy_nns_by_vector(rtxn, self._arroy_quantized_db(), vector, limit, filter)
                     .map_err(Into::into)
             } else {
                 self._arroy_nns_by_vector(rtxn, self._arroy_angular_db(), vector, limit, filter)
                     .map_err(Into::into)
             }
-        } else if self.quantized {
-            self._hannoy_quantized_nns_by_vector(rtxn, vector, limit, filter, deadline)
-                .map_err(Into::into)
         } else {
-            self._hannoy_nns_by_vector(
-                rtxn,
-                self._hannoy_angular_db(),
-                vector,
-                limit,
-                filter,
-                deadline,
-            )
+            match self.quantization {
+                Quantization::None => self._hannoy_nns_by_vector(
+                    rtxn,
+                    self._hannoy_angular_db(),
+                    vector,
+                    limit,
+                    filter,
+                    deadline,
+                ),
+                Quantization::Binary => self._hannoy_quantized_nns_by_vector(
+                    rtxn,
+                    self._hannoy_quantized_db(),
+                    vector,
+                    limit,
+                    filter,
+                    deadline,
+                ),
+                Quantization::Scalar => self._hannoy_quantized_nns_by_vector(
+                    rtxn,
+                    self._hannoy_scalar_db(),
+                    vector,
+                    limit,
+                    filter,
+                    deadline,
+                ),
+            }
             .map_err(Into::into)
         }
     }
@@ -712,7 +863,7 @@ impl VectorStore {
         let mut vectors = Vec::new();
 
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 for reader in self._arroy_readers(rtxn, self._arroy_quantized_db()) {
                     if let Some(vec) = reader?.item_vector(rtxn, item_id)? {
                         vectors.push(vec);
@@ -725,24 +876,25 @@ impl VectorStore {
                     }
                 }
             }
-        } else if self.quantized {
-            for reader in self._hannoy_readers(rtxn, self._hannoy_quantized_db()) {
-                let reader = reader?;
-                // Prefer the full-precision vector when the store kept it for rescoring.
-                let vec = match reader.item_original_vector(rtxn, item_id)? {
-                    Some(vec) => Some(vec),
-                    None => reader.item_vector(rtxn, item_id)?,
-                };
-                if let Some(vec) = vec {
-                    vectors.push(vec);
-                }
-            }
         } else {
-            for reader in self._hannoy_readers(rtxn, self._hannoy_angular_db()) {
-                if let Some(vec) = reader?.item_vector(rtxn, item_id)? {
-                    vectors.push(vec);
+            // Prefer the full-precision vector when a quantized store kept it for rescoring.
+            let prefer_original = self.quantization.is_quantized();
+            with_hannoy_db!(self, |db| {
+                for reader in self._hannoy_readers(rtxn, db) {
+                    let reader = reader?;
+                    let original = match prefer_original {
+                        true => reader.item_original_vector(rtxn, item_id)?,
+                        false => None,
+                    };
+                    let vec = match original {
+                        Some(vec) => Some(vec),
+                        None => reader.item_vector(rtxn, item_id)?,
+                    };
+                    if let Some(vec) = vec {
+                        vectors.push(vec);
+                    }
                 }
-            }
+            })
         }
 
         Ok(vectors)
@@ -754,7 +906,7 @@ impl VectorStore {
         stats: &mut VectorStoreStats,
     ) -> Result<(), crate::Error> {
         if self.backend == VectorStoreBackend::Arroy {
-            if self.quantized {
+            if self.arroy_binary() {
                 for reader in self._arroy_readers(rtxn, self._arroy_quantized_db()) {
                     let reader = reader?;
                     let documents = reader.item_ids();
@@ -769,20 +921,15 @@ impl VectorStore {
                     stats.number_of_embeddings += documents.len();
                 }
             }
-        } else if self.quantized {
-            for reader in self._hannoy_readers(rtxn, self._hannoy_quantized_db()) {
-                let reader = reader?;
-                let documents = reader.item_ids();
-                stats.documents |= documents;
-                stats.number_of_embeddings += documents.len();
-            }
         } else {
-            for reader in self._hannoy_readers(rtxn, self._hannoy_angular_db()) {
-                let reader = reader?;
-                let documents = reader.item_ids();
-                stats.documents |= documents;
-                stats.number_of_embeddings += documents.len();
-            }
+            with_hannoy_db!(self, |db| {
+                for reader in self._hannoy_readers(rtxn, db) {
+                    let reader = reader?;
+                    let documents = reader.item_ids();
+                    stats.documents |= documents;
+                    stats.number_of_embeddings += documents.len();
+                }
+            })
         }
 
         Ok(())
@@ -1132,23 +1279,24 @@ impl VectorStore {
         Ok(results)
     }
 
-    /// Searches the binary-quantized stores, and rescores the results with the
-    /// exact cosine distance when every store kept the full-precision vectors.
+    /// Searches the quantized stores, and rescores the results with the exact
+    /// cosine distance when every store kept the full-precision vectors.
     ///
-    /// The quantized search fetches [`RESCORE_OVERSAMPLING`] times more neighbours
-    /// than asked: the Hamming distance finds the right region of the graph but
-    /// orders its neighbours coarsely, and the cosine distance on the originals
-    /// picks the best `limit` among them. The returned distances are then cosine
-    /// distances, as with a non-quantized embedder.
-    fn _hannoy_quantized_nns_by_vector(
+    /// The quantized search fetches more neighbours than asked, by the factor
+    /// set with [`VectorStore::with_oversampling`]: the quantized distance finds
+    /// the right region of the graph but orders its neighbours coarsely, and the
+    /// cosine distance on the originals picks the best `limit` among them. The
+    /// returned distances are then cosine distances, as with a non-quantized
+    /// embedder.
+    fn _hannoy_quantized_nns_by_vector<D: hannoy::Distance>(
         &self,
         rtxn: &RoTxn,
+        db: hannoy::Database<'static, D>,
         vector: &[f32],
         limit: usize,
         filter: Option<&RoaringBitmap>,
         deadline: &Deadline,
     ) -> Result<Vec<(ItemId, f32)>, hannoy::Error> {
-        let db = self._hannoy_quantized_db();
         let mut readers = Vec::new();
         for reader in self._hannoy_readers(rtxn, db) {
             readers.push(reader?);
@@ -1161,7 +1309,8 @@ impl VectorStore {
             return self._hannoy_nns_by_vector(rtxn, db, vector, limit, filter, deadline);
         }
 
-        let fetched = limit.saturating_mul(RESCORE_OVERSAMPLING);
+        // The cast saturates, and the oversampling is at least 1.
+        let fetched = ((limit as f64 * self.oversampling as f64).ceil() as usize).max(limit);
         let mut candidates = Vec::with_capacity(readers.len());
         for reader in &readers {
             let mut searcher = reader.nns(fetched);
@@ -1217,6 +1366,10 @@ impl VectorStore {
     }
 
     fn _hannoy_quantized_db(&self) -> hannoy::Database<'static, Hamming> {
+        self.database.remap_data_type()
+    }
+
+    fn _hannoy_scalar_db(&self) -> hannoy::Database<'static, ScalarQuantizedCosine> {
         self.database.remap_data_type()
     }
 

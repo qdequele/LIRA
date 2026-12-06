@@ -151,15 +151,15 @@ pub fn build_vectors(
     let mut rng = rand::rngs::StdRng::seed_from_u64(seed);
     for (_index, (embedder_name, _embedder, writer, dimensions)) in vector_stores {
         let dimensions = *dimensions;
-        let is_being_quantized = embeder_actions
-            .and_then(|actions| actions.get(*embedder_name).map(|action| action.is_being_quantized))
-            .unwrap_or(false);
+        let quantize_to = embeder_actions
+            .and_then(|actions| actions.get(*embedder_name))
+            .and_then(|action| action.quantize_to);
         writer.build_and_quantize(
             wtxn,
             progress.clone(),
             &mut rng,
             dimensions,
-            is_being_quantized,
+            quantize_to,
             vector_memory,
             must_stop_processing,
         )?;

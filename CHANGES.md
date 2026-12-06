@@ -278,7 +278,7 @@ Hybrid queries (`hybrid` mode, nDCG@10):
 
 - **Storage**: the originals cost 32 bits per dimension, about 33 times the 1-bit vectors (3 KB per vector at 768 dimensions). The disk size of a real index is not measured.
 - **Search cost**: each search fetches 3 times more neighbours and reads their originals. Search latency on a real index is not measured.
-- The oversampling factor is fixed at 3; it is not a setting or a search parameter.
+- The oversampling factor is fixed at 3; it is not a setting or a search parameter. (Entry 7 makes it a setting.)
 - An embedder that is already quantized cannot turn rescoring on: its full-precision vectors were discarded. It needs a new embedder and new vectors.
 - If a store has originals for some items but not all, the search falls back to the Hamming order for that query rather than mix the two kinds of scores. This should not happen with the setting's rules, but it is not prevented at the storage level.
 - Only the hannoy backend rescores. An index still on arroy ignores the setting.
@@ -334,3 +334,62 @@ Each of the 27 crates compiles when selected alone, with `cargo check --tests -p
 - The `latest` git tag workflow does not wait for the suite.
 - The lists of top-level paths in the script are kept by hand.
 - The benchmark, fuzzer, OpenAPI and SDK workflows are not changed.
+
+## 7. One `quantization` setting, scalar quantization and a rescoring oversampling setting
+
+Status: not merged yet.
+
+### What
+
+- A new embedder setting, `quantization` (LIRA only), with three values:
+    - `none`: full precision, 32 bits per dimension.
+    - `binary`: 1 bit per dimension. The same as `binaryQuantized: true`, which keeps working.
+    - `scalar`: 8 bits per dimension, new.
+- A new embedder setting, `oversampling` (LIRA only): how many neighbours a rescored search fetches for each result it returns. It was fixed at 3 (entry 5); it is now a number between 1 and 100, 3 by default, and can be changed at any time.
+- `rescore` (entry 5) works with both quantizations.
+- hannoy (vendored) has a new vector codec, `Scalar`, and a new distance, `ScalarQuantizedCosine`:
+    - Each vector is quantized on its own. Its largest magnitude maps to 127, and every other value is rounded on the same linear scale to a signed byte.
+    - The scale is stored as an `f32` in front of the bytes, so `retrieveVectors` returns approximate values, not the bytes.
+    - The distance is the cosine of the bytes. The cosine ignores the length of a vector, so two vectors with different scales compare without their scales.
+    - The query vector is quantized the same way before the search.
+- milli's `VectorStore` takes a `Quantization` in place of the `quantized` boolean, and picks the hannoy database type from it.
+- The rules of the settings:
+    - `quantization` and `binaryQuantized` can be sent together when they agree. When they disagree the update fails with `invalid_settings_embedders`.
+    - An embedder that is quantized keeps its quantization: `binary` to `scalar`, `scalar` to `binary` and either one to `none` fail, as disabling `binaryQuantized` already did.
+    - `rescore` must be set before or together with the quantization, whichever it is.
+- The settings route returns `quantization` when it was sent or when it is `scalar`. An embedder set with `binaryQuantized` alone is returned as before.
+- The stored embedder configuration gains two optional fields (`quantization`, `oversampling`). A configuration written before this change reads the same, so there is no migration.
+
+### Why
+
+Taken from Qdrant, which offers scalar, binary and product quantization under one `quantization_config`, with `rescore` and `oversampling` as parameters.
+
+- Binary quantization divides the vector size by 32 but loses between 0.08 and 0.19 nDCG@10 without rescoring (entry 5). Scalar quantization is the middle point: a quarter of the size, with a distance that stays close to the cosine.
+- Entry 5 measured that recall keeps rising with oversampling, so the factor should not be fixed.
+- One setting with named values has room for the quantizations that are not built yet. A boolean per quantization does not.
+
+### Result
+
+Recall on synthetic vectors only, on a release build on macOS (2026-12-06), with hannoy's `measure_scalar_recall` test (`cargo test --release -p hannoy measure_scalar_recall -- --ignored --nocapture`): 20,000 vectors of 256 dimensions drawn from 64 Gaussian clusters, 200 queries from the same distribution, recall@10 against exact cosine search, `ef_search` 100, one thread, one run.
+
+| Distance | Recall@10 | Time per query |
+|---|---|---|
+| Cosine (`f32`) | 1.000 | 302 µs |
+| ScalarQuantizedCosine (one byte per dimension) | 0.983 | 176 µs |
+
+- Without rescoring, the scalar search loses 0.017 recall@10 on this data. Binary quantization without rescoring had 0.162 on vectors drawn the same way (entry 5).
+- The scalar search took 0.58 times the time of the `f32` search. This is one run on a machine that was not idle.
+
+**Relevance on real embeddings (IRBench), disk size and indexing time are not measured yet.**
+
+### Limits
+
+- Scalar quantization needs the hannoy backend. An index that still uses arroy refuses it.
+- The scale is per vector and comes from the largest magnitude. One outlier dimension costs precision on all the others. Qdrant clips at a quantile of the whole collection, which a distance without state cannot do in hannoy.
+- Only the cosine distance exists for the scalar codec, like every non-quantized embedder in LIRA.
+- A scalar vector takes 4 more bytes than its dimensions, for the scale. The search does not read them.
+- The dot product of the bytes relies on the compiler to vectorize it. There is no hand-written SIMD, unlike for the `f32` distances.
+- Oversampling is a setting of the embedder, not a search parameter.
+- "Similar documents" still does not rescore (entry 5).
+- Dump export and import with the two new settings are not tested.
+- Not built: Qdrant's 1.5-bit and 2-bit binary quantization, its asymmetric search (a full-precision query against quantized vectors) and product quantization. The 1.5-bit, 2-bit and product ones need a distance that reads state trained on the collection.

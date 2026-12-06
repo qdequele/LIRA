@@ -112,6 +112,7 @@ pub use writer::{HannoyBuilder, Writer};
 pub mod internals {
     pub use crate::distance::{
         NodeHeaderBinaryQuantizedCosine, NodeHeaderCosine, NodeHeaderEuclidean,
+        NodeHeaderScalarQuantizedCosine,
     };
     pub use crate::key::KeyCodec;
     pub use crate::node::{Item, NodeCodec};
@@ -122,7 +123,7 @@ pub mod internals {
 pub mod distances {
     pub use crate::distance::{
         BinaryQuantizedCosine, BinaryQuantizedEuclidean, BinaryQuantizedManhattan, Cosine,
-        Euclidean, Hamming, Manhattan,
+        Euclidean, Hamming, Manhattan, ScalarQuantizedCosine,
     };
 }
 

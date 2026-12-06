@@ -170,7 +170,7 @@ where
 
                 let dimensions = runtime.embedder.dimensions();
                 let writer =
-                    VectorStore::new(backend, vector_arroy, embedder_index, runtime.is_quantized)
+                    VectorStore::new(backend, vector_arroy, embedder_index, runtime.quantization)
                         .with_rescore(runtime.rescore);
 
                 Ok((

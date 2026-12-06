@@ -24,7 +24,7 @@ use meilisearch_types::milli::progress::Progress;
 use meilisearch_types::milli::score_details::{ScoreDetails, ScoringStrategy};
 use meilisearch_types::milli::search::steps::{FacetDistributionStep, RetrieveIndexDataStep};
 use meilisearch_types::milli::vector::parsed_vectors::ExplicitVectors;
-use meilisearch_types::milli::vector::Embedder;
+use meilisearch_types::milli::vector::{Embedder, SearchQuantization};
 use meilisearch_types::milli::{
     filtered_matching_patterns, filtered_universe, make_document, AttributePatterns,
     AttributeState, Deadline, DocumentId, Error, FacetValueHit, IndexFilter, InternalError,
@@ -669,8 +669,17 @@ pub struct HybridQuery {
 #[derive(Clone)]
 pub enum SearchKind {
     KeywordOnly,
-    SemanticOnly { embedder_name: String, embedder: Arc<Embedder>, quantized: bool },
-    Hybrid { embedder_name: String, embedder: Arc<Embedder>, quantized: bool, semantic_ratio: f32 },
+    SemanticOnly {
+        embedder_name: String,
+        embedder: Arc<Embedder>,
+        quantized: SearchQuantization,
+    },
+    Hybrid {
+        embedder_name: String,
+        embedder: Arc<Embedder>,
+        quantized: SearchQuantization,
+        semantic_ratio: f32,
+    },
 }
 
 impl SearchKind {
@@ -718,7 +727,7 @@ impl SearchKind {
         embedder_name: &str,
         vector_len: Option<usize>,
         route: Route,
-    ) -> Result<(String, Arc<Embedder>, bool), ResponseError> {
+    ) -> Result<(String, Arc<Embedder>, SearchQuantization), ResponseError> {
         let rtxn = index.read_txn()?;
         let embedder_configs = index.embedding_configs().embedding_configs(&rtxn)?;
         let embedders = index_scheduler.embedders(index_uid, embedder_configs)?;
@@ -733,7 +742,7 @@ impl SearchKind {
                     milli::UserError::InvalidSimilarEmbedder(embedder_name.to_owned())
                 }
             })
-            .map(|runtime| (runtime.embedder.clone(), runtime.is_quantized))
+            .map(|runtime| (runtime.embedder.clone(), runtime.search_quantization()))
             .map_err(milli::Error::from)?;
 
         if let Some(vector_len) = vector_len {

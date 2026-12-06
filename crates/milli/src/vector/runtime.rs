@@ -4,6 +4,7 @@ use std::sync::Arc;
 use super::Embedder;
 use crate::prompt::Prompt;
 use crate::vector::json_template::JsonTemplate;
+use crate::vector::{Quantization, SearchQuantization};
 
 /// Map of runtime embedder data.
 #[derive(Clone, Default)]
@@ -13,9 +14,11 @@ pub struct RuntimeEmbedder {
     pub embedder: Arc<Embedder>,
     pub document_template: Prompt,
     fragments: Vec<RuntimeFragment>,
-    pub is_quantized: bool,
-    /// Whether the binary-quantized stores keep the full-precision vectors.
+    pub quantization: Quantization,
+    /// Whether the quantized stores keep the full-precision vectors.
     pub rescore: bool,
+    /// How many neighbours a rescored search fetches for each result it returns.
+    pub oversampling: Option<f32>,
 }
 
 impl RuntimeEmbedder {
@@ -23,10 +26,27 @@ impl RuntimeEmbedder {
         embedder: Arc<Embedder>,
         document_template: Prompt,
         mut fragments: Vec<RuntimeFragment>,
-        is_quantized: bool,
+        quantization: Quantization,
     ) -> Self {
         fragments.sort_unstable_by(|left, right| left.name.cmp(&right.name));
-        Self { embedder, document_template, fragments, is_quantized, rescore: false }
+        Self {
+            embedder,
+            document_template,
+            fragments,
+            quantization,
+            rescore: false,
+            oversampling: None,
+        }
+    }
+
+    pub fn with_oversampling(mut self, oversampling: Option<f32>) -> Self {
+        self.oversampling = oversampling;
+        self
+    }
+
+    /// What a search needs to know about how this embedder stores its vectors.
+    pub fn search_quantization(&self) -> SearchQuantization {
+        SearchQuantization { quantization: self.quantization, oversampling: self.oversampling }
     }
 
     pub fn with_rescore(mut self, rescore: bool) -> Self {

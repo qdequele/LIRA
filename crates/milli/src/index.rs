@@ -2381,7 +2381,7 @@ impl Index {
                 backend,
                 self.vector_store,
                 embedder_info.embedder_id,
-                config.config.quantized(),
+                config.config.quantization(),
             );
             let embeddings = reader.item_vectors(rtxn, docid)?;
             let regenerate = embedder_info.embedding_status.must_regenerate(docid);
@@ -2409,7 +2409,7 @@ impl Index {
                 backend,
                 self.vector_store,
                 embedder_id,
-                config.config.quantized(),
+                config.config.quantization(),
             );
             reader.aggregate_stats(rtxn, &mut stats)?;
         }

@@ -24,7 +24,7 @@ impl UpgradeIndex for FixVectorStoreConfig {
                 backend,
                 index.vector_store,
                 embedder_info.embedder_id,
-                config.config.quantized(),
+                config.config.quantization(),
             );
 
             let detected = vector_store.clean_stores(wtxn)?;

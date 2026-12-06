@@ -5,7 +5,7 @@ use roaring::RoaringBitmap;
 use crate::progress::Progress;
 use crate::score_details::{self, ScoreDetails};
 use crate::search::facet::IndexFilter;
-use crate::vector::{Embedder, VectorStore};
+use crate::vector::{Embedder, SearchQuantization, VectorStore};
 use crate::{filtered_universe, DocumentId, FieldsIdsMap, Index, Result, SearchResult};
 
 pub struct Similar<'a> {
@@ -20,7 +20,7 @@ pub struct Similar<'a> {
     embedder_name: String,
     embedder: Arc<Embedder>,
     ranking_score_threshold: Option<f64>,
-    quantized: bool,
+    quantized: SearchQuantization,
     progress: &'a Progress,
 }
 
@@ -35,7 +35,7 @@ impl<'a> Similar<'a> {
         fields_ids_map: &'a FieldsIdsMap,
         embedder_name: String,
         embedder: Arc<Embedder>,
-        quantized: bool,
+        quantized: SearchQuantization,
         progress: &'a Progress,
     ) -> Self {
         Self {
@@ -89,8 +89,12 @@ impl<'a> Similar<'a> {
 
         let backend = self.index.get_vector_store(self.rtxn)?.unwrap_or_default();
 
-        let reader =
-            VectorStore::new(backend, self.index.vector_store, embedder_index, self.quantized);
+        let reader = VectorStore::new(
+            backend,
+            self.index.vector_store,
+            embedder_index,
+            self.quantized.quantization,
+        );
         let results = reader.nns_by_item(
             self.rtxn,
             self.id,

@@ -27,7 +27,7 @@ use crate::search::new::{
     resolve_negative_words, ExtractedTokens, QueryGraph,
 };
 use crate::search::steps::RetrieveIndexDataStep;
-use crate::vector::{Embedder, Embedding};
+use crate::vector::{Embedder, Embedding, SearchQuantization};
 use crate::{
     execute_search, filtered_universe, AscDesc, Deadline, DefaultSearchLogger, DocumentId, Error,
     FieldsIdsMap, Index, Position, Result, SearchContext, UserError,
@@ -52,7 +52,7 @@ pub struct SemanticSearch {
     media: Option<serde_json::Value>,
     embedder_name: String,
     embedder: Arc<Embedder>,
-    quantized: bool,
+    quantized: SearchQuantization,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -222,7 +222,7 @@ impl<'a> Search<'a> {
         &mut self,
         embedder_name: String,
         embedder: Arc<Embedder>,
-        quantized: bool,
+        quantized: SearchQuantization,
         vector: Option<Embedding>,
         media: Option<serde_json::Value>,
     ) -> &mut Search<'a> {

@@ -17,6 +17,7 @@ use crate::{Database, Distance, MetadataCodec, NodeCodec, NodeMode, Reader, Writ
 mod fuzz;
 mod reader;
 mod rescore;
+mod scalar;
 mod writer;
 
 fn env_logger_init() {

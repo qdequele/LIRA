@@ -9,7 +9,7 @@ use super::ranking_rules::{RankingRule, RankingRuleOutput, RankingRuleQueryTrait
 use super::VectorStoreStats;
 use crate::score_details::{self, ScoreDetails};
 use crate::search::new::ranking_rules::RankingRuleId;
-use crate::vector::{DistributionShift, Embedder, VectorStore};
+use crate::vector::{DistributionShift, Embedder, SearchQuantization, VectorStore};
 use crate::{Deadline, DocumentId, Result, SearchContext, SearchLogger};
 
 pub struct VectorSort<Q: RankingRuleQueryTrait> {
@@ -24,7 +24,7 @@ pub struct VectorSort<Q: RankingRuleQueryTrait> {
     limit: usize,
     distribution_shift: Option<DistributionShift>,
     embedder_index: u8,
-    quantized: bool,
+    quantized: SearchQuantization,
 }
 
 impl<Q: RankingRuleQueryTrait> VectorSort<Q> {
@@ -35,7 +35,7 @@ impl<Q: RankingRuleQueryTrait> VectorSort<Q> {
         limit: usize,
         embedder_name: &str,
         embedder: &Embedder,
-        quantized: bool,
+        quantized: SearchQuantization,
     ) -> Result<Self> {
         let embedder_index = ctx
             .index
@@ -65,8 +65,13 @@ impl<Q: RankingRuleQueryTrait> VectorSort<Q> {
         let backend = ctx.index.get_vector_store(ctx.txn)?.unwrap_or_default();
 
         let before = Instant::now();
-        let reader =
-            VectorStore::new(backend, ctx.index.vector_store, self.embedder_index, self.quantized);
+        let reader = VectorStore::new(
+            backend,
+            ctx.index.vector_store,
+            self.embedder_index,
+            self.quantized.quantization,
+        )
+        .with_oversampling(self.quantized.oversampling);
         let results =
             reader.nns_by_vector(ctx.txn, target, self.limit, Some(vector_candidates), deadline)?;
         let total_results = results.len();

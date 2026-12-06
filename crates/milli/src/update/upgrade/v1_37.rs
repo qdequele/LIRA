@@ -25,9 +25,13 @@ impl UpgradeIndex for ConvertArroyToHannoy {
         for config in &mut configs {
             let embedder_info = embedders.embedder_info(wtxn, &config.name)?.unwrap();
 
-            let quantized = config.config.quantized();
-            let vector_store =
-                VectorStore::new(backend, index.vector_store, embedder_info.embedder_id, quantized);
+            let quantized = config.config.quantized.unwrap_or_default();
+            let vector_store = VectorStore::new(
+                backend,
+                index.vector_store,
+                embedder_info.embedder_id,
+                config.config.quantization(),
+            );
 
             // Read the dimensions to be able to know the real quantization
             // parameter, it corresponds to the quantization of the first store.
@@ -42,7 +46,7 @@ impl UpgradeIndex for ConvertArroyToHannoy {
                             backend,
                             index.vector_store,
                             embedder_info.embedder_id,
-                            config.config.quantized(),
+                            config.config.quantization(),
                         )
                     }
                     otherwise => return Err(otherwise.into()),

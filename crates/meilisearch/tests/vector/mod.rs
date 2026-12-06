@@ -5,6 +5,7 @@ mod huggingface;
 mod ollama;
 mod openai;
 pub mod rest;
+mod scalar_quantized;
 mod settings;
 
 use std::str::FromStr;

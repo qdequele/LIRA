@@ -493,7 +493,7 @@ where
         // we should insert it in `dimension`
         let backend = self.index.get_vector_store(self.wtxn)?.unwrap_or_default();
         for (name, action) in settings_diff.embedding_config_updates.iter() {
-            let must_rebuild = action.is_being_quantized || action.remove_fragments().is_some();
+            let must_rebuild = action.is_being_quantized() || action.remove_fragments().is_some();
             if must_rebuild && !dimension.contains_key(name.as_str()) {
                 let Some(runtime_embedder) = settings_diff.new.runtime_embedders.get(name) else {
                     continue;
@@ -519,8 +519,9 @@ where
                 .old
                 .runtime_embedders
                 .get(&embedder_name)
-                .is_some_and(|conf| conf.is_quantized);
-            let is_quantizing = embedder_config.is_some_and(|action| action.is_being_quantized);
+                .map(|conf| conf.quantization)
+                .unwrap_or_default();
+            let quantize_to = embedder_config.and_then(|action| action.quantize_to);
             let rescore = settings_diff
                 .new
                 .runtime_embedders
@@ -537,7 +538,7 @@ where
                     Progress::quiet(),
                     &mut rng,
                     dimension,
-                    is_quantizing,
+                    quantize_to,
                     self.indexer_config.max_memory(),
                     cancel,
                 )?;

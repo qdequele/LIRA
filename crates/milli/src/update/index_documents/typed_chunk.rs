@@ -705,11 +705,11 @@ pub(crate) fn write_typed_chunk_into_index(
             embedders.put_embedder_info(wtxn, &embedder_name, &infos)?;
 
             let old_embedder = settings_diff.old.runtime_embedders.get(&embedder_name);
-            let binary_quantized = old_embedder.is_some_and(|conf| conf.is_quantized);
+            let quantization = old_embedder.map(|conf| conf.quantization).unwrap_or_default();
             let rescore = old_embedder.is_some_and(|conf| conf.rescore);
             // FIXME: allow customizing distance
             let writer =
-                VectorStore::new(backend, index.vector_store, infos.embedder_id, binary_quantized)
+                VectorStore::new(backend, index.vector_store, infos.embedder_id, quantization)
                     .with_rescore(rescore);
 
             // remove vectors for docids we want them removed

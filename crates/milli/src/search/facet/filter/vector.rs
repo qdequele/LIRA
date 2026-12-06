@@ -102,7 +102,7 @@ fn evaluate_inner(
         backend,
         index.vector_store,
         embedder_info.embedder_id,
-        embedding_config.config.quantized(),
+        embedding_config.config.quantization(),
     );
 
     let docids = match filter {

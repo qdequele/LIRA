@@ -125,7 +125,7 @@ impl<'t> VectorDocumentFromDb<'t> {
             backend,
             self.index.vector_store,
             embedder_id,
-            config.config.quantized(),
+            config.config.quantization(),
         );
         let vectors = reader.item_vectors(self.rtxn, self.docid)?;
 

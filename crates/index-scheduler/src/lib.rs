@@ -1344,10 +1344,19 @@ impl IndexScheduler {
             .map(
                 |IndexEmbeddingConfig {
                      name,
-                     config: EmbeddingConfig { embedder_options, prompt, quantized, rescore },
+                     config,
                      fragments,
                  }|
                  -> Result<(String, Arc<RuntimeEmbedder>)> {
+                    let quantization = config.quantization();
+                    let EmbeddingConfig {
+                        embedder_options,
+                        prompt,
+                        quantized: _,
+                        rescore,
+                        quantization: _,
+                        oversampling,
+                    } = config;
                     let document_template = prompt
                         .try_into()
                         .map_err(meilisearch_types::milli::Error::from)
@@ -1371,9 +1380,10 @@ impl IndexScheduler {
                                     embedder.clone(),
                                     document_template,
                                     fragments,
-                                    quantized.unwrap_or_default(),
+                                    quantization,
                                 )
-                                .with_rescore(rescore.unwrap_or_default()),
+                                .with_rescore(rescore.unwrap_or_default())
+                                .with_oversampling(oversampling),
                             );
 
                             return Ok((name, runtime));
@@ -1400,9 +1410,10 @@ impl IndexScheduler {
                             embedder.clone(),
                             document_template,
                             fragments,
-                            quantized.unwrap_or_default(),
+                            quantization,
                         )
-                        .with_rescore(rescore.unwrap_or_default()),
+                        .with_rescore(rescore.unwrap_or_default())
+                        .with_oversampling(oversampling),
                     );
 
                     Ok((name, runtime))

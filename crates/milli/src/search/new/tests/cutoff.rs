@@ -583,7 +583,7 @@ fn degraded_search_and_score_details_vector() {
         .unwrap(),
     );
 
-    search.semantic("default".into(), embedder, false, Some(vec![1., -1.]), None);
+    search.semantic("default".into(), embedder, Default::default(), Some(vec![1., -1.]), None);
 
     search.limit(4);
     search.scoring_strategy(ScoringStrategy::Detailed);
