@@ -9,14 +9,14 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-actix-web = { version = "4.14.1", default-features = false, features = [
+actix-web = { version = "4.21.0", default-features = false, features = [
     "macros",
     "compress-brotli",
     "compress-gzip",
     "cookies",
     "rustls-0_23",
 ] }
-utoipa = { version = "5.5.0", features = [
+utoipa = { version = "6.0.0", features = [
     "actix_extras",
     "macros",
     "non_strict_integers",
@@ -25,7 +25,7 @@ utoipa = { version = "5.5.0", features = [
     "time",
     "openapi_extensions",
 ] }
-serde_json = { version = "1.0.151", features = ["preserve_order"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
 time = { version = "0.3.55", features = ["serde-well-known", "formatting", "parsing", "macros"] }
-uuid = { version = "1.24.0", features = ["serde", "v4", "v7"] }
+uuid = { version = "1.29.3", features = ["serde", "v4", "v7"] }
 routes-macros = { path = "../routes-macros" }

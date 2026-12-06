@@ -131,11 +131,16 @@ impl<'index> DocumentChanges<'index> for UpdateByFunctionChanges<'index> {
                 DocumentIdentifiers::create(docid, doc_alloc.alloc_str(&document_id)),
             ))),
             None => unreachable!("missing doc variable from the Rhai scope"),
-            Some(new_document) => match new_document.try_cast() {
+            Some(new_document) => match new_document.try_cast::<rhai::Map>() {
                 Some(new_rhai_document) => {
                     let mut buffer = bumpalo::collections::Vec::new_in(doc_alloc);
-                    serde_json::to_writer(&mut buffer, &new_rhai_document)
-                        .map_err(InternalError::SerdeJson)?;
+                    // Serialize the entries rather than the map: rhai's key type is
+                    // only `Serialize` with some of rhai's string backends.
+                    serde::Serializer::collect_map(
+                        &mut serde_json::Serializer::new(&mut buffer),
+                        new_rhai_document.iter().map(|(key, value)| (key.as_str(), value)),
+                    )
+                    .map_err(InternalError::SerdeJson)?;
                     let raw_new_doc = serde_json::from_slice(buffer.into_bump_slice())
                         .map_err(InternalError::SerdeJson)?;
 

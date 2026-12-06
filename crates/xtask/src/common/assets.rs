@@ -153,7 +153,7 @@ fn check_sha256(name: &str, asset: &Asset, mut file: std::fs::File) -> anyhow::R
     let mut file_hash = sha2::Sha256::new();
     file_hash.update(&bytes);
     let file_hash = file_hash.finalize();
-    let file_hash = format!("{:x}", file_hash);
+    let file_hash: String = file_hash.iter().map(|byte| format!("{byte:02x}")).collect();
     tracing::debug!(hash = file_hash, "hashed local file");
 
     Ok(match &asset.sha256 {

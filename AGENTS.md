@@ -23,7 +23,7 @@ What the fork changed (commits after `94a613c79`, the last upstream merge):
 
 ## Commands
 
-The toolchain is pinned by `rust-toolchain.toml` (1.100.0).
+The toolchain is pinned by `rust-toolchain.toml` (1.100.1).
 
 ```bash
 cargo run --release                      # run the server (http://localhost:7700)

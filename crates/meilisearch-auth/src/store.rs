@@ -6,7 +6,7 @@ use std::result::Result as StdResult;
 use std::str;
 use std::str::FromStr;
 
-use hmac::{Hmac, Mac};
+use hmac::{Hmac, KeyInit, Mac};
 use meilisearch_types::index_uid_pattern::IndexUidPattern;
 use meilisearch_types::keys::KeyId;
 use meilisearch_types::milli::zerodb_typed;
@@ -373,7 +373,7 @@ pub fn generate_key_as_hexa(uid: Uuid, master_key: &[u8]) -> String {
     mac.update(uid.as_bytes());
 
     let result = mac.finalize();
-    format!("{:x}", result.into_bytes())
+    hex::encode(result.into_bytes())
 }
 
 /// Verifies if an encoded API key matches the expected HMAC for the given uid.

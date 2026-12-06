@@ -754,7 +754,12 @@ impl Opt {
 
     pub fn get_ssl_config(&self) -> anyhow::Result<Option<rustls::ServerConfig>> {
         if let (Some(cert_path), Some(key_path)) = (&self.ssl_cert_path, &self.ssl_key_path) {
-            let config = rustls::ServerConfig::builder();
+            // Name the provider: when several crypto providers are compiled in
+            // (dependencies enable ring as well as aws-lc-rs), rustls cannot pick
+            // a process default and `ServerConfig::builder()` panics.
+            let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+            let config = rustls::ServerConfig::builder_with_provider(provider.clone())
+                .with_safe_default_protocol_versions()?;
 
             let config = match &self.ssl_auth_path {
                 Some(auth_path) => {
@@ -763,8 +768,10 @@ impl Opt {
                     for root in roots {
                         client_auth_roots.add(root).unwrap();
                     }
-                    let mut client_verifier =
-                        WebPkiClientVerifier::builder(client_auth_roots.into());
+                    let mut client_verifier = WebPkiClientVerifier::builder_with_provider(
+                        client_auth_roots.into(),
+                        provider,
+                    );
                     if !self.ssl_require_auth {
                         client_verifier = client_verifier.allow_unauthenticated();
                     }
@@ -787,7 +794,7 @@ impl Opt {
             }
 
             if self.ssl_tickets {
-                config.ticketer = rustls::crypto::ring::Ticketer::new().unwrap();
+                config.ticketer = rustls::crypto::aws_lc_rs::Ticketer::new().unwrap();
             }
 
             Ok(Some(config))
@@ -1137,17 +1144,10 @@ impl MaxMemory {
 
 /// Returns the total amount of bytes available or `None` if this system isn't supported.
 fn total_memory_bytes() -> Option<u64> {
-    if sysinfo::IS_SUPPORTED_SYSTEM {
-        let mem_kind = RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram());
-        let mut system = System::new_with_specifics(mem_kind);
-        system.refresh_memory();
-        system
-            .cgroup_limits()
-            .map(|limits| limits.total_memory)
-            .or_else(|| Some(system.total_memory()))
-    } else {
-        None
-    }
+    let mem_kind = RefreshKind::nothing().with_memory(MemoryRefreshKind::nothing().with_ram());
+    let mut system = System::new_with_specifics(mem_kind).ok()?;
+    system.refresh_memory();
+    system.cgroup_limits().map(|limits| limits.total_memory).or_else(|| Some(system.total_memory()))
 }
 
 #[derive(Default, Debug, Clone, Copy, Deserialize, Serialize)]

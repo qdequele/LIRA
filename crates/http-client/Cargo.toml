@@ -9,22 +9,23 @@ readme.workspace = true
 license.workspace = true
 
 [dependencies]
-ureq = { version = "3.4.0", default-features = false, features = ["json", "gzip", "rustls"] }
-reqwest = { version = "0.12.28", features = [
+ureq = { version = "3.6.0", default-features = false, features = ["json", "gzip", "rustls"] }
+reqwest = { version = "0.13.5", features = [
     "stream",
+    "form",
     "multipart",
-    "rustls-tls-native-roots",
-    "rustls-tls",
+    "query",
+    "rustls",
     "json",
 ], default-features = false }
-hyper-util = { version = "0.1.20", features = [
+hyper-util = { version = "0.1.21", features = [
     "client",
     "client-legacy",
     "tokio",
 ] }
 tower-service = "0.3.3"
 cidr = "0.3.2"
-url = "2.5.8"
+url = "2.5.9"
 
 [dev-dependencies]
-tokio = { version = "1.53.1", features = ["full"] }
+tokio = { version = "1.54.1", features = ["full"] }

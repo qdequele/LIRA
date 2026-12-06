@@ -95,7 +95,7 @@ pub fn fill_cache(
     if let Some(rtree) = rtree {
         if ascending {
             let point = lat_lng_to_xyz(&target_point);
-            for point in rtree.nearest_neighbor_iter(&point) {
+            for point in rtree.nearest_neighbor_iter(point) {
                 if geo_candidates.contains(point.data.0) {
                     cached_sorted_docids.push_back(point.data);
                     if cached_sorted_docids.len() >= cache_size {
@@ -107,7 +107,7 @@ pub fn fill_cache(
             // in the case of the desc geo sort we look for the closest point to the opposite of the queried point
             // and we insert the points in reverse order they get reversed when emptying the cache later on
             let point = lat_lng_to_xyz(&opposite_of(target_point));
-            for point in rtree.nearest_neighbor_iter(&point) {
+            for point in rtree.nearest_neighbor_iter(point) {
                 if geo_candidates.contains(point.data.0) {
                     cached_sorted_docids.push_front(point.data);
                     if cached_sorted_docids.len() >= cache_size {

@@ -130,10 +130,11 @@ impl SegmentAnalytics {
         let instance_uid = instance_uid.unwrap_or_else(Uuid::new_v4);
         write_user_id(&opt.db_path, &instance_uid);
 
-        let client = http_client::reqwest::Client::builder()
-            .prepare(|inner| inner.connect_timeout(Duration::from_secs(10)))
-            // NO DANGER: we send requests to an owned and fixed domain
-            .danger_build_no_ip_policy();
+        // segment's HTTP client is built on reqwest 0.12, an older reqwest than
+        // the one of `http_client`, so it gets its own client.
+        // NO DANGER: we send requests to an owned and fixed domain
+        let client =
+            segment_reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build();
 
         // if reqwest throws an error we won't be able to send analytics
         if client.is_err() {
@@ -410,17 +411,20 @@ impl Segment {
     fn compute_traits(opt: &Opt, stats: Stats, features: RuntimeTogglableFeatures) -> Value {
         static FIRST_START_TIMESTAMP: LazyLock<Instant> = LazyLock::new(Instant::now);
         static SYSTEM: LazyLock<Value> = LazyLock::new(|| {
-            let disks = Disks::new_with_refreshed_list();
-            let mut sys = System::new_all();
-            sys.refresh_all();
+            let disks = Disks::new_with_refreshed_list().ok();
+            let mut sys = System::new_all().ok();
+            if let Some(sys) = &mut sys {
+                sys.refresh_all();
+            }
             let kernel_version = System::kernel_version()
+                .ok()
                 .and_then(|k| k.split_once('-').map(|(k, _)| k.to_string()));
             json!({
-                    "distribution": System::name(),
+                    "distribution": System::name().ok(),
                     "kernel_version": kernel_version,
-                    "cores": sys.cpus().len(),
-                    "ram_size": sys.total_memory(),
-                    "disk_size": disks.iter().map(|disk| disk.total_space()).max(),
+                    "cores": sys.as_ref().map_or(0, |sys| sys.cpus().len()),
+                    "ram_size": sys.as_ref().map_or(0, |sys| sys.total_memory()),
+                    "disk_size": disks.iter().flat_map(|disks| disks.iter()).map(|disk| disk.total_space()).max(),
                     "server_provider": std::env::var(MEILI_SERVER_PROVIDER).ok(),
             })
         });

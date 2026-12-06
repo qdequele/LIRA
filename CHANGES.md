@@ -69,7 +69,7 @@ Correctness only, on a debug build on macOS (2026-12-04):
 
 ## 2. Search quick wins: scoring, term derivations, match highlighting
 
-Status: not merged yet.
+Status: merged on 2026-12-05 ([#10](https://github.com/qdequele/LIRA/pull/10)).
 
 ### What
 
@@ -109,6 +109,8 @@ Measured on 2026-12-05 on a MacBook (arm64, 12 cores), TREC-COVID (171,331 docum
 
 ## 3. One tokenization for the word and proximity databases
 
+Status: merged on 2026-12-05 ([#13](https://github.com/qdequele/LIRA/pull/13)).
+
 ### What
 
 - The indexer tokenized every document twice: once to fill the word databases, once to fill the word pair proximities. A new extractor, `WordsAndProximityExtractor`, tokenizes each document once and fills both sets of caches.
@@ -146,6 +148,8 @@ Measured on 2026-12-05, on a 12-core Apple Silicon laptop that ran other work at
 - Document updates and deletions are covered by milli's tests but their speed is not measured.
 
 ## 4. `byPosition` proximity precision: word proximity without the pair database
+
+Status: merged on 2026-12-05 ([#14](https://github.com/qdequele/LIRA/pull/14)).
 
 ### What
 
@@ -202,7 +206,7 @@ CQADupStack (89,008 documents), one round:
 
 ## 5. Rescoring binary-quantized vector search with full-precision vectors
 
-Status: proposed in [#12](https://github.com/qdequele/LIRA/pull/12), not merged.
+Status: merged on 2026-12-05 ([#12](https://github.com/qdequele/LIRA/pull/12)).
 
 ### What
 
@@ -336,6 +340,8 @@ Each of the 27 crates compiles when selected alone, with `cargo check --tests -p
 
 ## 7. Prefix databases: correct after deletions, updated from the changed words on additions
 
+Status: merged on 2026-12-06 ([#16](https://github.com/qdequele/LIRA/pull/16)).
+
 ### What
 
 - **Bug fix.** When a batch removed the last document of a word, the indexer deleted the entries of every stored prefix of that word, and of every stored prefix that starts with it, and did not compute them again. A prefix search then missed the documents of the other words with that prefix until a later batch wrote one of these words. Now the prefixes of a deleted word are computed again from the word database, and an entry is deleted only when its prefix leaves the list of stored prefixes, by its exact key (`crates/milli/src/update/new/words_prefix_docids.rs`).
@@ -376,7 +382,7 @@ Measured on 2026-12-06, on a 12-core Apple Silicon laptop that ran other work at
 
 ## 8. The legacy indexer is removed
 
-Status: not merged yet.
+Status: merged on 2026-12-06 ([#21](https://github.com/qdequele/LIRA/pull/21)).
 
 ### What
 

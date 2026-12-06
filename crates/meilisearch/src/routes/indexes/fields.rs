@@ -254,7 +254,7 @@ pub struct ListFieldsFilter {
     )),
     request_body = ListFields,
     responses(
-        (status = 200, body = PaginationView<Field<'static>>, content_type = "application/json", example = json!({
+        (status = 200, description = "Returns the fields of the index with pagination metadata.", body = PaginationView<Field<'static>>, content_type = "application/json", example = json!({
             "results": [
                 {
                     "name": "title",
