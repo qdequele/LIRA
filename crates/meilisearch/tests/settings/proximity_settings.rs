@@ -354,14 +354,6 @@ async fn attribute_scale_default_ranking_rules() {
 /// `byPosition` computes the proximities of `byWord` at search time: the order is the same.
 #[actix_rt::test]
 async fn position_scale_search() {
-    // The legacy settings indexer refuses `byPosition`.
-    if std::env::var_os("MEILI_EXPERIMENTAL_NO_EDITION_2024_FOR_SETTINGS")
-        .map(|x| std::str::FromStr::from_str(&x.into_string().unwrap()).unwrap())
-        .unwrap_or(false)
-    {
-        return;
-    }
-
     let server = Server::new_shared();
     let by_word = server.unique_index();
     let by_position = server.unique_index();

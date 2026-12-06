@@ -195,7 +195,6 @@ CQADupStack (89,008 documents), one round:
 - **Search is 8 to 15 times slower on these datasets.** To know how close two words are in a document, the search must read the document's positions, so the cost grows with the number of documents that contain both words. The pair database is the same answer computed at indexing time. Queries with frequent words ("what is the origin of") are the slowest. Stop words reduce this; it is not measured.
 - A phrase of frequent words reads all the documents that contain all its words.
 - The indexing gain is on document imports. The speed of updates, deletions and settings changes is not measured.
-- The legacy settings indexer (`--experimental-no-edition-2024-for-settings`) does not write the positions: a settings update is refused with `invalid_settings_proximity_precision` when the precision is, or becomes, `byPosition`.
 - The positions take 2 bytes per word more than they need, for the binary search. No compression.
 - Dump export and import with `byPosition` are not tested.
 - Two datasets, one machine, and the machine was not idle. Search latency is a single pass, not a load test.
@@ -293,7 +292,7 @@ Status: not merged yet.
 
 - A first job of the test suite, `changes`, lists the files a pull request changes and maps each one to its crate. It then adds every crate that depends on a changed one, through normal, build or dev dependencies, read from `cargo metadata` (`.github/scripts/affected-crates.py`).
 - The test jobs run `cargo build` and `cargo test` with `-p` for these crates in place of `--all`. The enterprise run is dropped when no affected crate has the `enterprise` feature.
-- The Ollama and legacy indexer jobs run only when the `meilisearch` crate is affected. The declarative tests run when `meilisearch`, `xtask` or `workloads/tests/` is. Clippy, rustfmt and the release build run when any crate is.
+- The Ollama job runs only when the `meilisearch` crate is affected. The declarative tests run when `meilisearch`, `xtask` or `workloads/tests/` is. Clippy, rustfmt and the release build run when any crate is.
 - A pull request that changes no crate (documentation, benchmark workloads, other workflows) runs no test job.
 - A change to `Cargo.toml`, `Cargo.lock`, the toolchain, `clippy.toml`, the workflow or the script selects every crate. So does a path the script cannot place.
 - The whole suite runs on every pushed tag, in addition to the nightly and manual runs. That run includes the macOS, all-features and disabled-tokenization jobs, which pull requests never run. A merge to `main` starts no run.
@@ -334,3 +333,47 @@ Each of the 27 crates compiles when selected alone, with `cargo check --tests -p
 - The `latest` git tag workflow does not wait for the suite.
 - The lists of top-level paths in the script are kept by hand.
 - The benchmark, fuzzer, OpenAPI and SDK workflows are not changed.
+
+## 7. The legacy indexer is removed
+
+Status: not merged yet.
+
+### What
+
+- `crates/milli/src/update/index_documents/` is deleted: the extractors, the transform, the typed chunks and the document enrichment of the indexer that preceded `update/new/`.
+- Settings changes always go through `update/new/`. `Settings::legacy_execute`, the `--experimental-no-edition-2024-for-settings` option, its `MEILI_EXPERIMENTAL_NO_EDITION_2024_FOR_SETTINGS` variable and its analytics field are removed.
+- Code that only the legacy indexer called is removed with it: `WordPrefixDocids`, `WordPrefixIntegerDocids`, `FacetsUpdate`, `FacetsUpdateIncremental`, `UpdateIndexingStep`, the `UsingStableIndexer` progress step, some del/add and merge helpers, and milli's dependencies on `flatten-serde-json` and `json-depth-checker`.
+- The error code `unsupported_setting_for_legacy_indexer` is removed, and so is the refusal of `byPosition` with the legacy indexer.
+- What the rest of milli shared with it moved: the grenad helpers and merge functions to `update/helpers/`, the document types (`IndexDocumentsMethod`, `MissingDocumentPolicy`, `DocumentAdditionResult`, `DocumentId`) to `update/document_types.rs`, and its tests, which already ran on `update/new/`, to `update/test_documents.rs`.
+- `milli::update::request_threads` is now the pool of `update/new/`. The export task and the indexer shared two pools of the same size; they share one.
+- The CI job `test-legacy-indexer` is removed.
+
+66 files, +345 / −9,106 lines before this entry.
+
+### Why
+
+- Only settings changes could still reach the legacy indexer, and only with an opt-in option that existed as a fallback. LIRA keeps no fallback: each storage or indexing experiment had to be written twice, or refused on that path as `byPosition` and `wordPosition` were.
+- The pull request test suite ran the `meilisearch` tests one more time for it.
+
+### Result
+
+Correctness only, on a debug build on macOS (2026-12-06):
+
+| Check | Result |
+|---|---|
+| milli, unit tests | 293 pass, 3 ignored |
+| milli, `tests/` | 92 pass |
+| index-scheduler | 80 pass |
+| dump | 24 pass |
+| meilisearch, `tests/integration.rs` | 1,038 pass, 10 ignored |
+| `cargo clippy --all-targets`, with and without `enterprise` | pass |
+| `cargo build --no-default-features --all` | pass |
+
+With the `enterprise` feature, the milli and index-scheduler tests pass with the same counts; the `meilisearch` tests were not run with it. **Build time, binary size and CI time are not measured yet.**
+
+### Limits
+
+- An instance started with `--experimental-no-edition-2024-for-settings`, or with the variable set, no longer starts: the option is unknown.
+- `update/facet/incremental.rs` stays, compiled for tests only: the facet search tests build their databases with it.
+- The crates `flatten-serde-json` and `json-depth-checker` stay in the workspace; no crate depends on them.
+- The grenad sorters of `update/new/` still get 5% of the indexing memory, a share chosen when the legacy indexer needed the rest. It is not measured again.

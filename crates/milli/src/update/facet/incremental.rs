@@ -1,9 +1,5 @@
-use std::fs::File;
-use std::io::BufReader;
 use zerodb_typed::TxnRead;
 
-use grenad::Merger;
-use obkv::KvReader;
 use roaring::RoaringBitmap;
 use zerodb_typed::types::{Bytes, DecodeIgnore};
 use zerodb_typed::{BytesDecode, Error, RwTxn};
@@ -12,12 +8,8 @@ use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValue, FacetGroupValueCodec,
 };
 use crate::codec::BytesRefCodec;
-use crate::facet::FacetType;
 use crate::search::facet::get_highest_level;
-use crate::update::del_add::DelAdd;
-use crate::update::index_documents::valid_lmdb_key;
-use crate::update::MergeDeladdCboRoaringBitmaps;
-use crate::{CboRoaringBitmapCodec, Index, Result};
+use crate::Result;
 
 /// Enum used as a return value for the facet incremental indexing.
 ///
@@ -55,100 +47,8 @@ enum ModificationResult {
     Nothing,
 }
 
-/// Algorithm to incrementally insert and delete elememts into the
-/// `facet_id_(string/f64)_docids` databases.
-pub struct FacetsUpdateIncremental {
-    inner: FacetsUpdateIncrementalInner,
-    delta_data: Merger<BufReader<File>, MergeDeladdCboRoaringBitmaps>,
-}
-
-impl FacetsUpdateIncremental {
-    pub fn new(
-        index: &Index,
-        facet_type: FacetType,
-        delta_data: Merger<BufReader<File>, MergeDeladdCboRoaringBitmaps>,
-        group_size: u8,
-        min_level_size: u8,
-        max_group_size: u8,
-    ) -> Self {
-        FacetsUpdateIncremental {
-            inner: FacetsUpdateIncrementalInner {
-                db: match facet_type {
-                    FacetType::String => index
-                        .facet_id_string_docids
-                        .remap_key_type::<FacetGroupKeyCodec<BytesRefCodec>>(),
-                    FacetType::Number => index
-                        .facet_id_f64_docids
-                        .remap_key_type::<FacetGroupKeyCodec<BytesRefCodec>>(),
-                },
-                group_size,
-                max_group_size,
-                min_level_size,
-            },
-            delta_data,
-        }
-    }
-
-    #[tracing::instrument(level = "trace", skip_all, target = "indexing::facets::incremental")]
-    pub fn execute(self, wtxn: &mut RwTxn<'_>) -> crate::Result<()> {
-        let mut current_field_id = None;
-        let mut facet_level_may_be_updated = false;
-        let mut iter = self.delta_data.into_stream_merger_iter()?;
-        while let Some((key, value)) = iter.next()? {
-            if !valid_lmdb_key(key) {
-                continue;
-            }
-
-            let key = FacetGroupKeyCodec::<BytesRefCodec>::bytes_decode(key)
-                .map_err(zerodb_typed::Error::Encoding)?;
-
-            if facet_level_may_be_updated && current_field_id.is_some_and(|fid| fid != key.field_id)
-            {
-                // Only add or remove a level after making all the field modifications.
-                self.inner.add_or_delete_level(wtxn, current_field_id.unwrap())?;
-                facet_level_may_be_updated = false;
-            }
-            current_field_id = Some(key.field_id);
-
-            let value = KvReader::from_slice(value);
-            let docids_to_delete = value
-                .get(DelAdd::Deletion)
-                .map(CboRoaringBitmapCodec::bytes_decode)
-                .map(|o| o.map_err(zerodb_typed::Error::Encoding))
-                .transpose()?;
-
-            let docids_to_add = value
-                .get(DelAdd::Addition)
-                .map(CboRoaringBitmapCodec::bytes_decode)
-                .map(|o| o.map_err(zerodb_typed::Error::Encoding))
-                .transpose()?;
-
-            let level_size_changed = self.inner.modify(
-                wtxn,
-                key.field_id,
-                key.left_bound,
-                docids_to_add.as_ref(),
-                docids_to_delete.as_ref(),
-            )?;
-
-            if level_size_changed {
-                // if a node has been added or removed from the highest level,
-                // we may have to update the facet level.
-                facet_level_may_be_updated = true;
-            }
-        }
-
-        if let Some(field_id) = current_field_id {
-            if facet_level_may_be_updated {
-                self.inner.add_or_delete_level(wtxn, field_id)?;
-            }
-        }
-
-        Ok(())
-    }
-}
-
-/// Implementation of `FacetsUpdateIncremental` that is independent of milli's `Index` type
+/// Algorithm to incrementally insert and delete elements into the
+/// `facet_id_(string/f64)_docids` databases, independent of milli's `Index` type
 pub struct FacetsUpdateIncrementalInner {
     pub db: zerodb_typed::Database<FacetGroupKeyCodec<BytesRefCodec>, FacetGroupValueCodec>,
     pub group_size: u8,
@@ -667,25 +567,5 @@ impl FacetsUpdateIncrementalInner {
             self.db.put(txn, &key.as_ref(), &value)?;
         }
         Ok(())
-    }
-}
-
-impl FacetGroupKey<&[u8]> {
-    pub fn into_owned(self) -> FacetGroupKey<Vec<u8>> {
-        FacetGroupKey {
-            field_id: self.field_id,
-            level: self.level,
-            left_bound: self.left_bound.to_vec(),
-        }
-    }
-}
-
-impl FacetGroupKey<Vec<u8>> {
-    pub fn as_ref(&self) -> FacetGroupKey<&[u8]> {
-        FacetGroupKey {
-            field_id: self.field_id,
-            level: self.level,
-            left_bound: self.left_bound.as_slice(),
-        }
     }
 }
