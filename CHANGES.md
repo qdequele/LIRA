@@ -201,7 +201,91 @@ CQADupStack (89,008 documents), one round:
 - Two datasets, one machine, and the machine was not idle. Search latency is a single pass, not a load test.
 - Ideas that are not built: keep computed pairs across searches until the next commit; store the pair database only for pairs of frequent words and use the positions for the rest.
 
-## 5. Pull requests test only the crates they affect
+## 5. Rescoring binary-quantized vector search with full-precision vectors
+
+Status: proposed in [#12](https://github.com/qdequele/LIRA/pull/12), not merged.
+
+### What
+
+- A new embedder setting, `rescore` (boolean, LIRA only). When it is true and the embedder is binary quantized, the full-precision vectors are kept next to the 1-bit ones.
+- hannoy (vendored) stores them under a new key kind, `Original`, in the same database as the quantized vectors and the graph: `Writer::store_originals` keeps them on insert, `Writer::prepare_changing_distance` keeps them when an existing embedder is quantized, and deleting or clearing an item removes them. `Reader::rescore` recomputes the distance of a list of candidates on the originals, and `Reader::has_originals` tells whether a store has any.
+- A vector search on a quantized embedder whose stores have originals fetches 3 times more neighbours by Hamming distance, rescores them with the cosine distance on the originals, and keeps the best `limit`. The ranking scores are then cosine scores, as for a non-quantized embedder.
+- Documents fetched with `retrieveVectors` return the full-precision vectors instead of the 0/1 ones.
+- `rescore` must be set before or together with `binaryQuantized`. Changing it on an embedder that is already quantized fails with `invalid_settings_embedders`, because the originals are already gone or already kept.
+
+### Why
+
+Taken from Qdrant: binary quantization keeps the graph small and fast to walk, but it orders close neighbours coarsely. Qdrant searches the quantized vectors with oversampling, then rescores the candidates with the original vectors, which it keeps on disk. The originals are only read for the few candidates of each search, so they can stay out of memory.
+
+### Result
+
+Recall on synthetic vectors only, on a release build on macOS (2026-12-05), with hannoy's `measure_rescoring_recall` test (`cargo test --release -p hannoy measure_rescoring_recall -- --ignored --nocapture`): 20,000 vectors of 256 dimensions drawn from 64 Gaussian clusters, 200 queries from the same distribution, recall@10 against exact cosine search, one thread.
+
+| Oversampling | Hamming only | Rescored | Time per query |
+|---|---|---|---|
+| 1× | 0.162 | 0.162 | 267 µs |
+| 2× | 0.162 | 0.262 | 361 µs |
+| **3× (the default)** | 0.162 | **0.343** | 492 µs |
+| 4× | 0.162 | 0.409 | 797 µs |
+| 8× | 0.162 | 0.617 | 2.19 ms |
+
+- At the default 3×, rescoring doubles recall@10 on this data, for about 1.8 times the search time.
+- Recall keeps rising with oversampling, so 3× is a starting point, not a measured optimum.
+- The time per query includes the search's larger `ef` (10 times the neighbours fetched), so it overstates what the rescoring itself costs.
+
+In the HTTP tests, three documents with the same binary quantization all score 1.0 without rescoring, with the exact match ranked last; with rescoring they rank by cosine, with cosine scores.
+
+Relevance on real embeddings, with [IRBench](https://github.com/meilisearch/irbench) (2026-12-05):
+
+- **Setup**:
+  - Every scenario uses its bge-small-en-v1.5 vectors (384 dimensions).
+  - The engine is a Docker image built from this branch, run on the `local` hardware profile (macOS, Docker).
+  - Each variant is the scenario's `tuned` track plus one embedder setting:
+    - `float`: no quantization.
+    - `bq`: `binaryQuantized: true`, the behaviour before this change.
+    - `bq + rescore`: `binaryQuantized: true` and `rescore: true`.
+- **Stages**: index, relevance and score only. These runs did not measure latency or disk size.
+- **Metric**: nDCG@10 over all the scenario's queries; `n` is the number of queries.
+
+Semantic queries (`semantic` mode, nDCG@10):
+
+| Scenario | n | float | bq | bq + rescore | Loss recovered |
+|---|---|---|---|---|---|
+| ecommerce/product-search | 775 | 0.5710 | 0.4950 | 0.5701 | 99% |
+| knowledge-base/community-qa | 2591 | 0.3489 | 0.2698 | 0.3486 | 100% |
+| knowledge-base/web-questions | 993 | 0.5476 | 0.4303 | 0.5443 | 97% |
+| knowledge-base/covid-papers-abstracts | 50 | 0.7411 | 0.5549 | 0.7289 | 93% |
+| knowledge-base/covid-papers | 150 | 0.5285 | 0.3909 | 0.5274 | 99% |
+
+Hybrid queries (`hybrid` mode, nDCG@10):
+
+| Scenario | float | bq | bq + rescore |
+|---|---|---|---|
+| ecommerce/product-search | 0.6309 | 0.6094 | 0.6305 |
+| knowledge-base/community-qa | 0.3842 | 0.3304 | 0.3843 |
+| knowledge-base/web-questions | 0.5476 | 0.4042 | 0.5443 |
+| knowledge-base/covid-papers-abstracts | 0.7411 | 0.5549 | 0.7289 |
+| knowledge-base/covid-papers | 0.5285 | 0.3909 | 0.5274 |
+
+- **Loss without rescoring**: binary quantization alone loses between 0.08 and 0.19 nDCG@10 on semantic queries.
+- **With rescoring**: semantic nDCG@10 is back within 0.012 of the float vectors in every scenario, which is 93% to 100% of the loss recovered. Keyword queries are the same in all three variants.
+- **Smallest recovery**: the scenario with the least recovery, covid-papers-abstracts, has only 50 queries.
+- **Hybrid equals semantic in three scenarios**: on web-questions, covid-papers-abstracts and covid-papers, the hybrid score equals the semantic score in every variant. These runs don't show why.
+
+**Search latency and disk size on a full index are not measured yet.**
+
+### Limits
+
+- **Storage**: the originals cost 32 bits per dimension, about 33 times the 1-bit vectors (3 KB per vector at 768 dimensions). The disk size of a real index is not measured.
+- **Search cost**: each search fetches 3 times more neighbours and reads their originals. Search latency on a real index is not measured.
+- The oversampling factor is fixed at 3; it is not a setting or a search parameter.
+- An embedder that is already quantized cannot turn rescoring on: its full-precision vectors were discarded. It needs a new embedder and new vectors.
+- If a store has originals for some items but not all, the search falls back to the Hamming order for that query rather than mix the two kinds of scores. This should not happen with the setting's rules, but it is not prevented at the storage level.
+- Only the hannoy backend rescores. An index still on arroy ignores the setting.
+- Only searches by vector rescore. "Similar documents" (search by item) still uses the quantized vector of the item.
+- The distance used for rescoring is cosine, the distance of every non-quantized embedder in LIRA.
+
+## 6. Pull requests test only the crates they affect
 
 Status: not merged yet.
 

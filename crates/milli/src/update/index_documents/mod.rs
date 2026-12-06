@@ -521,10 +521,16 @@ where
                 .get(&embedder_name)
                 .is_some_and(|conf| conf.is_quantized);
             let is_quantizing = embedder_config.is_some_and(|action| action.is_being_quantized);
+            let rescore = settings_diff
+                .new
+                .runtime_embedders
+                .get(&embedder_name)
+                .is_some_and(|conf| conf.rescore);
 
             pool.install(|| -> Result<_> {
                 let mut writer =
-                    VectorStore::new(backend, vector_store, embedder_index, was_quantized);
+                    VectorStore::new(backend, vector_store, embedder_index, was_quantized)
+                        .with_rescore(rescore);
                 writer.build_and_quantize(
                     wtxn,
                     // In the settings we don't have any progress to share

@@ -14,6 +14,8 @@ pub struct RuntimeEmbedder {
     pub document_template: Prompt,
     fragments: Vec<RuntimeFragment>,
     pub is_quantized: bool,
+    /// Whether the binary-quantized stores keep the full-precision vectors.
+    pub rescore: bool,
 }
 
 impl RuntimeEmbedder {
@@ -24,7 +26,12 @@ impl RuntimeEmbedder {
         is_quantized: bool,
     ) -> Self {
         fragments.sort_unstable_by(|left, right| left.name.cmp(&right.name));
-        Self { embedder, document_template, fragments, is_quantized }
+        Self { embedder, document_template, fragments, is_quantized, rescore: false }
+    }
+
+    pub fn with_rescore(mut self, rescore: bool) -> Self {
+        self.rescore = rescore;
+        self
     }
 
     /// The runtime fragments sorted by name.
