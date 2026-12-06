@@ -11,30 +11,30 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow = "1.0.104"
-byte-unit = "5.2.5"
-bytes = "1.12.1"
-bumpalo = "3.20.3"
+anyhow = "1.0.105"
+byte-unit = "5.2.6"
+bytes = "1.12.2"
+bumpalo = "3.20.4"
 convert_case = "0.12.0"
 dump = { path = "../dump" }
 enum-iterator = "2.3.0"
 file-store = { path = "../file-store" }
-flate2 = "1.1.9"
+flate2 = "1.1.11"
 hashbrown = "0.17.2"
 http-client = { path = "../http-client" }
-indexmap = "2.14.0"
+indexmap = "2.14.2"
 meilisearch-auth = { path = "../meilisearch-auth" }
 meilisearch-types = { path = "../meilisearch-types" }
-memmap2 = "0.9.11"
+memmap2 = "0.9.12"
 page_size = "0.6.0"
 rayon = "1.12.0"
 roaring = { version = "0.12.0", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.151", features = ["preserve_order"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
-either = "1.17.0"
+either = "1.19.0"
 time = { version = "0.3.55", features = [
     "serde-well-known",
     "formatting",
@@ -42,14 +42,14 @@ time = { version = "0.3.55", features = [
     "macros",
 ] }
 tracing = "0.1.44"
-uuid = { version = "1.24.0", features = ["serde", "v4"] }
+uuid = { version = "1.29.3", features = ["serde", "v4"] }
 backoff = { version = "0.4.0", features = ["futures", "tokio"] }
 rusty-s3 = "0.12.0"
-tokio = { version = "1.53.1", features = ["full"] }
+tokio = { version = "1.54.1", features = ["full"] }
 
 [dev-dependencies]
 big_s = "1.0.2"
-crossbeam-channel = "0.5.16"
+crossbeam-channel = "0.5.17"
 # fixed version due to format breakages in v1.40
 insta = { version = "=1.39.0", features = ["json", "redactions"] }
 maplit = "1.0.2"

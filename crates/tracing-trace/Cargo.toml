@@ -9,16 +9,16 @@ edition = "2021"
 color-spantrace = "0.3.0"
 fxprof-processed-profile = "0.8.1"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.151"
+serde_json = "1.0.154"
 tracing = "0.1.44"
 tracing-error = "0.2.1"
 tracing-subscriber = "0.3.23"
-byte-unit = { version = "5.2.5", default-features = false, features = [
+byte-unit = { version = "5.2.6", default-features = false, features = [
     "std",
     "byte",
     "serde",
 ] }
-tokio = { version = "1.53.1", features = ["sync"] }
+tokio = { version = "1.54.1", features = ["sync"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 libproc = "0.15.0"

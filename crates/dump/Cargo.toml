@@ -11,19 +11,19 @@ readme.workspace = true
 license.workspace = true
 
 [dependencies]
-flate2 = "1.1.9"
-http = "1.5.0"
+flate2 = "1.1.11"
+http = "1.6.0"
 meilisearch-types = { path = "../meilisearch-types" }
-regex = "1.13.1"
+regex = "1.13.2"
 roaring = { version = "0.12.0", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = { version = "1.0.151", features = ["preserve_order"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
 tar = { version = "0.4.46", default-features = false }
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 time = { version = "0.3.55", features = ["serde-well-known", "formatting", "parsing", "macros"] }
 tracing = "0.1.44"
-uuid = { version = "1.24.0", features = ["serde", "v4"] }
+uuid = { version = "1.29.3", features = ["serde", "v4"] }
 
 [dev-dependencies]
 big_s = "1.0.2"

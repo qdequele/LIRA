@@ -20,12 +20,12 @@ edition = "2021"
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive", "extern_crate_alloc"] }
-byteorder = "1.5.0"
+byteorder = "1.5.1"
 zerodb-typed = { workspace = true }
 tracing = "0.1.44"
-memmap2 = "0.9.11"
-ordered-float = "5.3.0"
-rand = { version = "0.10.2", features = ["alloc"] }
+memmap2 = "0.9.12"
+ordered-float = "5.5.1"
+rand = { version = "0.10.4", features = ["alloc"] }
 rayon = "1.12.0"
 roaring = "0.12.0"
 tempfile = "3.27.0"
@@ -35,12 +35,12 @@ page_size = "0.6.0"
 enum-iterator = "2.3.0"
 
 [dev-dependencies]
-anyhow = "1.0.104"
+anyhow = "1.0.105"
 approx = "0.7.0"
-arbitrary = { version = "1.4.2", features = ["derive"] }
+arbitrary = { version = "1.5.0", features = ["derive"] }
 insta = "1.39.0"  # the workspace pins =1.39.0 (crates/meilisearch)
 proptest = "~1.11.0"  # 1.12 needs a newer borsh than the workspace locks
-rand = { version = "0.10.2", features = ["std_rng"] }
+rand = { version = "0.10.4", features = ["std_rng"] }
 tempfile = "3.27.0"
 
 [features]

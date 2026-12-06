@@ -17,7 +17,7 @@ nom_locate = "4.2.0"
 unescaper = "0.2.0"
 levenshtein_automata = { version = "0.2.1", features = ["fst_automaton"] }
 itertools = "0.15.0"
-serde_json = { version = "1.0.151", features = ["preserve_order"] }
+serde_json = { version = "1.0.154", features = ["preserve_order"] }
 
 [dev-dependencies]
 # fixed version due to format breakages in v1.40
