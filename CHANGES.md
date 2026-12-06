@@ -195,7 +195,6 @@ CQADupStack (89,008 documents), one round:
 - **Search is 8 to 15 times slower on these datasets.** To know how close two words are in a document, the search must read the document's positions, so the cost grows with the number of documents that contain both words. The pair database is the same answer computed at indexing time. Queries with frequent words ("what is the origin of") are the slowest. Stop words reduce this; it is not measured.
 - A phrase of frequent words reads all the documents that contain all its words.
 - The indexing gain is on document imports. The speed of updates, deletions and settings changes is not measured.
-- The legacy settings indexer (`--experimental-no-edition-2024-for-settings`) does not write the positions: a settings update is refused with `invalid_settings_proximity_precision` when the precision is, or becomes, `byPosition`.
 - The positions take 2 bytes per word more than they need, for the binary search. No compression.
 - Dump export and import with `byPosition` are not tested.
 - Two datasets, one machine, and the machine was not idle. Search latency is a single pass, not a load test.
@@ -293,7 +292,7 @@ Status: merged on 2026-12-06 ([#15](https://github.com/qdequele/LIRA/pull/15)).
 
 - A first job of the test suite, `changes`, lists the files a pull request changes and maps each one to its crate. It then adds every crate that depends on a changed one, through normal, build or dev dependencies, read from `cargo metadata` (`.github/scripts/affected-crates.py`).
 - The test jobs run `cargo build` and `cargo test` with `-p` for these crates in place of `--all`. The enterprise run is dropped when no affected crate has the `enterprise` feature.
-- The Ollama and legacy indexer jobs run only when the `meilisearch` crate is affected. The declarative tests run when `meilisearch`, `xtask` or `workloads/tests/` is. Clippy, rustfmt and the release build run when any crate is.
+- The Ollama job runs only when the `meilisearch` crate is affected. The declarative tests run when `meilisearch`, `xtask` or `workloads/tests/` is. Clippy, rustfmt and the release build run when any crate is.
 - A pull request that changes no crate (documentation, benchmark workloads, other workflows) runs no test job.
 - A change to `Cargo.toml`, `Cargo.lock`, the toolchain, `clippy.toml`, the workflow or the script selects every crate. So does a path the script cannot place.
 - The whole suite runs on every pushed tag, in addition to the nightly and manual runs. That run includes the macOS, all-features and disabled-tokenization jobs, which pull requests never run. A merge to `main` starts no run.
@@ -375,7 +374,51 @@ Measured on 2026-12-06, on a 12-core Apple Silicon laptop that ran other work at
 - An index that already has wrong prefix entries from the bug is not repaired by this change. The entries of a prefix become correct when a later batch computes that prefix in full; a full reimport repairs all of them.
 - The facet search databases are not changed.
 
-## 8. Shorter pull request CI
+## 8. The legacy indexer is removed
+
+Status: not merged yet.
+
+### What
+
+- `crates/milli/src/update/index_documents/` is deleted: the extractors, the transform, the typed chunks and the document enrichment of the indexer that preceded `update/new/`.
+- Settings changes always go through `update/new/`. `Settings::legacy_execute`, the `--experimental-no-edition-2024-for-settings` option, its `MEILI_EXPERIMENTAL_NO_EDITION_2024_FOR_SETTINGS` variable and its analytics field are removed.
+- Code that only the legacy indexer called is removed with it: `WordPrefixDocids`, `WordPrefixIntegerDocids`, `FacetsUpdate`, `FacetsUpdateIncremental`, `UpdateIndexingStep`, the `UsingStableIndexer` progress step, some del/add and merge helpers, and milli's dependencies on `flatten-serde-json` and `json-depth-checker`.
+- The error code `unsupported_setting_for_legacy_indexer` is removed, and so is the refusal of `byPosition` with the legacy indexer.
+- What the rest of milli shared with it moved: the grenad helpers and merge functions to `update/helpers/`, the document types (`IndexDocumentsMethod`, `MissingDocumentPolicy`, `DocumentAdditionResult`, `DocumentId`) to `update/document_types.rs`, and its tests, which already ran on `update/new/`, to `update/test_documents.rs`.
+- `milli::update::request_threads` is now the pool of `update/new/`. The export task and the indexer shared two pools of the same size; they share one.
+- The CI job `test-legacy-indexer` is removed.
+
+66 files, +345 / −9,106 lines before this entry.
+
+### Why
+
+- Only settings changes could still reach the legacy indexer, and only with an opt-in option that existed as a fallback. LIRA keeps no fallback: each storage or indexing experiment had to be written twice, or refused on that path as `byPosition` and `wordPosition` were.
+- The pull request test suite ran the `meilisearch` tests one more time for it.
+
+### Result
+
+Correctness only, on a debug build on macOS (2026-12-06):
+
+| Check | Result |
+|---|---|
+| milli, unit tests | 300 pass, 3 ignored |
+| milli, `tests/` | 92 pass |
+| index-scheduler | 80 pass |
+| dump | 24 pass |
+| meilisearch, `tests/integration.rs` | 1,038 pass, 10 ignored |
+| `cargo clippy --all-targets`, with and without `enterprise` | pass |
+| `cargo build --no-default-features --all` | pass |
+
+With the `enterprise` feature, the milli and index-scheduler tests passed before `main` was merged in (293 milli unit tests at that point); they and the `meilisearch` tests were not run with it afterwards. **Build time, binary size and CI time are not measured yet.**
+
+### Limits
+
+- An instance started with `--experimental-no-edition-2024-for-settings`, or with the variable set, no longer starts: the option is unknown.
+- `update/facet/incremental.rs` stays, compiled for tests only: the facet search tests build their databases with it.
+- The crates `flatten-serde-json` and `json-depth-checker` stay in the workspace; no crate depends on them.
+- The grenad sorters of `update/new/` still get 5% of the indexing memory, a share chosen when the legacy indexer needed the rest. It is not measured again.
+
+## 9. Shorter pull request CI
 
 Status: not merged yet.
 
@@ -383,7 +426,7 @@ Status: not merged yet.
 
 - A pull request's test job runs on x86 only, and in one edition: enterprise when an affected crate has the feature, which also builds the community code. Arm and the community edition run in the nightly and tag runs.
 - The test job runs `cargo nextest run` in place of `cargo test`, then `cargo test --doc`. nextest runs the tests of all binaries in parallel; `cargo test` runs one binary after the other. The `ci` profile (`.config/nextest.toml`) reports every failure and retries a failed test once, reporting it as flaky. Tests that download Hugging Face models run one at a time.
-- The legacy settings indexer job, the release build and the `--no-default-features` build run in the nightly and tag runs only. rustfmt runs in the Clippy job.
+- The release build and the `--no-default-features` build run in the nightly and tag runs only. rustfmt runs in the Clippy job.
 - The Rust caches are saved only by runs on `main` (the nightly run), and on x86 only. Pull requests restore them. Before, every job of every pull request saved its own cache, the total passed GitHub's 10 GB limit, and the caches evicted each other: pull request jobs found no cache and compiled every dependency.
 - `hannoy`, `arroy` and `cellulite` compile with `opt-level = 3` in the dev and test profiles.
 - Removed: the label checks (`db change`, `benchmarks needed`) and the comment they post, the indexing benchmark on push to `main` (it needs a self-hosted `benchmarks` runner LIRA does not have), and the nightly schedules of the Docker image (no Docker Hub credentials) and SDK tests (they follow upstream's API). The Docker and SDK workflows can still be started by hand.
@@ -391,7 +434,7 @@ Status: not merged yet.
 
 ### Why
 
-A pull request's CI took about 50 minutes, set by the Arm test jobs. Each test job compiled every dependency, because no cache was found, then ran the selected tests one binary after the other. The legacy indexer job ran the same tests a second time. Nearly half of the failed runs came from label checks, which were part of upstream's review process, not LIRA's.
+A pull request's CI took about 50 minutes, set by the Arm test jobs. Each test job compiled every dependency, because no cache was found, then ran the selected tests one binary after the other. Nearly half of the failed runs came from label checks, which were part of upstream's review process, not LIRA's.
 
 ### Result
 
@@ -403,7 +446,7 @@ The effect of `opt-level = 3` on the vendored stores' tests is not measured yet.
 
 ### Limits
 
-- A failure that shows only on Arm, only in the community edition (code behind `not(feature = "enterprise")`), only with the legacy settings indexer or only in a release build is found by the nightly run, after the merge.
+- A failure that shows only on Arm, only in the community edition (code behind `not(feature = "enterprise")`) or only in a release build is found by the nightly run, after the merge.
 - nextest runs each test in its own process. Tests of the `meilisearch` crate that share a server (`Server::new_shared`) start one server per test instead of one per binary.
 - A test retried after a failure passes the run. The flaky report is only in the job's log.
 - A pull request opened before a nightly run restores an older cache, or none on the first nightly run after this change.

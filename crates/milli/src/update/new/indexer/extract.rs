@@ -745,7 +745,8 @@ fn primary_key_from_db<'indexer>(
     Ok(primary_key)
 }
 
-fn request_threads() -> &'static ThreadPoolNoAbort {
+/// The thread pool that sends the requests to the embedders.
+pub fn request_threads() -> &'static ThreadPoolNoAbort {
     static REQUEST_THREADS: OnceLock<ThreadPoolNoAbort> = OnceLock::new();
 
     REQUEST_THREADS.get_or_init(|| {
