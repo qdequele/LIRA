@@ -19,6 +19,7 @@ use crate::proximity::ProximityPrecision;
 use crate::update::new::extract::cellulite::GeoJsonExtractor;
 use crate::update::new::extract::EmbeddingExtractor;
 use crate::update::new::indexer::settings_changes::DocumentsIndentifiers;
+use crate::update::new::indexer::word_delta::{ChangedWords, OtherDatabasesChangedWords};
 use crate::update::new::indexer::WordDelta;
 use crate::update::new::merger::{
     merge_and_send_rtree, merge_scan_and_send_docids, EntryStatus, Operation,
@@ -89,6 +90,7 @@ where
 
     let facet_field_ids_delta;
     let word_delta;
+    let mut other_databases = OtherDatabasesChangedWords::default();
 
     {
         let caches = {
@@ -200,11 +202,12 @@ where
                 let _entered = span.enter();
                 indexing_context.progress.update_progress(MergingWordCache::WordFieldIdDocids);
 
-                merge_and_send_docids(
+                other_databases.word_fid_docids = merge_scan_and_send_docids(
                     word_fid_docids,
                     index.word_fid_docids.remap_types(),
                     index,
                     extractor_sender.docids::<WordFidDocids>(),
+                    register_changed_word::<3>,
                     indexing_context.must_stop_processing,
                 )?;
             }
@@ -215,11 +218,12 @@ where
                 let _entered = span.enter();
                 indexing_context.progress.update_progress(MergingWordCache::ExactWordDocids);
 
-                merge_and_send_docids(
+                other_databases.exact_word_docids = merge_scan_and_send_docids(
                     exact_word_docids,
                     index.exact_word_docids.remap_types(),
                     index,
                     extractor_sender.docids::<ExactWordDocids>(),
+                    register_changed_word::<0>,
                     indexing_context.must_stop_processing,
                 )?;
             }
@@ -229,11 +233,12 @@ where
                 let _entered = span.enter();
                 indexing_context.progress.update_progress(MergingWordCache::WordPositionDocids);
 
-                merge_and_send_docids(
+                other_databases.word_position_docids = merge_scan_and_send_docids(
                     word_position_docids,
                     index.word_position_docids.remap_types(),
                     index,
                     extractor_sender.docids::<WordPositionDocids>(),
+                    register_changed_word::<3>,
                     indexing_context.must_stop_processing,
                 )?;
             }
@@ -371,6 +376,9 @@ where
 
     indexing_context.progress.update_progress(IndexingStep::WaitingForDatabaseWrites);
     finished_extraction.store(true, Ordering::Relaxed);
+
+    let mut word_delta: WordDelta = word_delta;
+    word_delta.other_databases = Some(other_databases);
 
     Result::Ok((facet_field_ids_delta, word_delta, index_embeddings))
 }
@@ -748,4 +756,22 @@ pub fn request_threads() -> &'static ThreadPoolNoAbort {
             .build()
             .unwrap()
     })
+}
+
+/// Registers the word of an entry that the merge writes or deletes.
+///
+/// `SUFFIX` is the length of what follows the word in the key.
+fn register_changed_word<const SUFFIX: usize>(
+    changed: &mut ChangedWords,
+    key: &[u8],
+    operation: &Operation,
+) -> Result<()> {
+    let deleted = match operation {
+        Operation::Write { .. } => false,
+        Operation::Delete => true,
+        Operation::Ignore => return Ok(()),
+    };
+    let word = key.get(..key.len().saturating_sub(SUFFIX)).unwrap_or_default();
+    changed.register(std::str::from_utf8(word)?, deleted);
+    Ok(())
 }
