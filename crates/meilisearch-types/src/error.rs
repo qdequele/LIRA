@@ -1253,6 +1253,9 @@ impl ErrorCode for milli::Error {
                 UserError::NoSpaceLeftOnDevice => Code::NoSpaceLeftOnDevice,
                 UserError::MaxDatabaseSizeReached => Code::DatabaseSizeLimitReached,
                 UserError::AttributeLimitReached => Code::MaxFieldsLimitExceeded,
+                UserError::ProximityByPositionWithLegacyIndexer => {
+                    Code::InvalidSettingsProximityPrecision
+                }
                 UserError::InvalidFilter(_)
                 | UserError::InvalidFilterExpression(..)
                 | UserError::FilterOperatorNotAllowed { .. }
@@ -1274,6 +1277,7 @@ impl ErrorCode for milli::Error {
                 | UserError::InvalidChatSettingsDocumentTemplateMaxBytes
                 | UserError::InvalidPrompt(_)
                 | UserError::InvalidDisableBinaryQuantization { .. }
+                | UserError::InvalidChangeRescoreAfterQuantization { .. }
                 | UserError::InvalidSourceForNested { .. }
                 | UserError::MissingSourceForNested { .. }
                 | UserError::InvalidSettingsEmbedder { .. }

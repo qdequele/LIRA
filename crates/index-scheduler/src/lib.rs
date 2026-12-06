@@ -87,6 +87,7 @@ use meilisearch_types::zerodb_typed::byteorder::BE;
 use meilisearch_types::zerodb_typed::types::{DecodeIgnore, SerdeJson, Str, I128};
 use meilisearch_types::zerodb_typed::{self, Database, Env, RoTxn, RwTxn, Unspecified};
 use milli::vector::db::IndexEmbeddingConfig;
+use milli::vector::EmbeddingConfig;
 pub use queue::Query;
 use queue::Queue;
 use roaring::RoaringBitmap;
@@ -1343,7 +1344,7 @@ impl IndexScheduler {
             .map(
                 |IndexEmbeddingConfig {
                      name,
-                     config: milli::vector::EmbeddingConfig { embedder_options, prompt, quantized },
+                     config: EmbeddingConfig { embedder_options, prompt, quantized, rescore },
                      fragments,
                  }|
                  -> Result<(String, Arc<RuntimeEmbedder>)> {
@@ -1365,12 +1366,15 @@ impl IndexScheduler {
                     {
                         let embedders = self.embedders.read().unwrap();
                         if let Some(embedder) = embedders.get(&embedder_options) {
-                            let runtime = Arc::new(RuntimeEmbedder::new(
-                                embedder.clone(),
-                                document_template,
-                                fragments,
-                                quantized.unwrap_or_default(),
-                            ));
+                            let runtime = Arc::new(
+                                RuntimeEmbedder::new(
+                                    embedder.clone(),
+                                    document_template,
+                                    fragments,
+                                    quantized.unwrap_or_default(),
+                                )
+                                .with_rescore(rescore.unwrap_or_default()),
+                            );
 
                             return Ok((name, runtime));
                         }
@@ -1391,12 +1395,15 @@ impl IndexScheduler {
                         embedders.insert(embedder_options, embedder.clone());
                     }
 
-                    let runtime = Arc::new(RuntimeEmbedder::new(
-                        embedder.clone(),
-                        document_template,
-                        fragments,
-                        quantized.unwrap_or_default(),
-                    ));
+                    let runtime = Arc::new(
+                        RuntimeEmbedder::new(
+                            embedder.clone(),
+                            document_template,
+                            fragments,
+                            quantized.unwrap_or_default(),
+                        )
+                        .with_rescore(rescore.unwrap_or_default()),
+                    );
 
                     Ok((name, runtime))
                 },

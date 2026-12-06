@@ -67,6 +67,46 @@ Correctness only, on a debug build on macOS (2026-12-04):
 - No test compares a snapshot made on ZeroDB with one made on LMDB.
 - The copy in cellulite's `FrozenItems` has a cost that is not measured.
 
+## 2. Search quick wins: scoring, term derivations, match highlighting
+
+Status: not merged yet.
+
+### What
+
+- **Score details only when they are used.** A search computed the score details of every hit, which makes each hit go through every ranking rule. A lone keyword query on one local index now skips them. They are still computed when the request shows a score or sets a score threshold, when several queries, indexes or remotes are merged, for semantic and hybrid search, for personalization, and when dynamic search rules can pin documents (`search/federated/perform.rs`).
+- **A cache of term derivations per index.** The words a query word derives into (prefix, one typo, two typos) were recomputed for every query by walking the words FST. They are now kept in a cache held by the `Index`, tied to the id of the ZeroDB snapshot they were computed on: a search on a newer snapshot empties the cache, a search on an older one bypasses it. It holds at most 8,192 entries and is emptied when full (`milli/src/search/derivation_cache.rs`).
+- **Highlighting looks words up in a map.** To highlight or crop a field, each token of the field was compared with every derived word of every query term. The words of the terms that are not prefixes are now looked up in a hash map; only prefix terms are still scanned (`matches/matching_words.rs`).
+
+### Why
+
+- Ranking is about 95 % of a keyword query, and a CPU profile under load put term derivation first, at about a quarter of the samples.
+- The plan was also to serialize hits without going through `serde_json::Value`. A profile of highlighted searches showed no JSON cost: the time is in the tokenizer and in the scan over derived words. Only the scan was changed.
+
+### Result
+
+Measured on 2026-12-05 on a MacBook (arm64, 12 cores), TREC-COVID (171,331 documents, 100 queries), default settings, release builds of the commit before and after, one after the other on the same machine. Each query ran 7 times in sequence on one connection; the figures are over the per-query medians, in milliseconds as seen by the client.
+
+| Request | Before: mean / p50 / p95 | After: mean / p50 / p95 |
+|---|---|---|
+| `attributesToRetrieve: ["id"]` | 3.23 / 2.52 / 7.89 | 1.93 / 1.66 / 4.26 |
+| the same with `showRankingScore` | 3.24 / 2.57 / 7.87 | 2.60 / 2.01 / 7.23 |
+| all fields | 3.29 / 2.51 / 7.95 | 1.97 / 1.72 / 4.20 |
+| `limit: 1000`, ids only | 16.71 / 13.77 / 33.03 | 14.85 / 13.10 / 32.37 |
+| highlight all fields, crop `text` | 7.31 / 4.66 / 21.92 | 5.81 / 3.79 / 17.58 |
+
+- The row with `showRankingScore` still computes score details, so it shows the cache alone (−20 % on the mean); the first row adds the skipped scoring (−40 % in total).
+- The responses of the four requests without a score (400 in total) are byte-identical before and after, including hit order, formatted fields and `estimatedTotalHits`.
+- The map lookup alone took highlighted searches from 6.11 to 5.81 ms on the mean (measured against a build with only the first two changes, in a separate run).
+- Throughput under concurrent load is not measured yet.
+
+### Limits
+
+- The run repeats the same 100 queries, which is the best case for the cache. On the first pass over the queries the mean went from 3.42 to 2.51 ms; real traffic with more distinct words gains less from the cache.
+- One dataset, one machine, one run. Filtered, sorted, faceted, federated and hybrid searches were not measured; the last two still compute score details.
+- The cache is one mutex per index, taken once per derivation lookup. Its cost under many concurrent searches is not measured.
+- Highlighting still tokenizes every formatted field of every hit, and that is now most of its cost.
+- Federated searches, and any request that shows federation details, keep computing score details.
+
 ## 3. One tokenization for the word and proximity databases
 
 ### What
@@ -104,3 +144,143 @@ Measured on 2026-12-05, on a 12-core Apple Silicon laptop that ran other work at
 - One dataset, one machine, three rounds, and the machine was not idle.
 - No fast path for Latin script: tokenization is in charabia, an external crate, and is not changed here.
 - Document updates and deletions are covered by milli's tests but their speed is not measured.
+
+## 4. `byPosition` proximity precision: word proximity without the pair database
+
+### What
+
+- `proximityPrecision` accepts a third value, `byPosition`. It is opt-in: the default stays `byWord`.
+- With `byPosition` the index does not build the word pair proximity database. It stores, for each document, the words of the document with their positions, in a new database `docid-word-positions` (`crates/milli/src/docid_word_positions.rs`).
+- The search computes from these positions the proximities that the pair database would hold, for the documents it ranks (`crates/milli/src/search/new/positional_proximity.rs`). The proximity ranking rule, phrase search and split words use them.
+- The results are the results of `byWord`: same documents, same order, same scores.
+- The words extraction writes the positions, so documents are still tokenized once. Document updates rewrite the positions of the document; deletions remove them.
+- A settings change to or from `byPosition` builds or clears the two databases. A change of the searchable fields or of the tokenizer settings rebuilds the positions.
+
+### Why
+
+The word pair proximity database is the largest cost of indexing: on TREC-COVID it is about two thirds of the time of a document import and half of the disk. `byAttribute` removes it but makes phrase search approximate. `byPosition` removes it and keeps exact phrases and word-level proximity, and pays for it at search time.
+
+### Result
+
+Measured on 2026-12-05, on a 12-core Apple Silicon laptop that ran other work at the same time (load average 7 to 8). Method: IRBench datasets sent in one request to an empty index, `proximityPrecision` set before the documents, other settings default; times from the progress trace of the batch. Search latency is one sequential pass over the queries, with only `id` retrieved.
+
+TREC-COVID (171,332 documents, 218 MB of NDJSON), indexing is the mean of three alternated rounds:
+
+| | `byWord` | `byPosition` | Change |
+|---|---|---|---|
+| Batch, wall time | 16.19 s | 6.51 s | 2.5 times faster |
+| CPU time of the process | 72.5 s | 27.8 s | -62% |
+| Resident memory after the batch | 1.14 GB | 0.53 GB | -54% |
+| Index size | 1.56 GB | 1.16 GB | -25% |
+| Search, mean (100 queries) | 3.2 ms | 41.4 ms | 13 times slower |
+| Search, p95 | 7.6 ms | 110.7 ms | 15 times slower |
+| Search, mean, keyword queries (50) | 1.9 ms | 15.0 ms | 8 times slower |
+| Search, mean, question queries (50) | 4.5 ms | 67.8 ms | 15 times slower |
+
+CQADupStack (89,008 documents), one round:
+
+| | `byWord` | `byPosition` | Change |
+|---|---|---|---|
+| Batch, wall time | 7.03 s | 2.79 s | 2.5 times faster |
+| Data directory | 606 MB | 443 MB | -27% |
+| Search, mean (400 queries) | 2.6 ms | 22.4 ms | 9 times slower |
+| Search, p95 | 6.0 ms | 66.7 ms | 11 times slower |
+
+- Same results: 700 responses on TREC-COVID and 1,400 on CQADupStack are byte-identical between an index built with each precision. For each query the responses cover ranking score details on 200 hits, `matchingStrategy: all`, a query without prefix search, two phrase queries, a query with two words joined, and `attributesToSearchOn`.
+- Tests: milli compares the two precisions on the indexes of the proximity tests through setting switches, additions, updates, deletions and changes of the searchable fields. An integration test compares them through the HTTP API. milli: 279 unit tests and 92 `tests/` pass. meilisearch `tests/integration.rs`: 1,017 pass. Clippy passes on both editions.
+- A first format, with words stored as differences and read in order, gave a mean search of 106 ms on TREC-COVID. The offsets for a binary search and one read of a document per search gave 41 ms.
+
+### Limits
+
+- **Search is 8 to 15 times slower on these datasets.** To know how close two words are in a document, the search must read the document's positions, so the cost grows with the number of documents that contain both words. The pair database is the same answer computed at indexing time. Queries with frequent words ("what is the origin of") are the slowest. Stop words reduce this; it is not measured.
+- A phrase of frequent words reads all the documents that contain all its words.
+- The indexing gain is on document imports. The speed of updates, deletions and settings changes is not measured.
+- The legacy settings indexer (`--experimental-no-edition-2024-for-settings`) does not write the positions: a settings update is refused with `invalid_settings_proximity_precision` when the precision is, or becomes, `byPosition`.
+- The positions take 2 bytes per word more than they need, for the binary search. No compression.
+- Dump export and import with `byPosition` are not tested.
+- Two datasets, one machine, and the machine was not idle. Search latency is a single pass, not a load test.
+- Ideas that are not built: keep computed pairs across searches until the next commit; store the pair database only for pairs of frequent words and use the positions for the rest.
+
+## 5. Rescoring binary-quantized vector search with full-precision vectors
+
+Status: proposed in [#12](https://github.com/qdequele/LIRA/pull/12), not merged.
+
+### What
+
+- A new embedder setting, `rescore` (boolean, LIRA only). When it is true and the embedder is binary quantized, the full-precision vectors are kept next to the 1-bit ones.
+- hannoy (vendored) stores them under a new key kind, `Original`, in the same database as the quantized vectors and the graph: `Writer::store_originals` keeps them on insert, `Writer::prepare_changing_distance` keeps them when an existing embedder is quantized, and deleting or clearing an item removes them. `Reader::rescore` recomputes the distance of a list of candidates on the originals, and `Reader::has_originals` tells whether a store has any.
+- A vector search on a quantized embedder whose stores have originals fetches 3 times more neighbours by Hamming distance, rescores them with the cosine distance on the originals, and keeps the best `limit`. The ranking scores are then cosine scores, as for a non-quantized embedder.
+- Documents fetched with `retrieveVectors` return the full-precision vectors instead of the 0/1 ones.
+- `rescore` must be set before or together with `binaryQuantized`. Changing it on an embedder that is already quantized fails with `invalid_settings_embedders`, because the originals are already gone or already kept.
+
+### Why
+
+Taken from Qdrant: binary quantization keeps the graph small and fast to walk, but it orders close neighbours coarsely. Qdrant searches the quantized vectors with oversampling, then rescores the candidates with the original vectors, which it keeps on disk. The originals are only read for the few candidates of each search, so they can stay out of memory.
+
+### Result
+
+Recall on synthetic vectors only, on a release build on macOS (2026-12-05), with hannoy's `measure_rescoring_recall` test (`cargo test --release -p hannoy measure_rescoring_recall -- --ignored --nocapture`): 20,000 vectors of 256 dimensions drawn from 64 Gaussian clusters, 200 queries from the same distribution, recall@10 against exact cosine search, one thread.
+
+| Oversampling | Hamming only | Rescored | Time per query |
+|---|---|---|---|
+| 1× | 0.162 | 0.162 | 267 µs |
+| 2× | 0.162 | 0.262 | 361 µs |
+| **3× (the default)** | 0.162 | **0.343** | 492 µs |
+| 4× | 0.162 | 0.409 | 797 µs |
+| 8× | 0.162 | 0.617 | 2.19 ms |
+
+- At the default 3×, rescoring doubles recall@10 on this data, for about 1.8 times the search time.
+- Recall keeps rising with oversampling, so 3× is a starting point, not a measured optimum.
+- The time per query includes the search's larger `ef` (10 times the neighbours fetched), so it overstates what the rescoring itself costs.
+
+In the HTTP tests, three documents with the same binary quantization all score 1.0 without rescoring, with the exact match ranked last; with rescoring they rank by cosine, with cosine scores.
+
+Relevance on real embeddings, with [IRBench](https://github.com/meilisearch/irbench) (2026-12-05):
+
+- **Setup**:
+  - Every scenario uses its bge-small-en-v1.5 vectors (384 dimensions).
+  - The engine is a Docker image built from this branch, run on the `local` hardware profile (macOS, Docker).
+  - Each variant is the scenario's `tuned` track plus one embedder setting:
+    - `float`: no quantization.
+    - `bq`: `binaryQuantized: true`, the behaviour before this change.
+    - `bq + rescore`: `binaryQuantized: true` and `rescore: true`.
+- **Stages**: index, relevance and score only. These runs did not measure latency or disk size.
+- **Metric**: nDCG@10 over all the scenario's queries; `n` is the number of queries.
+
+Semantic queries (`semantic` mode, nDCG@10):
+
+| Scenario | n | float | bq | bq + rescore | Loss recovered |
+|---|---|---|---|---|---|
+| ecommerce/product-search | 775 | 0.5710 | 0.4950 | 0.5701 | 99% |
+| knowledge-base/community-qa | 2591 | 0.3489 | 0.2698 | 0.3486 | 100% |
+| knowledge-base/web-questions | 993 | 0.5476 | 0.4303 | 0.5443 | 97% |
+| knowledge-base/covid-papers-abstracts | 50 | 0.7411 | 0.5549 | 0.7289 | 93% |
+| knowledge-base/covid-papers | 150 | 0.5285 | 0.3909 | 0.5274 | 99% |
+
+Hybrid queries (`hybrid` mode, nDCG@10):
+
+| Scenario | float | bq | bq + rescore |
+|---|---|---|---|
+| ecommerce/product-search | 0.6309 | 0.6094 | 0.6305 |
+| knowledge-base/community-qa | 0.3842 | 0.3304 | 0.3843 |
+| knowledge-base/web-questions | 0.5476 | 0.4042 | 0.5443 |
+| knowledge-base/covid-papers-abstracts | 0.7411 | 0.5549 | 0.7289 |
+| knowledge-base/covid-papers | 0.5285 | 0.3909 | 0.5274 |
+
+- **Loss without rescoring**: binary quantization alone loses between 0.08 and 0.19 nDCG@10 on semantic queries.
+- **With rescoring**: semantic nDCG@10 is back within 0.012 of the float vectors in every scenario, which is 93% to 100% of the loss recovered. Keyword queries are the same in all three variants.
+- **Smallest recovery**: the scenario with the least recovery, covid-papers-abstracts, has only 50 queries.
+- **Hybrid equals semantic in three scenarios**: on web-questions, covid-papers-abstracts and covid-papers, the hybrid score equals the semantic score in every variant. These runs don't show why.
+
+**Search latency and disk size on a full index are not measured yet.**
+
+### Limits
+
+- **Storage**: the originals cost 32 bits per dimension, about 33 times the 1-bit vectors (3 KB per vector at 768 dimensions). The disk size of a real index is not measured.
+- **Search cost**: each search fetches 3 times more neighbours and reads their originals. Search latency on a real index is not measured.
+- The oversampling factor is fixed at 3; it is not a setting or a search parameter.
+- An embedder that is already quantized cannot turn rescoring on: its full-precision vectors were discarded. It needs a new embedder and new vectors.
+- If a store has originals for some items but not all, the search falls back to the Hamming order for that query rather than mix the two kinds of scores. This should not happen with the setting's rules, but it is not prevented at the storage level.
+- Only the hannoy backend rescores. An index still on arroy ignores the setting.
+- Only searches by vector rescore. "Similar documents" (search by item) still uses the quantized vector of the item.
+- The distance used for rescoring is cosine, the distance of every non-quantized embedder in LIRA.

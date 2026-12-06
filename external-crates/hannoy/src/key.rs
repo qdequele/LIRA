@@ -15,6 +15,7 @@ use crate::{NodeId, NodeMode};
 ///  - `Links`: we're looking at the `Links` bitmap of neighbours for a node
 ///  - `Updated`: The list of items that has been updated since the last build of the database.
 ///  - `Metadata`: There is only one item at `0` that contains the header required to read the index.
+///  - `Original`: the full-precision vector of an item, kept for rescoring.
 #[derive(Debug, Copy, Clone)]
 pub struct Key {
     /// The prefix specified by the user.
@@ -45,6 +46,10 @@ impl Key {
 
     pub const fn links(index: u16, item: u32, layer: u8) -> Self {
         Self::new(index, NodeId::links(item, layer))
+    }
+
+    pub const fn original(index: u16, item: u32) -> Self {
+        Self::new(index, NodeId::original(item))
     }
 }
 
@@ -105,6 +110,10 @@ impl Prefix {
 
     pub const fn updated(index: u16) -> Self {
         Self { index, mode: Some(NodeMode::Updated) }
+    }
+
+    pub const fn original(index: u16) -> Self {
+        Self { index, mode: Some(NodeMode::Original) }
     }
 }
 

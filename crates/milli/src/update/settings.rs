@@ -1713,6 +1713,13 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
 
         // force the old indexer if the environment says so
         if self.indexer_config.experimental_no_edition_2024_for_settings() {
+            // The legacy indexer does not write the positions of the words of the documents.
+            if self.proximity_precision == Setting::Set(ProximityPrecision::ByPosition)
+                || self.index.proximity_precision(self.wtxn)?
+                    == Some(ProximityPrecision::ByPosition)
+            {
+                return Err(UserError::ProximityByPositionWithLegacyIndexer.into());
+            }
             progress.update_progress(SettingsIndexerStep::UsingStableIndexer);
             return self
                 .legacy_execute(
@@ -2320,7 +2327,7 @@ fn embedders(
         .map(
             |IndexEmbeddingConfig {
                  name,
-                 config: EmbeddingConfig { embedder_options, prompt, quantized },
+                 config: EmbeddingConfig { embedder_options, prompt, quantized, rescore },
                  fragments,
              }| {
                 let document_template = prompt.try_into().map_err(crate::Error::from)?;
@@ -2346,12 +2353,15 @@ fn embedders(
 
                 Ok((
                     name,
-                    Arc::new(RuntimeEmbedder::new(
-                        embedder,
-                        document_template,
-                        fragments,
-                        quantized.unwrap_or_default(),
-                    )),
+                    Arc::new(
+                        RuntimeEmbedder::new(
+                            embedder,
+                            document_template,
+                            fragments,
+                            quantized.unwrap_or_default(),
+                        )
+                        .with_rescore(rescore.unwrap_or_default()),
+                    ),
                 ))
             },
         )
@@ -2416,6 +2426,7 @@ pub fn validate_embedding_settings(
         distribution,
         headers,
         binary_quantized: binary_quantize,
+        rescore,
     } = settings;
 
     let document_template = validate_prompt(name, document_template, document_template_max_bytes)?;
@@ -2552,6 +2563,7 @@ pub fn validate_embedding_settings(
             distribution,
             headers,
             binary_quantized: binary_quantize,
+            rescore,
         }));
     };
     EmbeddingSettings::check_settings(
@@ -2745,6 +2757,7 @@ pub fn validate_embedding_settings(
         distribution,
         headers,
         binary_quantized: binary_quantize,
+        rescore,
     }))
 }
 

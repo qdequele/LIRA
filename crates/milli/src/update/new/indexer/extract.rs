@@ -151,10 +151,15 @@ where
                     proximity_caches = Some(caches);
                     word_caches
                 } else {
+                    // With the `ByPosition` precision, the words extraction also sends
+                    // the positions of the words of each document.
+                    let positions_sender = (proximity_precision == ProximityPrecision::ByPosition)
+                        .then(|| extractor_sender.docid_word_positions());
                     WordDocidsExtractors::run_extraction(
                         document_changes,
                         indexing_context,
                         extractor_allocs,
+                        positions_sender,
                         IndexingStep::ExtractingWords,
                     )?
                 }
@@ -543,6 +548,19 @@ where
                 indexing_context.must_stop_processing,
             )?;
         }
+    }
+
+    // With the ByPosition precision, the positions of the words of the documents replace
+    // the word pair proximities.
+    if must_rebuild_docid_word_positions(settings_delta) {
+        rebuild_docid_word_positions(
+            settings_delta,
+            &documents,
+            indexing_context,
+            extractor_allocs,
+            extractor_sender.docid_word_positions(),
+            IndexingStep::ExtractingWordProximity,
+        )?;
     }
 
     // Run the proximity extraction only if the precision is ByWord.

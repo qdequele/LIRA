@@ -1,8 +1,12 @@
+mod extract_docid_word_positions;
 mod extract_word_docids;
 mod extract_word_pair_proximity_docids;
 mod extract_words_and_proximity;
 mod tokenize_document;
 
+pub use extract_docid_word_positions::{
+    must_rebuild_docid_word_positions, rebuild_docid_word_positions,
+};
 pub use extract_word_docids::{WordDocidsCaches, WordDocidsExtractors};
 pub use extract_word_pair_proximity_docids::WordPairProximityDocidsExtractor;
 pub use extract_words_and_proximity::WordsAndProximityExtractor;

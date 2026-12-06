@@ -140,6 +140,10 @@ pub enum UserError {
     MalformedGeojson(serde_json::Error),
     #[error("A document cannot contain more than 65,535 fields.")]
     AttributeLimitReached,
+    #[error(
+        "The `byPosition` proximity precision does not work with the legacy settings indexer."
+    )]
+    ProximityByPositionWithLegacyIndexer,
     #[error(transparent)]
     CriterionError(#[from] CriterionError),
     #[error("Maximum number of documents reached.")]
@@ -422,6 +426,10 @@ and can not be more than 511 bytes.", .document_id.to_string()
         "`.embedders.{embedder_name}.binaryQuantized`: Cannot disable the binary quantization.\n - Note: Binary quantization is a lossy operation that cannot be reverted.\n - Hint: Add a new embedder that is non-quantized and regenerate the vectors."
     )]
     InvalidDisableBinaryQuantization { embedder_name: String },
+    #[error(
+        "`.embedders.{embedder_name}.rescore`: Cannot change `rescore` once the embedder is binary quantized.\n - Note: Binary quantization discards the full-precision vectors that rescoring needs.\n - Hint: Add a new embedder with `rescore` and `binaryQuantized` set together, and regenerate the vectors."
+    )]
+    InvalidChangeRescoreAfterQuantization { embedder_name: String },
     #[error("`.embedders.{embedder_name}.documentTemplateMaxBytes`: `documentTemplateMaxBytes` cannot be zero")]
     InvalidSettingsDocumentTemplateMaxBytes { embedder_name: String },
     #[error("`.embedders.{embedder_name}.url`: could not parse `{url}`: {inner_error}")]
