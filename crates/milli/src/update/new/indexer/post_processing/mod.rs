@@ -20,13 +20,14 @@ use crate::update::del_add::DelAdd;
 use crate::update::facet::new_incremental::FacetsUpdateIncremental;
 use crate::update::facet::{FACET_GROUP_SIZE, FACET_MAX_GROUP_SIZE, FACET_MIN_LEVEL_SIZE};
 use crate::update::new::facet_search_builder::FacetSearchBuilder;
+use crate::update::new::indexer::word_delta::ChangedWords;
 use crate::update::new::indexer::{MiniString, WordDelta};
 use crate::update::new::merger::FacetFieldIdDelta;
 use crate::update::new::steps::{IndexingStep, PostProcessingFacets, PostProcessingWords};
 use crate::update::new::word_fst_builder::{PrefixData, WordFstBuilder};
 use crate::update::new::words_prefix_docids::{
     compute_exact_word_prefix_docids, compute_word_prefix_docids, compute_word_prefix_fid_docids,
-    compute_word_prefix_position_docids,
+    compute_word_prefix_position_docids, PrefixChanges,
 };
 use crate::update::new::FacetFieldIdsDelta;
 use crate::update::FacetsUpdateBulk;
@@ -76,13 +77,130 @@ fn compute_prefix_database(
     progress: &Progress,
 ) -> Result<()> {
     progress.update_progress(PostProcessingWords::ComputePrefixes);
+    // The index as it was before the batch.
+    let rtxn = index.read_txn()?;
+    let old_prefix_fst = index.words_prefixes_fst(&rtxn)?;
     let prefix_fst = fst::Set::new(&prefix_data.prefixes_fst_mmap[..])?;
-    let modified = compute_prefixes(&prefix_fst, word_delta.added_or_modified_words())?;
-    let deleted = compute_prefixes(&prefix_fst, word_delta.deleted_words())?;
+    let created = prefixes_only_in(&prefix_fst, &old_prefix_fst)?;
+    let removed = prefixes_only_in(&old_prefix_fst, &prefix_fst)?;
 
-    compute_prefix_database_from_sources(index, wtxn, &modified, &deleted, progress)
+    let context = PrefixContext {
+        prefix_fst: &prefix_fst,
+        created: &created,
+        removed: &removed,
+        word_count: index.word_docids.len(&rtxn)?,
+    };
+    let other_databases = word_delta.other_databases.as_ref();
+
+    progress.update_progress(PostProcessingWords::WordPrefixDocids);
+    let changes = context.word_changes(word_delta, other_databases.is_some())?;
+    compute_word_prefix_docids(wtxn, index, &changes)?;
+
+    progress.update_progress(PostProcessingWords::ExactWordPrefixDocids);
+    let changed = other_databases.map(|changed| &changed.exact_word_docids);
+    let changes = context.other_changes(word_delta, changed)?;
+    compute_exact_word_prefix_docids(wtxn, index, &changes)?;
+
+    progress.update_progress(PostProcessingWords::WordPrefixFieldIdDocids);
+    let changed = other_databases.map(|changed| &changed.word_fid_docids);
+    let changes = context.other_changes(word_delta, changed)?;
+    compute_word_prefix_fid_docids(wtxn, index, &changes)?;
+
+    progress.update_progress(PostProcessingWords::WordPrefixPositionDocids);
+    let changed = other_databases.map(|changed| &changed.word_position_docids);
+    let changes = context.other_changes(word_delta, changed)?;
+    compute_word_prefix_position_docids(wtxn, index, &changes)?;
+
+    Ok(())
 }
 
+/// What is needed to tell how a batch changes a prefix database.
+struct PrefixContext<'a> {
+    /// The prefixes that are stored after the batch.
+    prefix_fst: &'a fst::Set<&'a [u8]>,
+    /// The prefixes that are stored since this batch.
+    created: &'a BTreeSet<MiniString>,
+    /// The prefixes that are no longer stored.
+    removed: &'a BTreeSet<MiniString>,
+    /// The number of words of the index before the batch.
+    word_count: u64,
+}
+
+impl<'a> PrefixContext<'a> {
+    /// The changes of the prefix database of the word docids database.
+    fn word_changes(&self, word_delta: &'a WordDelta, update: bool) -> Result<PrefixChanges<'a>> {
+        self.changes(
+            word_delta.added_or_modified_words().collect(),
+            word_delta.deleted_words(),
+            update,
+        )
+    }
+
+    /// The changes of the prefix database of another word database, from its changed words.
+    fn other_changes(
+        &self,
+        word_delta: &'a WordDelta,
+        changed: Option<&'a ChangedWords>,
+    ) -> Result<PrefixChanges<'a>> {
+        match changed {
+            Some(changed) => self.changes(
+                changed.written.iter().map(String::as_str).collect(),
+                changed.deleted.iter().map(String::as_str),
+                true,
+            ),
+            // The indexer did not record the changed words of this database.
+            None => self.word_changes(word_delta, false),
+        }
+    }
+
+    /// The changes of a prefix database, from the sorted words that have written entries and
+    /// the sorted words that have deleted entries in its word database.
+    ///
+    /// The prefixes that exist since this batch, and the prefixes of the words that have
+    /// deleted entries, are computed from all their words. With `update`, the other prefixes
+    /// of the words that have written entries are updated from these words alone, unless the
+    /// batch changes so many words that reading them all is no cheaper than computing the
+    /// prefixes.
+    fn changes(
+        &self,
+        written: Vec<&'a str>,
+        deleted: impl Iterator<Item = &'a str>,
+        update: bool,
+    ) -> Result<PrefixChanges<'a>> {
+        let mut full = self.created.clone();
+        full.extend(compute_prefixes(self.prefix_fst, deleted)?);
+        if update && written.len() as u64 * 2 <= self.word_count {
+            Ok(PrefixChanges {
+                full,
+                removed: self.removed,
+                written_words: written,
+                stored_prefixes: Some(self.prefix_fst),
+            })
+        } else {
+            full.extend(compute_prefixes(self.prefix_fst, written)?);
+            Ok(PrefixChanges::full_only(full, self.removed))
+        }
+    }
+}
+
+/// The prefixes that are in `left` and not in `right`.
+fn prefixes_only_in<A, B>(left: &fst::Set<A>, right: &fst::Set<B>) -> Result<BTreeSet<MiniString>>
+where
+    A: AsRef<[u8]>,
+    B: AsRef<[u8]>,
+{
+    let mut output = BTreeSet::new();
+    let mut stream = left.op().add(right).difference();
+    while let Some(prefix) = stream.next() {
+        // Prefixes are 4 bytes or less
+        if let Some(prefix) = MiniString::new(std::str::from_utf8(prefix)?) {
+            output.insert(prefix);
+        }
+    }
+    Ok(output)
+}
+
+/// Computes the `modified` prefixes from all the words that start with them.
 #[tracing::instrument(
     level = "trace",
     skip_all,
@@ -96,17 +214,19 @@ pub(crate) fn compute_prefix_database_from_sources(
     deleted: &BTreeSet<MiniString>,
     progress: &Progress,
 ) -> Result<()> {
+    let changes = PrefixChanges::full_only(modified.clone(), deleted);
+
     progress.update_progress(PostProcessingWords::WordPrefixDocids);
-    compute_word_prefix_docids(wtxn, index, modified, deleted)?;
+    compute_word_prefix_docids(wtxn, index, &changes)?;
 
     progress.update_progress(PostProcessingWords::ExactWordPrefixDocids);
-    compute_exact_word_prefix_docids(wtxn, index, modified, deleted)?;
+    compute_exact_word_prefix_docids(wtxn, index, &changes)?;
 
     progress.update_progress(PostProcessingWords::WordPrefixFieldIdDocids);
-    compute_word_prefix_fid_docids(wtxn, index, modified, deleted)?;
+    compute_word_prefix_fid_docids(wtxn, index, &changes)?;
 
     progress.update_progress(PostProcessingWords::WordPrefixPositionDocids);
-    compute_word_prefix_position_docids(wtxn, index, modified, deleted)?;
+    compute_word_prefix_position_docids(wtxn, index, &changes)?;
 
     Ok(())
 }

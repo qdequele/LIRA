@@ -85,7 +85,7 @@ The crates are layered; each depends only on those below it.
 - **`crates/meilisearch-types`**: types shared by the server and the scheduler (tasks, settings, keys, error codes, deserr helpers). **`crates/meilisearch-auth`**: the API key store.
 - **`crates/milli`**: the search engine, one `Index` per ZeroDB environment.
   - `index.rs` declares every database of an index.
-  - `update/new/` is the current indexer (parallel extraction, then a single writer); `update/index_documents/` is the legacy one, still used for some settings changes (CI tests it with `MEILI_EXPERIMENTAL_NO_EDITION_2024_FOR_SETTINGS=true`). `update/settings.rs` applies settings; `update/upgrade/` holds one migration per version.
+  - `update/new/` is the indexer (parallel extraction, then a single writer), for documents and for settings changes. `update/helpers/` holds the grenad helpers and merge functions it shares with the facet code. `update/settings.rs` applies settings; `update/upgrade/` holds one migration per version.
   - `search/new/` is the search pipeline: query graph, ranking rules as graph traversals, bucket sort. `search/hybrid.rs` merges keyword and vector results.
   - `vector/` covers embedders and the vector store wrapper over arroy and hannoy.
 - **Support crates**: `dump` (dump formats and readers for old versions), `file-store` (update files), `filter-parser`, `meilitool` (offline maintenance CLI), `tracing-trace`, `fuzzers`, `http-client` (outbound HTTP with an IP policy).
@@ -101,6 +101,11 @@ Use `tracing` with fields, not interpolated messages. Spans for profiling and be
 ## Conventions
 
 - `CHANGES.md` lists what LIRA changes from Meilisearch, why, and the result. A change that departs from upstream gets an entry there, in the same four parts (What, Why, Result, Limits). Write only results that were measured, with the date and the method; otherwise write "Not measured yet".
+
+- The [wiki](https://github.com/qdequele/LIRA/wiki) records every test with its result, and the state of the API. When a piece of work is finished, document it there. The wiki is a git repository of its own (`git@github.com:qdequele/LIRA.wiki.git`, branch `master`), and it is public.
+  - **A test or a measurement**: copy the `CHANGES.md` entry to the page of its area (`Tests-Storage.md`, `Tests-Search-and-relevance.md`, `Tests-Indexing.md`, `Tests-Vector-search.md`, `Tests-CI-and-dependencies.md`), and add a row to the table of `Tests-and-results.md` with the date, the result and the status. Update the status when the pull request merges. Remove from "Not measured yet" what is now measured.
+  - **A change to the API** (a route, a parameter, a setting, a default, a launch option, an error code): run `tools/api_reference.py` again, as its header describes. It rewrites the `API-*.md` pages from the OpenAPI file and tags what Meilisearch does not have. Do not edit these pages by hand, except `API-Reference.md`: add the feature to its tables there.
+  - The same rule as in `CHANGES.md` applies: only results that were measured, with the date and the method.
 
 - Commit messages are capitalized, start with a verb, and do not end with punctuation ("Fix the home page button").
 - A change to the database format requires a migration in `milli/src/update/upgrade/` or `index-scheduler/src/upgrade/`.

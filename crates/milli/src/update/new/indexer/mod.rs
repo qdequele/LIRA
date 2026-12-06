@@ -11,6 +11,7 @@ use document_changes::{DocumentChanges, IndexingContext};
 pub use document_deletion::DocumentDeletion;
 pub use document_operation::{IndexOperations, Payload, PayloadStats};
 pub use document_updater::{DocumentUpdateChanges, DocumentUpdater};
+pub use extract::request_threads;
 use fst::{IntoStreamer, Streamer as _};
 use hashbrown::HashMap;
 pub use mini_string::MiniString;
@@ -1160,10 +1161,8 @@ fn indexer_memory_settings(
     current_num_threads: usize,
     grenad_parameters: GrenadParameters,
 ) -> (GrenadParameters, usize) {
-    // We reduce the actual memory used to 5%. The reason we do this here and not in Meilisearch
-    // is because we still use the old indexer for the settings and it is highly impacted by the
-    // max memory. So we keep the changes here and will remove these changes once we use the new
-    // indexer to also index settings. Related to #5125 and #5141.
+    // The grenad sorters get 5% of the indexing memory. The share was set when another indexer
+    // applied the settings changes and needed the rest; it has not been measured again since.
     let grenad_parameters = GrenadParameters {
         max_memory: grenad_parameters.max_memory.map(|mm| mm * 5 / 100),
         ..grenad_parameters
