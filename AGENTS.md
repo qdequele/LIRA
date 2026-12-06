@@ -85,7 +85,7 @@ The crates are layered; each depends only on those below it.
 - **`crates/meilisearch-types`**: types shared by the server and the scheduler (tasks, settings, keys, error codes, deserr helpers). **`crates/meilisearch-auth`**: the API key store.
 - **`crates/milli`**: the search engine, one `Index` per ZeroDB environment.
   - `index.rs` declares every database of an index.
-  - `update/new/` is the current indexer (parallel extraction, then a single writer); `update/index_documents/` is the legacy one, still used for some settings changes (CI tests it with `MEILI_EXPERIMENTAL_NO_EDITION_2024_FOR_SETTINGS=true`). `update/settings.rs` applies settings; `update/upgrade/` holds one migration per version.
+  - `update/new/` is the indexer (parallel extraction, then a single writer), for documents and for settings changes. `update/helpers/` holds the grenad helpers and merge functions it shares with the facet code. `update/settings.rs` applies settings; `update/upgrade/` holds one migration per version.
   - `search/new/` is the search pipeline: query graph, ranking rules as graph traversals, bucket sort. `search/hybrid.rs` merges keyword and vector results.
   - `vector/` covers embedders and the vector store wrapper over arroy and hannoy.
 - **Support crates**: `dump` (dump formats and readers for old versions), `file-store` (update files), `filter-parser`, `meilitool` (offline maintenance CLI), `tracing-trace`, `fuzzers`, `http-client` (outbound HTTP with an IP policy).

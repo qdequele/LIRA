@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use big_s::S;
 use bumpalo::Bump;
@@ -8,7 +8,6 @@ use maplit::hashset;
 use time::OffsetDateTime;
 use zerodb_typed::RwTxn;
 
-use super::*;
 use crate::constants::RESERVED_GEO_FIELD_NAME;
 use crate::documents::mmap_from_objects;
 use crate::index::tests::TempIndex;
@@ -16,9 +15,13 @@ use crate::progress::Progress;
 use crate::search::facet::IndexFilter;
 use crate::search::TermsMatchingStrategy;
 use crate::update::new::indexer;
-use crate::update::Setting;
+use crate::update::{IndexDocumentsMethod, MissingDocumentPolicy, Setting};
 use crate::vector::db::IndexEmbeddingConfig;
-use crate::{all_obkv_to_json, db_snap, Filter, FilterableAttributesRule, UserError};
+use crate::vector::RuntimeEmbedders;
+use crate::{
+    all_obkv_to_json, db_snap, Error, Filter, FilterableAttributesRule, Index, MustStopProcessing,
+    UserError,
+};
 
 #[test]
 fn simple_document_replacement() {
