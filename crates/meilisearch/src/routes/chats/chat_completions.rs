@@ -4,9 +4,9 @@ use std::mem;
 use std::ops::ControlFlow;
 use std::time::Duration;
 
+use actix_sse::{Event, Sse};
 use actix_web::web::{self, Data};
 use actix_web::{Either, HttpRequest, HttpResponse, Responder};
-use actix_web_lab::sse::{Event, Sse};
 use async_openai::types::{
     ChatCompletionMessageToolCall, ChatCompletionMessageToolCallChunk,
     ChatCompletionRequestAssistantMessageArgs, ChatCompletionRequestDeveloperMessage,

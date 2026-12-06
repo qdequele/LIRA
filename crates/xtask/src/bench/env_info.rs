@@ -26,11 +26,13 @@ impl Environment {
         use sysinfo::System;
 
         let unknown_string = String::from("Unknown");
-        let mut system = System::new();
-        system.refresh_cpu_all();
-        system.refresh_memory();
+        let mut system = System::new().ok();
+        if let Some(system) = &mut system {
+            system.refresh_cpu_all();
+            system.refresh_memory();
+        }
 
-        let (cpu, frequency) = match system.cpus().first() {
+        let (cpu, frequency) = match system.as_ref().and_then(|system| system.cpus().first()) {
             Some(cpu) => (
                 format!("{} @ {:.2}GHz", cpu.brand(), cpu.frequency() as f64 / 1000.0),
                 cpu.frequency() * 1_000_000,
@@ -39,23 +41,23 @@ impl Environment {
         };
 
         let mut software = Vec::new();
-        if let Some(distribution) = System::name() {
+        if let Ok(distribution) = System::name() {
             software
                 .push(VersionInfo { name: distribution, version: String::from("distribution") });
         }
-        if let Some(kernel) = System::kernel_version() {
+        if let Ok(kernel) = System::kernel_version() {
             software.push(VersionInfo { name: kernel, version: String::from("kernel") });
         }
-        if let Some(os) = System::os_version() {
+        if let Ok(os) = System::os_version() {
             software.push(VersionInfo { name: os, version: String::from("kernel-release") });
         }
         software.push(VersionInfo { name: System::cpu_arch(), version: String::from("arch") });
 
         Self {
-            hostname: System::host_name(),
+            hostname: System::host_name().ok(),
             cpu,
             clock_speed: frequency,
-            memory: system.total_memory(),
+            memory: system.as_ref().map_or(0, |system| system.total_memory()),
             os_type: System::long_os_version().unwrap_or(unknown_string.clone()),
             user_name: System::name().unwrap_or(unknown_string.clone()),
             manual_run: false,

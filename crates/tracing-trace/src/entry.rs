@@ -41,6 +41,12 @@ pub enum Entry {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]
 pub struct SpanId(u64);
 
+impl SpanId {
+    pub fn to_u64(self) -> u64 {
+        self.0
+    }
+}
+
 impl From<&TracingId> for SpanId {
     fn from(value: &TracingId) -> Self {
         Self(value.into_u64())

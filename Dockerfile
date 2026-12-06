@@ -1,5 +1,5 @@
 # Compile
-FROM    rust:1.99-alpine3.22 AS compiler
+FROM    rust:1.100-alpine3.24 AS compiler
 
 RUN     apk add -q --no-cache -u ca-certificates build-base openssl-dev
 
@@ -18,7 +18,7 @@ RUN     set -eux; \
         cargo build --release -p meilisearch -p meilitool ${EXTRA_ARGS}
 
 # Run
-FROM    alpine:3.22
+FROM    alpine:3.24
 LABEL   org.opencontainers.image.source="https://github.com/meilisearch/meilisearch"
 
 ENV     MEILI_HTTP_ADDR 0.0.0.0:7700

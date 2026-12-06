@@ -19,8 +19,12 @@ fn generate_tenant_token(
 
     let parent_uid = parent_uid.as_ref();
     body.insert("apiKeyUid", json!(parent_uid));
-    encode(&Header::default(), &body, &EncodingKey::from_secret(parent_key.as_ref().as_bytes()))
-        .unwrap()
+    encode(
+        &Header::default(),
+        &body,
+        &EncodingKey::from_secret(parent_key.as_ref().as_bytes()).unwrap(),
+    )
+    .unwrap()
 }
 
 static DOCUMENTS: LazyLock<Value> = LazyLock::new(|| {

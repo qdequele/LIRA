@@ -74,7 +74,7 @@ pub(crate) fn try_path(attr: TokenStream, item: TokenStream) -> Result<TokenStre
 
                     for content in request_body_args.iter() {
                         if let RequestBodyArg::Content { ident: _, eq: _, right_hand } = content {
-                            request_body.replace(right_hand.clone());
+                            request_body.replace((**right_hand).clone());
                         }
                     }
 
@@ -148,7 +148,7 @@ pub(crate) fn try_path(attr: TokenStream, item: TokenStream) -> Result<TokenStre
 }
 
 enum RequestBodyArg {
-    Content { ident: syn::Ident, eq: syn::token::Eq, right_hand: syn::Type },
+    Content { ident: syn::Ident, eq: syn::token::Eq, right_hand: Box<syn::Type> },
     Other { ident: syn::Ident, eq: syn::token::Eq, right_hand: proc_macro2::TokenStream },
 }
 
