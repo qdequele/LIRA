@@ -16,4 +16,3 @@ Ensure the following requirements before merging:
 - [ ] If there is any change in the DB:
     - [ ] Test that any impacted DB still works as expected after using `--upgrade-db` on a DB created with the last released Meilisearch
     - [ ] Test that during the upgrade, **search is still available** (artificially make the upgrade longer if needed)
-    - [ ] Inform the reviewer so they can set the `db change` label accordingly

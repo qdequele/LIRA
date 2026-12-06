@@ -380,7 +380,6 @@ Measured on 2026-12-06, on a 12-core Apple Silicon laptop that ran other work at
 - An index that already has wrong prefix entries from the bug is not repaired by this change. The entries of a prefix become correct when a later batch computes that prefix in full; a full reimport repairs all of them.
 - The facet search databases are not changed.
 
-
 ## 8. The legacy indexer is removed
 
 Status: merged on 2026-12-06 ([#21](https://github.com/qdequele/LIRA/pull/21)).
@@ -424,3 +423,36 @@ With the `enterprise` feature, the milli and index-scheduler tests passed before
 - `update/facet/incremental.rs` stays, compiled for tests only: the facet search tests build their databases with it.
 - The crates `flatten-serde-json` and `json-depth-checker` stay in the workspace; no crate depends on them.
 - The grenad sorters of `update/new/` still get 5% of the indexing memory, a share chosen when the legacy indexer needed the rest. It is not measured again.
+
+## 9. Shorter pull request CI
+
+Status: not merged yet.
+
+### What
+
+- A pull request's test job runs on x86 only, and in one edition: enterprise when an affected crate has the feature, which also builds the community code. Arm and the community edition run in the nightly and tag runs.
+- The test job runs `cargo nextest run` in place of `cargo test`, then `cargo test --doc`. nextest runs the tests of all binaries in parallel; `cargo test` runs one binary after the other. The `ci` profile (`.config/nextest.toml`) reports every failure and retries a failed test once, reporting it as flaky. Tests that download Hugging Face models run one at a time.
+- The release build and the `--no-default-features` build run in the nightly and tag runs only. rustfmt runs in the Clippy job.
+- The Rust caches are saved only by runs on `main` (the nightly run), and on x86 only. Pull requests restore them. Before, every job of every pull request saved its own cache, the total passed GitHub's 10 GB limit, and the caches evicted each other: pull request jobs found no cache and compiled every dependency.
+- `hannoy`, `arroy` and `cellulite` compile with `opt-level = 3` in the dev and test profiles.
+- Removed: the label checks (`db change`, `benchmarks needed`) and the comment they post, the indexing benchmark on push to `main` (it needs a self-hosted `benchmarks` runner LIRA does not have), and the nightly schedules of the Docker image (no Docker Hub credentials) and SDK tests (they follow upstream's API). The Docker and SDK workflows can still be started by hand.
+- The `korean` and `japanese` search tests in milli searched with a write transaction, and the `japanese` one with an old `Search::new` signature. They compile only with these features, so only the nightly all-features job failed.
+
+### Why
+
+A pull request's CI took about 50 minutes, set by the Arm test jobs. Each test job compiled every dependency, because no cache was found, then ran the selected tests one binary after the other. Nearly half of the failed runs came from label checks, which were part of upstream's review process, not LIRA's.
+
+### Result
+
+Measured on GitHub Actions before the change, on #16's last run (2026-12-06, a change in milli): longest job 53 min (Arm, enterprise); x86 test jobs 37 and 38 min, of which 8 min of compilation with "No cache found" and 33 min of tests; legacy indexer 32 min; release build 13 min. The slowest test binaries were `hannoy` (990 s, 53 tests) and the `meilisearch` integration tests (506 s).
+
+The effect of `opt-level = 3` on the vendored stores' tests is not measured yet.
+
+**The pull request CI time after the change is not measured yet.**
+
+### Limits
+
+- A failure that shows only on Arm, only in the community edition (code behind `not(feature = "enterprise")`) or only in a release build is found by the nightly run, after the merge.
+- nextest runs each test in its own process. Tests of the `meilisearch` crate that share a server (`Server::new_shared`) start one server per test instead of one per binary.
+- A test retried after a failure passes the run. The flaky report is only in the job's log.
+- A pull request opened before a nightly run restores an older cache, or none on the first nightly run after this change.

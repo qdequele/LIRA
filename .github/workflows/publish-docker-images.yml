@@ -8,9 +8,8 @@ on:
     # The `latest` Docker image push is already done in this CI when releasing a stable version of Meilisearch.
     tags-ignore:
       - latest
-  # Both `schedule` and `workflow_dispatch` build the nightly tag
-  schedule:
-    - cron: '0 23 * * *' # Every day at 11:00pm
+  # `workflow_dispatch` builds the nightly tag. There is no nightly schedule:
+  # LIRA has no Docker Hub credentials (DOCKERHUB_USERNAME, DOCKERHUB_TOKEN).
   workflow_dispatch:
 
 jobs:

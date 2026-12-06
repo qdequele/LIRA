@@ -6,7 +6,9 @@ stdin and prints `key=value` lines, which are also appended to the file named
 by $GITHUB_OUTPUT when it is set:
 
   packages     cargo package selection: `--all`, or `-p a -p b`, or empty
-  features     JSON list of the feature flags worth testing
+  features     JSON list of the feature flags worth testing: both editions
+               with `--full`, otherwise only the one that builds the most
+               code (enterprise, when an affected crate has the feature)
   tests        true when at least one crate has to be tested
   code         true when a file that can change a build was touched
   meilisearch  true when the `meilisearch` crate is affected
@@ -33,6 +35,7 @@ EVERYTHING = [
     "rust-toolchain.toml",
     "clippy.toml",
     ".cargo/*",
+    ".config/nextest.toml",
     ".github/workflows/test-suite.yml",
     ".github/scripts/affected-crates.py",
 ]
@@ -132,9 +135,14 @@ def main():
         packages = " ".join("-p " + name for name in sorted(affected))
 
     # A crate without the `enterprise` feature builds the same in both editions.
-    features = [""]
-    if any(crates[name][2] for name in affected):
-        features.append("--features enterprise")
+    # A pull request tests one edition, the enterprise one when it applies:
+    # it builds the community code too, except what is behind
+    # `not(feature = "enterprise")`, which the full runs still test.
+    enterprise = any(crates[name][2] for name in affected)
+    if "--full" in sys.argv[1:]:
+        features = ["", "--features enterprise"] if enterprise else [""]
+    else:
+        features = ["--features enterprise"] if enterprise else [""]
 
     outputs = {
         "packages": packages,
