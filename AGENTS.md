@@ -102,6 +102,11 @@ Use `tracing` with fields, not interpolated messages. Spans for profiling and be
 
 - `CHANGES.md` lists what LIRA changes from Meilisearch, why, and the result. A change that departs from upstream gets an entry there, in the same four parts (What, Why, Result, Limits). Write only results that were measured, with the date and the method; otherwise write "Not measured yet".
 
+- The [wiki](https://github.com/qdequele/LIRA/wiki) records every test with its result, and the state of the API. When a piece of work is finished, document it there. The wiki is a git repository of its own (`git@github.com:qdequele/LIRA.wiki.git`, branch `master`), and it is public.
+  - **A test or a measurement**: copy the `CHANGES.md` entry to the page of its area (`Tests-Storage.md`, `Tests-Search-and-relevance.md`, `Tests-Indexing.md`, `Tests-Vector-search.md`, `Tests-CI-and-dependencies.md`), and add a row to the table of `Tests-and-results.md` with the date, the result and the status. Update the status when the pull request merges. Remove from "Not measured yet" what is now measured.
+  - **A change to the API** (a route, a parameter, a setting, a default, a launch option, an error code): run `tools/api_reference.py` again, as its header describes. It rewrites the `API-*.md` pages from the OpenAPI file and tags what Meilisearch does not have. Do not edit these pages by hand, except `API-Reference.md`: add the feature to its tables there.
+  - The same rule as in `CHANGES.md` applies: only results that were measured, with the date and the method.
+
 - Commit messages are capitalized, start with a verb, and do not end with punctuation ("Fix the home page button").
 - A change to the database format requires a migration in `milli/src/update/upgrade/` or `index-scheduler/src/upgrade/`.
 - Upstream Meilisearch does not accept AI-generated content in external contributions (CONTRIBUTING.md). Do not open issues or pull requests against `meilisearch/meilisearch` from this fork's work.

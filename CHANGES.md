@@ -335,7 +335,47 @@ Each of the 27 crates compiles when selected alone, with `cargo check --tests -p
 - The lists of top-level paths in the script are kept by hand.
 - The benchmark, fuzzer, OpenAPI and SDK workflows are not changed.
 
-## 7. Shorter pull request CI
+## 7. Prefix databases: correct after deletions, updated from the changed words on additions
+
+### What
+
+- **Bug fix.** When a batch removed the last document of a word, the indexer deleted the entries of every stored prefix of that word, and of every stored prefix that starts with it, and did not compute them again. A prefix search then missed the documents of the other words with that prefix until a later batch wrote one of these words. Now the prefixes of a deleted word are computed again from the word database, and an entry is deleted only when its prefix leaves the list of stored prefixes, by its exact key (`crates/milli/src/update/new/words_prefix_docids.rs`).
+- **All four databases are tracked.** Only the words written to `word_docids` selected the prefixes to update. A batch that changed a word only in the exact word, word field or word position databases left their prefix databases stale. The merge of each of these databases now records its own written and deleted words (`OtherDatabasesChangedWords` in `crates/milli/src/update/new/indexer/word_delta.rs`).
+- **Additions update a prefix without reading all its words.** Before, each prefix touched by a batch was computed again as the union of all its words. Now, for each written word, the indexer compares the entry before the batch (read from the last commit) with the entry after it. When the new entry contains the old one, it adds the difference to the prefixes of the word. When documents left the entry, or a key was deleted, the prefixes of the word are computed again in full.
+- The full computation is still used for prefixes that enter the list of stored prefixes, for settings changes, and when the batch writes more than half of the words of the index.
+- No change to the database format.
+
+### Why
+
+After the first import, the prefix databases were the largest part of the post-processing of a small batch: a batch of 10 documents touches common prefixes ("a", "co", "the"), and each one was computed again from thousands of words. The bug was found while reading this code: on TREC-COVID, after the deletion of one document that held a unique word starting with "z", the prefix search `z` returned 1,629 documents instead of 14,481.
+
+### Result
+
+Measured on 2026-12-06, on a 12-core Apple Silicon laptop that ran other work at the same time. Method: TREC-COVID (IRBench), default settings; all but the last 2,000 documents sent in one request (169,332 documents), then four batches: 1,000 new documents, 10 new documents, 1,000 existing documents replaced by other text, 1,000 documents deleted. Times from the progress trace of each batch. "Prefix databases" is the sum of the word prefix, word prefix field id and word prefix position steps. Two alternated rounds, both shown (round 1 / round 2).
+
+| Batch | Prefix databases, before | Prefix databases, after | Batch duration, before | Batch duration, after |
+|---|---|---|---|---|
+| Add 10 documents | 0.47 s / 0.70 s | 0.05 s / 0.07 s | 0.95 s / 1.48 s | 0.53 s / 2.28 s |
+| Add 1,000 documents | 0.30 s / 0.65 s | 0.17 s / 0.25 s | 2.04 s / 2.76 s | 2.44 s / 3.00 s |
+| Replace 1,000 documents | 0.64 s / 0.78 s | 0.70 s / 0.89 s | 3.27 s / 3.72 s | 3.71 s / 4.11 s |
+| Delete 1,000 documents | 0.65 s / 0.92 s | 0.86 s / 0.88 s | 2.55 s / 3.06 s | 3.12 s / 3.31 s |
+
+- The prefix step is 7 to 10 times shorter for a batch of 10 new documents and about 2 times shorter for 1,000 new documents.
+- Replacements and deletions are not faster: documents leave the entries of their words, so their prefixes are computed in full. Part of the time of "before" on these batches is the bug: it deleted entries without computing them.
+- **The batch durations do not show a gain.** They vary more between rounds than the prefix step weighs: the commit of the 10-document batch took 0.11 s in one round and 1.55 s in the other. The gain on a whole batch is not established by this measure.
+- Tests: `assert_prefix_databases_are_consistent` compares each prefix database with the union computed from its word database, for every stored prefix. Seven tests use it: deletion of a word, additions, a word that moves between documents, replacements and deletions, prefixes that stop being stored, exact attributes, and 40 random batches of additions, replacements and deletions. The first one fails on the code before this change.
+
+### Limits
+
+- One dataset, two rounds, and the machine was not idle.
+- Replacements and deletions keep the full computation. A subtraction is not possible from the prefix entry alone: a document removed from one word can still hold another word with the same prefix.
+- The threshold for the full computation (more than half of the words written) is not tuned.
+- The words FST is still built again at each batch (0.1 to 0.6 s here), and is now the largest step of the post-processing of a small batch. The commit is not changed.
+- Settings changes compute the prefixes in full, as before.
+- An index that already has wrong prefix entries from the bug is not repaired by this change. The entries of a prefix become correct when a later batch computes that prefix in full; a full reimport repairs all of them.
+- The facet search databases are not changed.
+
+## 8. Shorter pull request CI
 
 Status: not merged yet.
 
