@@ -6,7 +6,7 @@ pub use binary_quantized_manhattan::BinaryQuantizedManhattan;
 use bytemuck::{Pod, Zeroable};
 pub use cosine::{Cosine, NodeHeaderCosine};
 pub use euclidean::{Euclidean, NodeHeaderEuclidean};
-pub use hamming::Hamming;
+pub use hamming::{Hamming, HammingQuery};
 pub use manhattan::Manhattan;
 pub use scalar_quantized_cosine::{NodeHeaderScalarQuantizedCosine, ScalarQuantizedCosine};
 
@@ -47,4 +47,22 @@ pub trait Distance: Send + Sync + Sized + Clone + fmt::Debug + 'static {
     }
 
     fn norm_no_header(v: &UnalignedVector<Self::VectorCodec>) -> f32;
+}
+
+/// A distance that can compare a full-precision query with quantized items.
+///
+/// The usual search quantizes the query like the stored vectors, which loses
+/// the same precision on both sides of the comparison. An asymmetric distance
+/// keeps the query as it was sent and only pays for the precision the stored
+/// vectors lost. It reads the same stored vectors and the same graph as the
+/// symmetric distance: nothing changes on disk.
+pub trait AsymmetricDistance: Distance {
+    /// The query, prepared once per search.
+    type Query: Send + Sync;
+
+    /// Prepares a query whose length is the number of dimensions of the items.
+    fn prepare_query(query: &[f32]) -> Self::Query;
+
+    /// Returns a distance on the same scale as [`Distance::distance`].
+    fn asymmetric_distance(query: &Self::Query, item: &Item<Self>) -> f32;
 }

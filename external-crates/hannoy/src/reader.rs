@@ -8,7 +8,7 @@ use roaring::RoaringBitmap;
 use zerodb_typed::types::DecodeIgnore;
 use zerodb_typed::{Env, RoTxn, TxnRead};
 
-use crate::distance::Distance;
+use crate::distance::{AsymmetricDistance, Distance};
 use crate::hnsw::ScoredLink;
 use crate::internals::KeyCodec;
 use crate::item_iter::ItemIter;
@@ -187,6 +187,42 @@ impl<'e, 'a, D: Distance> QueryBuilder<'e, 'a, D> {
         }
     }
 
+    /// Returns the closest items from the provided `vector`, compared at full
+    /// precision with the quantized items (see [`AsymmetricDistance`]).
+    ///
+    /// The distances are on the same scale as the ones of [`Self::by_vector`].
+    pub fn by_vector_asymmetric(&self, rtxn: &impl TxnRead, vector: &[f32]) -> Result<Searched>
+    where
+        D: AsymmetricDistance,
+    {
+        self.by_vector_asymmetric_with_cancellation(rtxn, vector, || false)
+    }
+
+    /// Like [`Self::by_vector_asymmetric`], and stops when `cancel_fn`
+    /// evaluates to true (see [`Self::by_vector_with_cancellation`]).
+    pub fn by_vector_asymmetric_with_cancellation(
+        &self,
+        rtxn: &impl TxnRead,
+        vector: &[f32],
+        cancel_fn: impl Fn() -> bool,
+    ) -> Result<Searched>
+    where
+        D: AsymmetricDistance,
+    {
+        if vector.len() != self.reader.dimensions() {
+            return Err(Error::InvalidVecDimension {
+                expected: self.reader.dimensions(),
+                received: vector.len(),
+            });
+        }
+
+        let query = AsymmetricQuery::<D>(D::prepare_query(vector));
+        match self.reader.nns_by_vec(rtxn, &query, self, cancel_fn)? {
+            Completion::Done(done) => Ok(Searched::new(done, false)),
+            Completion::Cancelled(cancelled) => Ok(Searched::new(cancelled, true)),
+        }
+    }
+
     /// Specify a subset of candidates to inspect. Filters out everything else.
     ///
     /// # Examples
@@ -279,6 +315,27 @@ impl<T> Completion<T> {
     }
 }
 
+/// What a search compares the items with.
+pub(crate) trait QueryScorer<D: Distance> {
+    fn distance_to(&self, item: &Item<D>) -> f32;
+}
+
+/// A query quantized like the items.
+impl<D: Distance> QueryScorer<D> for Item<'_, D> {
+    fn distance_to(&self, item: &Item<D>) -> f32 {
+        D::distance(self, item)
+    }
+}
+
+/// A full-precision query.
+struct AsymmetricQuery<D: AsymmetricDistance>(D::Query);
+
+impl<D: AsymmetricDistance> QueryScorer<D> for AsymmetricQuery<D> {
+    fn distance_to(&self, item: &Item<D>) -> f32 {
+        D::asymmetric_distance(&self.0, item)
+    }
+}
+
 struct Visitor<'a> {
     pub eps: Vec<ItemId>,
     pub level: usize,
@@ -300,7 +357,7 @@ impl<'a> Visitor<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn visit<D: Distance>(
         &self,
-        query: &Item<D>,
+        query: &impl QueryScorer<D>,
         reader: &Reader<D>,
         rtxn: &impl TxnRead,
         path: &mut RoaringBitmap,
@@ -314,7 +371,7 @@ impl<'a> Visitor<'a> {
         // Register all entry points as visited and populate candidates
         for &ep in &self.eps[..] {
             let ve = get_item(reader.database, reader.index, rtxn, ep)?.unwrap();
-            let dist = D::distance(query, &ve);
+            let dist = query.distance_to(&ve);
 
             search_queue.push((Reverse(OrderedFloat(dist)), ep));
             path.insert(ep);
@@ -343,10 +400,8 @@ impl<'a> Visitor<'a> {
                 if !path.insert(point) {
                     continue;
                 }
-                let dist = D::distance(
-                    query,
-                    &get_item(reader.database, reader.index, rtxn, point)?.unwrap(),
-                );
+                let dist = query
+                    .distance_to(&get_item(reader.database, reader.index, rtxn, point)?.unwrap());
 
                 // The search queue can take points that aren't included in the (optional)
                 // candidates bitmap, but the final result must *not* include them.
@@ -747,7 +802,7 @@ impl<'e, D: Distance> Reader<'e, D> {
     fn nns_by_vec(
         &self,
         rtxn: &impl TxnRead,
-        query: &Item<D>,
+        query: &impl QueryScorer<D>,
         opt: &QueryBuilder<D>,
         cancel_fn: impl Fn() -> bool,
     ) -> Result<Completion<Vec<(ItemId, f32)>>> {
@@ -772,7 +827,7 @@ impl<'e, D: Distance> Reader<'e, D> {
     /// Directly retrieves items in the candidate list and ranks them by distance to the query.
     fn brute_force_search(
         &self,
-        query: &Item<D>,
+        query: &impl QueryScorer<D>,
         rtxn: &impl TxnRead,
         candidates: &RoaringBitmap,
         count: usize,
@@ -796,7 +851,7 @@ impl<'e, D: Distance> Reader<'e, D> {
             };
             let vector = UnalignedVector::from_vec(vector);
             let item = Item { header: D::new_header(&vector), vector };
-            let distance = D::distance(&item, query);
+            let distance = query.distance_to(&item);
 
             // We make sure we maintain the number of items
             // in the heap at a maximum of count elements.
@@ -828,7 +883,7 @@ impl<'e, D: Distance> Reader<'e, D> {
     /// execution of the hnsw search and returns partial results so far.
     fn hnsw_search(
         &self,
-        query: &Item<D>,
+        query: &impl QueryScorer<D>,
         rtxn: &impl TxnRead,
         opt: &QueryBuilder<D>,
         cancel_fn: impl Fn() -> bool,

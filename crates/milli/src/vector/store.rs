@@ -186,6 +186,34 @@ pub struct VectorStore {
     oversampling: f32,
 }
 
+/// How a query vector is compared with the vectors of a hannoy store.
+trait HannoySearch: hannoy::Distance {
+    fn search_by_vector<'a>(
+        searcher: &hannoy::QueryBuilder<'_, 'a, Self>,
+        rtxn: &RoTxn,
+        vector: &'a [f32],
+        cancel_fn: impl Fn() -> bool,
+    ) -> Result<Searched, hannoy::Error> {
+        searcher.by_vector_with_cancellation(rtxn, vector, cancel_fn)
+    }
+}
+
+impl HannoySearch for Cosine {}
+impl HannoySearch for ScalarQuantizedCosine {}
+
+/// The query keeps its full precision when compared with binary vectors: only
+/// the stored vectors pay for the quantization.
+impl HannoySearch for Hamming {
+    fn search_by_vector<'a>(
+        searcher: &hannoy::QueryBuilder<'_, 'a, Self>,
+        rtxn: &RoTxn,
+        vector: &'a [f32],
+        cancel_fn: impl Fn() -> bool,
+    ) -> Result<Searched, hannoy::Error> {
+        searcher.by_vector_asymmetric_with_cancellation(rtxn, vector, cancel_fn)
+    }
+}
+
 /// Runs `$body` with `$db` bound to the hannoy database typed for the
 /// quantization of the store.
 macro_rules! with_hannoy_db {
@@ -1248,7 +1276,7 @@ impl VectorStore {
         Ok(results)
     }
 
-    fn _hannoy_nns_by_vector<D: hannoy::Distance>(
+    fn _hannoy_nns_by_vector<D: HannoySearch>(
         &self,
         rtxn: &RoTxn,
         db: hannoy::Database<'static, D>,
@@ -1270,7 +1298,7 @@ impl VectorStore {
             }
 
             let Searched { mut nns, did_cancel: _ } =
-                searcher.by_vector_with_cancellation(rtxn, vector, || deadline.exceeded())?;
+                D::search_by_vector(&searcher, rtxn, vector, || deadline.exceeded())?;
             results.append(&mut nns);
         }
 
@@ -1288,7 +1316,7 @@ impl VectorStore {
     /// cosine distance on the originals picks the best `limit` among them. The
     /// returned distances are then cosine distances, as with a non-quantized
     /// embedder.
-    fn _hannoy_quantized_nns_by_vector<D: hannoy::Distance>(
+    fn _hannoy_quantized_nns_by_vector<D: HannoySearch>(
         &self,
         rtxn: &RoTxn,
         db: hannoy::Database<'static, D>,
@@ -1321,7 +1349,7 @@ impl VectorStore {
                 searcher.candidates(filter);
             }
             let Searched { nns, did_cancel: _ } =
-                searcher.by_vector_with_cancellation(rtxn, vector, || deadline.exceeded())?;
+                D::search_by_vector(&searcher, rtxn, vector, || deadline.exceeded())?;
             candidates.push(nns);
         }
 

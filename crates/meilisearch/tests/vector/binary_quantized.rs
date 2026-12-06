@@ -610,3 +610,65 @@ async fn try_to_change_rescore_after_quantization() {
     }
     "#);
 }
+
+/// The query is not quantized: two documents that differ from its signs by one
+/// bit each are told apart by the size of the query's values.
+#[actix_rt::test]
+async fn binary_search_keeps_the_precision_of_the_query() {
+    let server = Server::new_shared();
+    let index = server.unique_index();
+
+    let (response, code) = index
+        .update_settings(json!({
+          "embedders": {
+              "manual": {
+                  "source": "userProvided",
+                  "dimensions": 3,
+                  "binaryQuantized": true,
+              }
+          },
+        }))
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(response.uid()).await.succeeded();
+
+    // The signs of the query are (+, +, -).
+    let (value, code) = index
+        .add_documents(
+            json!([
+              {"id": 0, "name": "differs where the query is small", "_vectors": {"manual": [1.0, -1.0, -1.0]}},
+              {"id": 1, "name": "differs where the query is large", "_vectors": {"manual": [-1.0, 1.0, -1.0]}},
+              {"id": 2, "name": "same signs", "_vectors": {"manual": [1.0, 1.0, -1.0]}},
+            ]),
+            None,
+        )
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(value.uid()).await.succeeded();
+
+    let (response, code) = index
+        .search_post(json!({
+            "vector": [5.0, 0.1, -0.1],
+            "hybrid": {"semanticRatio": 1.0, "embedder": "manual"},
+            "showRankingScore": true,
+            "attributesToRetrieve": ["name"],
+        }))
+        .await;
+    snapshot!(code, @"200 OK");
+    snapshot!(json_string!(response["hits"]), @r#"
+    [
+      {
+        "name": "same signs",
+        "_rankingScore": 0.99062979221344
+      },
+      {
+        "name": "differs where the query is small",
+        "_rankingScore": 0.9900887608528136
+      },
+      {
+        "name": "differs where the query is large",
+        "_rankingScore": 0.9635773301124572
+      }
+    ]
+    "#);
+}
