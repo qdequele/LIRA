@@ -578,7 +578,7 @@ The effect of `opt-level = 3` on the vendored stores' tests is not measured yet.
 
 ## 10. One `quantization` setting, scalar quantization and a rescoring oversampling setting
 
-Status: not merged yet ([#34](https://github.com/qdequele/LIRA/pull/34)).
+Status: merged on 2026-12-06 ([#34](https://github.com/qdequele/LIRA/pull/34)).
 
 ### What
 
@@ -633,4 +633,47 @@ Recall on synthetic vectors only, on a release build on macOS (2026-12-06), with
 - Oversampling is a setting of the embedder, not a search parameter.
 - "Similar documents" still does not rescore (entry 5).
 - Dump export and import with the two new settings are not tested.
-- Not built: Qdrant's 1.5-bit and 2-bit binary quantization, its asymmetric search (a full-precision query against quantized vectors) and product quantization. The 1.5-bit, 2-bit and product ones need a distance that reads state trained on the collection.
+- Not built: Qdrant's 1.5-bit and 2-bit binary quantization, its asymmetric search (a full-precision query against quantized vectors; entry 11 builds it for the binary quantization) and product quantization. The 1.5-bit, 2-bit and product ones need a distance that reads state trained on the collection.
+
+## 11. Binary-quantized search with a full-precision query
+
+Status: not merged yet.
+
+### What
+
+- A search in a binary-quantized embedder no longer quantizes the query. The query keeps its `f32` values and is compared with the stored bits. Qdrant calls this asymmetric quantization.
+- hannoy (vendored) has a new trait, `AsymmetricDistance`, implemented for `Hamming`, and two new search methods, `by_vector_asymmetric` and `by_vector_asymmetric_with_cancellation`.
+    - A stored bit stands for `+1` when set and `-1` otherwise. The distance is `(1 - cos(query, signs)) / 2`, on the scale of hannoy's Hamming distance: a query that is itself a vector of signs gets the same distance as before.
+    - The query is prepared once per search into small tables (16 sums for each half of a stored byte), so a comparison costs one lookup per 4 dimensions and no multiplication.
+- Nothing changes on disk: the stored vectors and the graph are the ones the Hamming distance built. There is no setting and no migration.
+- milli uses it for every vector search in a binary-quantized hannoy store, with or without `rescore`. With `rescore`, it picks the candidates that the exact cosine then reorders.
+
+### Why
+
+Quantizing the query throws away its precision for nothing: the query is in memory, at full precision, for the whole search. Only the stored vectors need to be small. Entry 5 measured how much binary quantization loses without rescoring; part of that loss came from the query.
+
+### Result
+
+Recall on synthetic vectors only, on a release build on macOS (2026-12-06), with hannoy's `measure_asymmetric_recall` test (`cargo test --release -p hannoy measure_asymmetric_recall -- --ignored --nocapture`): 20,000 vectors drawn from 64 Gaussian clusters, 200 queries from the same distribution, against exact cosine search, 30 results fetched, `ef_search` 100, one thread. Same binary store and same graph for both rows of a size.
+
+| Dimensions | Query | Recall@10 | Exact top 10 among the 30 fetched | Time per query (two runs) |
+|---|---|---|---|---|
+| 256 | quantized (Hamming) | 0.162 | 0.343 | 161 µs, 160 µs |
+| 256 | full precision | 0.195 | 0.399 | 169 µs, 153 µs |
+| 768 | quantized (Hamming) | 0.147 | 0.325 | 175 µs, 164 µs |
+| 768 | full precision | 0.183 | 0.392 | 175 µs, 181 µs |
+
+- Recall@10 rises by 0.033 and 0.036. The share of the exact top 10 that a rescoring with an oversampling of 3 can reach rises by 0.056 and 0.067.
+- The time per query is within the variation between the two runs, on a machine that was not idle.
+- These vectors are hard for binary quantization: recall stays low in both rows.
+
+**Relevance on real embeddings (IRBench) is not measured yet.**
+
+### Limits
+
+- The ranking scores of a binary-quantized embedder without `rescore` change: they come from the cosine between the query and the signs, not from the count of differing bits.
+- "Similar documents" still compares bits with bits: it starts from a stored vector, which has no full-precision values unless `rescore` kept them.
+- Only the hannoy backend. An index still on arroy searches as before.
+- The scalar quantization (entry 10) still quantizes the query. The same trait could cover it.
+- The table lookups are plain Rust, with no hand-written SIMD.
+- It cannot be turned off, so the two searches cannot be compared on one instance.

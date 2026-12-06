@@ -98,7 +98,7 @@ mod tests;
 mod ordered_float;
 mod unaligned_vector;
 
-pub use distance::Distance;
+pub use distance::{AsymmetricDistance, Distance};
 pub use error::Error;
 use key::{Key, Prefix, PrefixCodec};
 use metadata::{Metadata, MetadataCodec};

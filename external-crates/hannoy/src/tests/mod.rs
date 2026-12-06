@@ -14,6 +14,7 @@ use zerodb_typed::{Env, EnvOpenOptions};
 use crate::version::VersionCodec;
 use crate::{Database, Distance, MetadataCodec, NodeCodec, NodeMode, Reader, Writer};
 
+mod asymmetric;
 mod fuzz;
 mod reader;
 mod rescore;
