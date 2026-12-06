@@ -1,8 +1,8 @@
 use std::time::Duration;
 
+use actix_sse::{self as sse, Event, Sse};
 use actix_web::web::{self, Data};
 use actix_web::{HttpResponse, Responder};
-use actix_web_lab::sse::{self, Event, Sse};
 use deserr::actix_web::AwebQueryParameter;
 use index_scheduler::{IndexScheduler, ModifiedTasks, Query};
 use meilisearch_types::batch_view::BatchView;
@@ -304,7 +304,7 @@ async fn get_batches_stream(
             }
 
             for task in batches.iter().map(BatchView::from_batch) {
-                let data = sse::Data::new_json(task).unwrap();
+                let data = sse::Data::new(serde_json::to_string(&task).unwrap());
                 if tx.send(Event::Data(data)).await.is_err() {
                     break 'listener;
                 }

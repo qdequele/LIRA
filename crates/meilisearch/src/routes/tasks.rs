@@ -2,9 +2,9 @@ pub mod compact;
 
 use std::io::ErrorKind;
 
+use actix_sse::{self as sse, Event, Sse};
 use actix_web::web::Data;
 use actix_web::{web, HttpRequest, HttpResponse, Responder};
-use actix_web_lab::sse::{self, Event, Sse};
 use deserr::actix_web::AwebQueryParameter;
 use deserr::Deserr;
 use index_scheduler::{IndexScheduler, ModifiedTasks, Query, TaskId};
@@ -674,7 +674,7 @@ async fn get_tasks_stream(
             };
 
             for task in tasks.iter().map(TaskView::from_task) {
-                let data = sse::Data::new_json(task).unwrap();
+                let data = sse::Data::new(serde_json::to_string(&task).unwrap());
                 if tx.send(Event::Data(data)).await.is_err() {
                     break 'listener;
                 }

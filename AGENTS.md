@@ -23,7 +23,7 @@ What the fork changed (commits after `94a613c79`, the last upstream merge):
 
 ## Commands
 
-The toolchain is pinned by `rust-toolchain.toml` (1.100.0).
+The toolchain is pinned by `rust-toolchain.toml` (1.100.1).
 
 ```bash
 cargo run --release                      # run the server (http://localhost:7700)
@@ -35,7 +35,7 @@ cargo clippy --all-targets --features enterprise -- --deny warnings -D clippy::t
 cargo fmt --all -- --check
 ```
 
-On a pull request, CI tests only the crates the change affects: those it touches and those that depend on them (`.github/scripts/affected-crates.py`). The whole suite runs every night, on each pushed tag and on manual runs; a merge to `main` runs nothing more. The workflows that publish a release (binaries, Docker images, APT and Homebrew) wait for the run on its tag and publish nothing when it fails (`wait-for-test-suite.yml`). A new top-level file or directory that a build or a test reads must be listed in that script's `EVERYTHING`; one that no crate reads, in `NOTHING`. A path in neither list selects the whole suite.
+On a pull request, CI tests only the crates the change affects: those it touches and those that depend on them (`.github/scripts/affected-crates.py`). It tests them on x86 only, in the enterprise edition when one of them has the feature, with `cargo nextest` (configuration in `.config/nextest.toml`) and then the doctests. Clippy checks both editions. The whole suite (Arm, both editions, macOS, all features, the release build) runs every night, on each pushed tag and on manual runs; a merge to `main` runs nothing more. Only the nightly run, on `main`, saves the Rust caches that pull requests restore. The workflows that publish a release (binaries, Docker images, APT and Homebrew) wait for the run on its tag and publish nothing when it fails (`wait-for-test-suite.yml`). A new top-level file or directory that a build or a test reads must be listed in that script's `EVERYTHING`; one that no crate reads, in `NOTHING`. A path in neither list selects the whole suite.
 
 CI sets `RUSTFLAGS="-D warnings"`. `clippy.toml` forbids `dbg!` and `tar::Archive::unpack` (use `ArchiveExt::safe_unpack`).
 

@@ -7,8 +7,9 @@ on:
     - cron: "0 5 * * *"
   pull_request:
   merge_group:
-  # Pull requests test only the crates their changes affect. The whole suite,
-  # with the jobs pull requests never run, runs every night and on each tag.
+  # Pull requests test only the crates their changes affect, on x86 and in one
+  # edition. The whole suite, with the jobs pull requests never run, runs
+  # every night and on each tag.
   # The workflows that publish a release wait for the run on its tag
   # (wait-for-test-suite.yml), so the triggers must match theirs.
   push:
@@ -24,6 +25,10 @@ env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
   RUSTFLAGS: "-D warnings"
+  # Pull requests restore the caches but never save them: the GitHub cache
+  # holds 10 GB, and a pull request can only restore the caches of its own
+  # branch and of `main`. The nightly run, on `main`, saves them.
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
   # Finds the crates a pull request affects: those it changes and those that
@@ -59,8 +64,10 @@ jobs:
     if: needs.changes.outputs.tests == 'true'
     runs-on: ${{ matrix.runner }}
     strategy:
+      fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        # Arm runs about 1.5 times slower than x86 and rarely fails alone.
+        runner: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-24.04"]' || '["ubuntu-24.04", "ubuntu-24.04-arm"]') }}
         features: ${{ fromJSON(needs.changes.outputs.features) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,13 +82,23 @@ jobs:
       - name: check free space after
         run: df -h
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.features }}
+          save-if: ${{ env.SAVE_CACHE == 'true' && matrix.runner == 'ubuntu-24.04' }}
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+        with:
+          tool: cargo-nextest
       - name: Run cargo build without any default features
+        if: github.event_name != 'pull_request'
         run: cargo build --locked --no-default-features ${{ needs.changes.outputs.packages }}
-      - name: Run cargo test
-        run: cargo test --locked ${{ needs.changes.outputs.packages }} ${{ matrix.features }}
+      # nextest runs the tests of every binary in parallel; cargo test runs one
+      # binary after the other. nextest does not run doctests.
+      - name: Run cargo nextest
+        run: cargo nextest run --locked --profile ci ${{ needs.changes.outputs.packages }} ${{ matrix.features }}
+      - name: Run doctests
+        run: cargo test --locked --doc ${{ needs.changes.outputs.packages }} ${{ matrix.features }}
 
   test-macos:
     name: Tests on ${{ matrix.os }}
@@ -95,7 +112,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
       - name: Run cargo build without any default features
         run: cargo build --locked --no-default-features --all
       - name: Run cargo test
@@ -181,8 +200,9 @@ jobs:
 
   build:
     name: Build in release
+    # The test jobs already compile everything a pull request changes.
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: github.event_name != 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -193,12 +213,14 @@ jobs:
           sudo rm -rf "/usr/local/lib/android" || true
           sudo rm -rf "/usr/local/share/boost" || true
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: false
       - name: Build
         run: cargo build --release --locked --target x86_64-unknown-linux-gnu
 
   clippy:
-    name: Run Clippy
+    name: Run Clippy and rustfmt
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
@@ -213,28 +235,16 @@ jobs:
           sudo rm -rf "/usr/share/dotnet" || true
           sudo rm -rf "/usr/local/lib/android" || true
           sudo rm -rf "/usr/local/share/boost" || true
+      - name: Run cargo fmt
+        if: matrix.features == ''
+        run: cargo fmt --all -- --check
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.features }}
+          save-if: ${{ env.SAVE_CACHE == 'true' }}
       - name: Run cargo clippy
         run: cargo clippy --all-targets ${{ matrix.features }} -- --deny warnings -D clippy::todo
-
-  fmt:
-    name: Run Rustfmt
-    needs: changes
-    if: needs.changes.outputs.code == 'true'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Clean space as per https://github.com/actions/virtual-environments/issues/709
-        run: |
-          sudo rm -rf "/opt/ghc" || true
-          sudo rm -rf "/usr/share/dotnet" || true
-          sudo rm -rf "/usr/local/lib/android" || true
-          sudo rm -rf "/usr/local/share/boost" || true
-      - name: Cache dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
-      - name: Run cargo fmt
-        run: cargo fmt --all -- --check
 
   declarative-tests:
     name: Run declarative tests
@@ -252,7 +262,9 @@ jobs:
           sudo rm -rf "/usr/local/lib/android" || true
           sudo rm -rf "/usr/local/share/boost" || true
       - name: Cache dependencies
-        uses: Swatinem/rust-cache@c19371144df3bb44fab255c43d04cbc2ab54d1c4 # v2.9.1
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ env.SAVE_CACHE == 'true' }}
       - name: Run declarative tests
         run: |
           # The other workloads start an LMDB release of Meilisearch, then upgrade

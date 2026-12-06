@@ -527,7 +527,7 @@ impl IndexFilter {
                     let xyz_base_point = lat_lng_to_xyz(&base_point);
 
                     let result = rtree
-                        .nearest_neighbor_iter(&xyz_base_point)
+                        .nearest_neighbor_iter(xyz_base_point)
                         .take_while(|point| {
                             distance_between_two_points(&base_point, &point.data.1)
                                 <= radius + f64::EPSILON

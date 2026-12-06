@@ -1,0 +1,18 @@
+# cargo-nextest configuration. CI runs `cargo nextest run --profile ci`;
+# `cargo test` still works and ignores this file.
+
+[profile.ci]
+# Report every failing test, not only the first one.
+fail-fast = false
+# A test that fails then passes is reported as flaky and does not fail the run.
+retries = 1
+failure-output = "immediate-final"
+
+# These tests download the same Hugging Face models. Run in parallel processes,
+# they compete for the lock of the model cache and can fail to acquire it.
+[test-groups.huggingface]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = "test(/huggingface|import_vectors/)"
+test-group = "huggingface"

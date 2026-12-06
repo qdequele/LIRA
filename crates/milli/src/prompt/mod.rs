@@ -1,6 +1,11 @@
+// liquid's object API is written in `kstring` types, which `kstring` 2.0.5 marks
+// deprecated; there is no other way to implement liquid's traits.
+#[allow(deprecated)]
 mod context;
+#[allow(deprecated)]
 mod document;
 pub mod error;
+#[allow(deprecated)]
 mod fields;
 
 use std::cell::RefCell;

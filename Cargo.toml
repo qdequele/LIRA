@@ -63,3 +63,12 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.gemm-f16]
 opt-level = 3
+
+# The vendored vector and geo stores compute distances and cells in tight
+# loops. Unoptimized, their own tests take most of the test suite's time.
+[profile.dev.package.hannoy]
+opt-level = 3
+[profile.dev.package.arroy]
+opt-level = 3
+[profile.dev.package.cellulite]
+opt-level = 3

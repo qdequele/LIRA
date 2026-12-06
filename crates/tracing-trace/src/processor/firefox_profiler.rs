@@ -2,15 +2,13 @@ use std::collections::HashMap;
 
 use fxprof_processed_profile::{
     CategoryHandle, CategoryPairHandle, CounterHandle, CpuDelta, Frame, FrameFlags, FrameInfo,
-    MarkerDynamicField, MarkerFieldFormat, MarkerLocation, MarkerSchema, MarkerSchemaField,
-    ProcessHandle, Profile, ProfilerMarker, ReferenceTimestamp, SamplingInterval, StringHandle,
-    Timestamp,
+    MarkerFieldFlags, MarkerFieldFormat, MarkerLocations, ProcessHandle, Profile,
+    ReferenceTimestamp, SamplingInterval, StaticSchemaMarker, StaticSchemaMarkerField,
+    StringHandle, Timestamp,
 };
-use serde_json::json;
 
 use crate::entry::{
-    Entry, Event, MemoryStats, NewCallsite, NewSpan, ResourceId, SpanClose, SpanEnter, SpanExit,
-    SpanId,
+    Entry, MemoryStats, NewCallsite, NewSpan, ResourceId, SpanClose, SpanEnter, SpanExit, SpanId,
 };
 use crate::{Error, TraceReader};
 
@@ -97,18 +95,14 @@ pub fn to_firefox_profile<R: std::io::Read>(
                 let thread_handle = threads.get(&span.thread_id).unwrap();
 
                 let frames = make_frames(span, &spans, &calls, subcategory);
+                let stack =
+                    profile.intern_stack_frames(*thread_handle, frames.iter().rev().cloned());
 
-                profile.add_sample(
-                    *thread_handle,
-                    to_timestamp(begin),
-                    frames.iter().rev().cloned(),
-                    CpuDelta::ZERO,
-                    1,
-                );
+                profile.add_sample(*thread_handle, to_timestamp(begin), stack, CpuDelta::ZERO, 1);
                 profile.add_sample(
                     *thread_handle,
                     to_timestamp(time),
-                    frames.iter().rev().cloned(),
+                    stack,
                     CpuDelta::from_nanos((time - begin).as_nanos() as u64),
                     1,
                 );
@@ -122,23 +116,27 @@ pub fn to_firefox_profile<R: std::io::Read>(
                     &mut last_memory,
                 );
 
-                let (callsite, _) = calls.get(&span.call_id).unwrap();
+                let (callsite, name) = calls.get(&span.call_id).unwrap();
 
                 let memory_delta =
                     begin_memory.zip(memory).and_then(|(begin, end)| end.checked_sub(begin));
-                let marker = SpanMarker { callsite, span: &span, memory_delta };
+                let marker = SpanMarker {
+                    name: *name,
+                    location: CallsiteLocation::new(&mut profile, callsite),
+                    span_id: span.id.to_u64(),
+                    thread_id: span.thread_id.to_usize(),
+                    memory_delta,
+                };
 
-                profile.add_marker_with_stack(
+                let marker = profile.add_marker(
                     *thread_handle,
-                    CategoryHandle::OTHER,
-                    &callsite.name,
-                    marker,
                     fxprof_processed_profile::MarkerTiming::Interval(
                         to_timestamp(begin),
                         to_timestamp(time),
                     ),
-                    frames.iter().rev().cloned(),
-                )
+                    marker,
+                );
+                profile.set_marker_stack(*thread_handle, marker, stack);
             }
             Entry::Event(event) => {
                 let span = event
@@ -157,14 +155,10 @@ pub fn to_firefox_profile<R: std::io::Read>(
                 let frames = span
                     .map(|span| make_frames(span, &spans, &calls, subcategory))
                     .unwrap_or_default();
+                let stack =
+                    profile.intern_stack_frames(*thread_handle, frames.iter().rev().cloned());
 
-                profile.add_sample(
-                    *thread_handle,
-                    timestamp,
-                    frames.iter().rev().cloned(),
-                    CpuDelta::ZERO,
-                    1,
-                );
+                profile.add_sample(*thread_handle, timestamp, stack, CpuDelta::ZERO, 1);
 
                 let memory_delta = add_memory_samples(
                     &mut profile,
@@ -175,18 +169,22 @@ pub fn to_firefox_profile<R: std::io::Read>(
                     &mut last_memory,
                 );
 
-                let (callsite, _) = calls.get(&event.call_id).unwrap();
+                let (callsite, name) = calls.get(&event.call_id).unwrap();
 
-                let marker = EventMarker { callsite, event: &event, memory_delta };
+                let marker = EventMarker {
+                    name: *name,
+                    location: CallsiteLocation::new(&mut profile, callsite),
+                    parent_span_id: event.parent_id.map(|id| id.to_u64()),
+                    thread_id: event.thread_id.to_usize(),
+                    memory_delta,
+                };
 
-                profile.add_marker_with_stack(
+                let marker = profile.add_marker(
                     *thread_handle,
-                    CategoryHandle::OTHER,
-                    &callsite.name,
-                    marker,
                     fxprof_processed_profile::MarkerTiming::Instant(timestamp),
-                    frames.iter().rev().cloned(),
+                    marker,
                 );
+                profile.set_marker_stack(*thread_handle, marker, stack);
 
                 last_timestamp = timestamp;
             }
@@ -276,176 +274,157 @@ enum SpanStatus {
     Inside { time: std::time::Duration, memory: Option<MemoryStats> },
 }
 
-struct SpanMarker<'a> {
-    span: &'a NewSpan,
-    callsite: &'a NewCallsite,
+/// The source location of a callsite, with its strings interned in the profile.
+struct CallsiteLocation {
+    filename: StringHandle,
+    line: Option<u32>,
+    module_path: StringHandle,
+}
+
+impl CallsiteLocation {
+    fn new(profile: &mut Profile, callsite: &NewCallsite) -> Self {
+        Self {
+            filename: profile.intern_string(callsite.file.as_deref().unwrap_or_default()),
+            line: callsite.line,
+            module_path: profile.intern_string(callsite.module_path.as_deref().unwrap_or_default()),
+        }
+    }
+}
+
+/// The value of a number field that has no value: it is written as `null`.
+fn optional_number(value: Option<f64>) -> f64 {
+    value.unwrap_or(f64::NAN)
+}
+
+const RESIDENT_LABEL: &str =
+    "Resident set size, measured in bytes while this function was executing";
+
+const fn field(
+    key: &'static str,
+    label: &'static str,
+    format: MarkerFieldFormat,
+    flags: MarkerFieldFlags,
+) -> StaticSchemaMarkerField {
+    StaticSchemaMarkerField { key, label, format, flags }
+}
+
+const LOCATIONS: MarkerLocations = MarkerLocations::MARKER_TABLE
+    .union(MarkerLocations::MARKER_CHART)
+    .union(MarkerLocations::TIMELINE_OVERVIEW);
+
+struct SpanMarker {
+    name: StringHandle,
+    location: CallsiteLocation,
+    span_id: u64,
+    thread_id: usize,
     memory_delta: Option<MemoryStats>,
 }
 
-impl ProfilerMarker for SpanMarker<'_> {
-    const MARKER_TYPE_NAME: &'static str = "span";
+impl StaticSchemaMarker for SpanMarker {
+    const UNIQUE_MARKER_TYPE_NAME: &'static str = "span";
+    const LOCATIONS: MarkerLocations = LOCATIONS;
+    const TOOLTIP_LABEL: Option<&'static str> =
+        Some("{marker.name} - {marker.data.filename}:{marker.data.line}");
+    const TABLE_LABEL: Option<&'static str> = Some("{marker.data.filename}:{marker.data.line}");
+    // `string_field_value` and `number_field_value` receive the index of a field in this list.
+    const FIELDS: &'static [StaticSchemaMarkerField] = &[
+        field("filename", "File name", MarkerFieldFormat::FilePath, MarkerFieldFlags::SEARCHABLE),
+        field("line", "Line", MarkerFieldFormat::Integer, MarkerFieldFlags::SEARCHABLE),
+        field(
+            "module_path",
+            "Module path",
+            MarkerFieldFormat::String,
+            MarkerFieldFlags::SEARCHABLE,
+        ),
+        field("span_id", "Span ID", MarkerFieldFormat::Integer, MarkerFieldFlags::SEARCHABLE),
+        field("thread_id", "Thread ID", MarkerFieldFormat::Integer, MarkerFieldFlags::SEARCHABLE),
+        field("resident", RESIDENT_LABEL, MarkerFieldFormat::Bytes, MarkerFieldFlags::empty()),
+    ];
 
-    fn schema() -> MarkerSchema {
-        let fields = vec![
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "filename",
-                label: "File name",
-                format: MarkerFieldFormat::FilePath,
-                searchable: true,
-            }),
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "line",
-                label: "Line",
-                format: MarkerFieldFormat::Integer,
-                searchable: true,
-            }),
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "module_path",
-                label: "Module path",
-                format: MarkerFieldFormat::String,
-                searchable: true,
-            }),
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "span_id",
-                label: "Span ID",
-                format: MarkerFieldFormat::Integer,
-                searchable: true,
-            }),
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "thread_id",
-                label: "Thread ID",
-                format: MarkerFieldFormat::Integer,
-                searchable: true,
-            }),
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "resident",
-                label: "Resident set size, measured in bytes while this function was executing",
-                format: MarkerFieldFormat::Bytes,
-                searchable: false,
-            }),
-        ];
+    fn name(&self, _profile: &mut Profile) -> StringHandle {
+        self.name
+    }
 
-        MarkerSchema {
-            type_name: Self::MARKER_TYPE_NAME,
-            locations: vec![
-                MarkerLocation::MarkerTable,
-                MarkerLocation::MarkerChart,
-                MarkerLocation::TimelineOverview,
-            ],
-            chart_label: None,
-            tooltip_label: Some("{marker.name} - {marker.data.filename}:{marker.data.line}"),
-            table_label: Some("{marker.data.filename}:{marker.data.line}"),
-            fields,
+    fn category(&self, _profile: &mut Profile) -> CategoryHandle {
+        CategoryHandle::OTHER
+    }
+
+    fn string_field_value(&self, field_index: u32) -> StringHandle {
+        match field_index {
+            0 => self.location.filename,
+            2 => self.location.module_path,
+            _ => unreachable!("not a string field"),
         }
     }
 
-    fn json_marker_data(&self) -> serde_json::Value {
-        let filename = self.callsite.file.as_deref();
-        let line = self.callsite.line;
-        let module_path = self.callsite.module_path.as_deref();
-        let span_id = self.span.id;
-        let thread_id = self.span.thread_id;
-
-        let mut value = json!({
-            "type": Self::MARKER_TYPE_NAME,
-            "filename": filename,
-            "line": line,
-            "module_path": module_path,
-            "span_id": span_id,
-            "thread_id": thread_id,
-        });
-
-        if let Some(MemoryStats { resident }) = self.memory_delta {
-            value["resident"] = json!(resident);
+    fn number_field_value(&self, field_index: u32) -> f64 {
+        match field_index {
+            1 => optional_number(self.location.line.map(f64::from)),
+            3 => self.span_id as f64,
+            4 => self.thread_id as f64,
+            5 => optional_number(self.memory_delta.map(|stats| stats.resident as f64)),
+            _ => unreachable!("not a number field"),
         }
-
-        value
     }
 }
 
-struct EventMarker<'a> {
-    event: &'a Event,
-    callsite: &'a NewCallsite,
+struct EventMarker {
+    name: StringHandle,
+    location: CallsiteLocation,
+    parent_span_id: Option<u64>,
+    thread_id: usize,
     memory_delta: Option<MemoryStats>,
 }
 
-impl ProfilerMarker for EventMarker<'_> {
-    const MARKER_TYPE_NAME: &'static str = "tracing-event";
+impl StaticSchemaMarker for EventMarker {
+    const UNIQUE_MARKER_TYPE_NAME: &'static str = "tracing-event";
+    const LOCATIONS: MarkerLocations = LOCATIONS;
+    const TOOLTIP_LABEL: Option<&'static str> =
+        Some("{marker.name} - {marker.data.filename}:{marker.data.line}");
+    const TABLE_LABEL: Option<&'static str> = Some("{marker.data.filename}:{marker.data.line}");
+    // `string_field_value` and `number_field_value` receive the index of a field in this list.
+    const FIELDS: &'static [StaticSchemaMarkerField] = &[
+        field("filename", "File name", MarkerFieldFormat::FilePath, MarkerFieldFlags::SEARCHABLE),
+        field("line", "Line", MarkerFieldFormat::Integer, MarkerFieldFlags::SEARCHABLE),
+        field(
+            "module_path",
+            "Module path",
+            MarkerFieldFormat::String,
+            MarkerFieldFlags::SEARCHABLE,
+        ),
+        field(
+            "parent_span_id",
+            "Parent Span ID",
+            MarkerFieldFormat::Integer,
+            MarkerFieldFlags::SEARCHABLE,
+        ),
+        field("thread_id", "Thread ID", MarkerFieldFormat::Integer, MarkerFieldFlags::SEARCHABLE),
+        field("resident", RESIDENT_LABEL, MarkerFieldFormat::Bytes, MarkerFieldFlags::empty()),
+    ];
 
-    fn schema() -> MarkerSchema {
-        let fields = vec![
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "filename",
-                label: "File name",
-                format: MarkerFieldFormat::FilePath,
-                searchable: true,
-            }),
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "line",
-                label: "Line",
-                format: MarkerFieldFormat::Integer,
-                searchable: true,
-            }),
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "module_path",
-                label: "Module path",
-                format: MarkerFieldFormat::String,
-                searchable: true,
-            }),
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "parent_span_id",
-                label: "Parent Span ID",
-                format: MarkerFieldFormat::Integer,
-                searchable: true,
-            }),
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "thread_id",
-                label: "Thread ID",
-                format: MarkerFieldFormat::Integer,
-                searchable: true,
-            }),
-            MarkerSchemaField::Dynamic(MarkerDynamicField {
-                key: "resident",
-                label: "Resident set size, measured in bytes while this function was executing",
-                format: MarkerFieldFormat::Bytes,
-                searchable: false,
-            }),
-        ];
+    fn name(&self, _profile: &mut Profile) -> StringHandle {
+        self.name
+    }
 
-        MarkerSchema {
-            type_name: Self::MARKER_TYPE_NAME,
-            locations: vec![
-                MarkerLocation::MarkerTable,
-                MarkerLocation::MarkerChart,
-                MarkerLocation::TimelineOverview,
-            ],
-            chart_label: None,
-            tooltip_label: Some("{marker.name} - {marker.data.filename}:{marker.data.line}"),
-            table_label: Some("{marker.data.filename}:{marker.data.line}"),
-            fields,
+    fn category(&self, _profile: &mut Profile) -> CategoryHandle {
+        CategoryHandle::OTHER
+    }
+
+    fn string_field_value(&self, field_index: u32) -> StringHandle {
+        match field_index {
+            0 => self.location.filename,
+            2 => self.location.module_path,
+            _ => unreachable!("not a string field"),
         }
     }
 
-    fn json_marker_data(&self) -> serde_json::Value {
-        let filename = self.callsite.file.as_deref();
-        let line = self.callsite.line;
-        let module_path = self.callsite.module_path.as_deref();
-        let span_id = self.event.parent_id;
-        let thread_id = self.event.thread_id;
-
-        let mut value = json!({
-            "type": Self::MARKER_TYPE_NAME,
-            "filename": filename,
-            "line": line,
-            "module_path": module_path,
-            "parent_span_id": span_id,
-            "thread_id": thread_id,
-        });
-
-        if let Some(MemoryStats { resident }) = self.memory_delta {
-            value["resident"] = json!(resident);
+    fn number_field_value(&self, field_index: u32) -> f64 {
+        match field_index {
+            1 => optional_number(self.location.line.map(f64::from)),
+            3 => optional_number(self.parent_span_id.map(|id| id as f64)),
+            4 => self.thread_id as f64,
+            5 => optional_number(self.memory_delta.map(|stats| stats.resident as f64)),
+            _ => unreachable!("not a number field"),
         }
-
-        value
     }
 }

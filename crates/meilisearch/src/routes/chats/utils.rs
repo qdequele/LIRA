@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::sync::RwLock;
 
-use actix_web_lab::sse::{self, Event};
+use actix_sse::{self as sse, Event};
 use async_openai::types::{
     ChatChoiceStream, ChatCompletionMessageToolCall, ChatCompletionMessageToolCallChunk,
     ChatCompletionRequestAssistantMessage, ChatCompletionRequestMessage,
@@ -204,7 +204,7 @@ impl SseEventSender {
     }
 
     async fn send_json<S: Serialize>(&self, data: &S) -> Result<(), SendError<Event>> {
-        self.0.send(Event::Data(sse::Data::new_json(data).unwrap())).await
+        self.0.send(Event::Data(sse::Data::new(serde_json::to_string(&data).unwrap()))).await
     }
 }
 
