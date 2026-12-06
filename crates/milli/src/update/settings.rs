@@ -12,7 +12,6 @@ use time::OffsetDateTime;
 
 use super::chat::ChatSearchParams;
 use super::del_add::{DelAdd, DelAddOperation};
-use super::index_documents::{IndexDocumentsConfig, Transform};
 use super::ChatSettings;
 use crate::attribute_patterns::{match_field_legacy, PatternMatch};
 use crate::constants::{
@@ -32,10 +31,9 @@ use crate::order_by_map::OrderByMap;
 use crate::progress::{EmbedderStats, Progress};
 use crate::prompt::{default_max_bytes, default_template_text, Prompt, PromptData};
 use crate::proximity::ProximityPrecision;
-use crate::update::index_documents::IndexDocumentsMethod;
 use crate::update::new::indexer::{reindex, update_index};
 use crate::update::new::steps::SettingsIndexerStep;
-use crate::update::{IndexDocuments, IndexerConfig, UpdateIndexingStep};
+use crate::update::IndexerConfig;
 use crate::vector::db::{FragmentConfigs, IndexEmbeddingConfig};
 use crate::vector::embedder::{openai, rest};
 use crate::vector::json_template::JsonTemplate;
@@ -566,58 +564,6 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
 
     pub fn reset_chat(&mut self) {
         self.chat = Setting::Reset;
-    }
-
-    #[tracing::instrument(
-        level = "trace"
-        skip(self, progress_callback, should_abort, settings_diff, embedder_stats),
-        target = "indexing::documents"
-    )]
-    fn reindex<FP>(
-        &mut self,
-        progress_callback: &FP,
-        should_abort: &MustStopProcessing,
-        settings_diff: InnerIndexSettingsDiff,
-        embedder_ip_policy: &http_client::policy::IpPolicy,
-        embedder_stats: &Arc<EmbedderStats>,
-    ) -> Result<()>
-    where
-        FP: Fn(UpdateIndexingStep) + Sync,
-    {
-        // if the settings are set before any document update, we don't need to do anything, and
-        // will set the primary key during the first document addition.
-        if self.index.number_of_documents(self.wtxn)? == 0 {
-            return Ok(());
-        }
-
-        let transform = Transform::new(
-            self.wtxn,
-            self.index,
-            self.indexer_config,
-            IndexDocumentsMethod::ReplaceDocuments,
-            embedder_ip_policy,
-            false,
-        )?;
-
-        // We clear the databases and remap the documents fields based on the new `FieldsIdsMap`.
-        let output = transform.prepare_for_documents_reindexing(self.wtxn, settings_diff)?;
-
-        // We index the generated `TransformOutput` which must contain
-        // all the documents with fields in the newly defined searchable order.
-        let indexing_builder = IndexDocuments::new(
-            self.wtxn,
-            self.index,
-            self.indexer_config,
-            IndexDocumentsConfig::default(),
-            &progress_callback,
-            should_abort,
-            embedder_stats,
-            embedder_ip_policy,
-        )?;
-
-        indexing_builder.execute_raw(output)?;
-
-        Ok(())
     }
 
     fn update_displayed(&mut self) -> Result<bool> {
@@ -1615,93 +1561,6 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         }
     }
 
-    fn legacy_execute<FP>(
-        mut self,
-        progress_callback: FP,
-        should_abort: &MustStopProcessing,
-        ip_policy: &http_client::policy::IpPolicy,
-        embedder_stats: Arc<EmbedderStats>,
-    ) -> Result<()>
-    where
-        FP: Fn(UpdateIndexingStep) + Sync,
-    {
-        self.index.set_updated_at(self.wtxn, &OffsetDateTime::now_utc())?;
-
-        let old_inner_settings =
-            InnerIndexSettings::from_index_inner(self.index, self.wtxn, ip_policy, None, true)?;
-        let old_stemming_languages = self.index.stemming_languages(self.wtxn)?;
-
-        // never trigger re-indexing
-        self.update_displayed()?;
-        self.update_distinct_attribute()?;
-        self.update_criteria()?;
-        self.update_primary_key()?;
-        self.update_authorize_typos()?;
-        self.update_min_typo_word_len()?;
-        self.update_exact_words()?;
-        self.update_max_values_per_facet()?;
-        self.update_sort_facet_values_by()?;
-        self.update_pagination_max_total_hits()?;
-        self.update_search_cutoff()?;
-        self.update_foreign_keys()?;
-
-        // could trigger re-indexing
-        self.update_filterable_attributes()?;
-        self.update_sortable_attributes()?;
-        self.update_stop_words()?;
-        self.update_non_separator_tokens()?;
-        self.update_separator_tokens()?;
-        self.update_dictionary()?;
-        self.update_synonyms()?;
-        self.update_user_defined_searchable_attributes()?;
-        self.update_exact_attributes()?;
-        self.update_proximity_precision()?;
-        self.update_prefix_search()?;
-        self.update_facet_search()?;
-        self.update_localized_attributes_rules()?;
-        self.update_stemming(old_stemming_languages)?;
-        self.update_experimental_stemming()?;
-        self.update_disabled_typos_terms()?;
-        if self.update_word_position()? {
-            return Err(UserError::UnsupportedSettingForLegacyIndexer {
-                setting_name: "wordPosition",
-            }
-            .into());
-        }
-        self.update_chat_config()?;
-
-        let embedding_config_updates = self.update_embedding_configs()?;
-
-        let mut new_inner_settings =
-            InnerIndexSettings::from_index(self.index, self.wtxn, ip_policy, None)?;
-        new_inner_settings.recompute_searchables(self.wtxn, self.index)?;
-
-        let primary_key_id = self
-            .index
-            .primary_key(self.wtxn)?
-            .and_then(|name| new_inner_settings.fields_ids_map.id(name));
-        let settings_update_only = true;
-        let inner_settings_diff = InnerIndexSettingsDiff::new(
-            old_inner_settings,
-            new_inner_settings,
-            primary_key_id,
-            embedding_config_updates,
-            settings_update_only,
-        );
-
-        if inner_settings_diff.any_reindexing_needed() {
-            self.reindex(
-                &progress_callback,
-                should_abort,
-                inner_settings_diff,
-                ip_policy,
-                &embedder_stats,
-            )?;
-        }
-
-        Ok(())
-    }
-
     pub fn execute<'indexer>(
         mut self,
         must_stop_processing: &'indexer MustStopProcessing,
@@ -1710,26 +1569,6 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         embedder_stats: Arc<EmbedderStats>,
     ) -> Result<Option<ChannelCongestion>> {
         progress.update_progress(SettingsIndexerStep::ChangingVectorStore);
-
-        // force the old indexer if the environment says so
-        if self.indexer_config.experimental_no_edition_2024_for_settings() {
-            // The legacy indexer does not write the positions of the words of the documents.
-            if self.proximity_precision == Setting::Set(ProximityPrecision::ByPosition)
-                || self.index.proximity_precision(self.wtxn)?
-                    == Some(ProximityPrecision::ByPosition)
-            {
-                return Err(UserError::ProximityByPositionWithLegacyIndexer.into());
-            }
-            progress.update_progress(SettingsIndexerStep::UsingStableIndexer);
-            return self
-                .legacy_execute(
-                    |indexing_step| tracing::debug!(update = ?indexing_step),
-                    must_stop_processing,
-                    ip_policy,
-                    embedder_stats,
-                )
-                .map(|_| None);
-        }
 
         progress.update_progress(SettingsIndexerStep::UsingExperimentalIndexer);
 
@@ -1780,15 +1619,10 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         let new_inner_settings =
             InnerIndexSettings::from_index(self.index, self.wtxn, ip_policy, None)?;
 
-        let primary_key_id = self
-            .index
-            .primary_key(self.wtxn)?
-            .and_then(|name| new_inner_settings.fields_ids_map.id(name));
         let settings_update_only = true;
         let inner_settings_diff = InnerIndexSettingsDiff::new(
             old_inner_settings,
             new_inner_settings,
-            primary_key_id,
             embedding_config_updates,
             settings_update_only,
         );
@@ -1842,7 +1676,6 @@ pub fn normalize(tokenizer: &Tokenizer<'_>, text: &str) -> Vec<String> {
 pub struct InnerIndexSettingsDiff {
     pub(crate) old: InnerIndexSettings,
     pub(crate) new: InnerIndexSettings,
-    pub(crate) primary_key_id: Option<FieldId>,
     pub(crate) embedding_config_updates: BTreeMap<String, EmbedderAction>,
     pub(crate) settings_update_only: bool,
     /// The set of only the additional searchable fields.
@@ -1864,7 +1697,6 @@ impl InnerIndexSettingsDiff {
     pub fn new(
         old_settings: InnerIndexSettings,
         new_settings: InnerIndexSettings,
-        primary_key_id: Option<FieldId>,
         mut embedding_config_updates: BTreeMap<String, EmbedderAction>,
         settings_update_only: bool,
     ) -> Self {
@@ -2014,7 +1846,6 @@ impl InnerIndexSettingsDiff {
         InnerIndexSettingsDiff {
             old: old_settings,
             new: new_settings,
-            primary_key_id,
             fragment_diffs,
             embedding_config_updates,
             settings_update_only,

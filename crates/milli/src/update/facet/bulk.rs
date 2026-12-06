@@ -14,7 +14,7 @@ use crate::codec::facet::{
 use crate::codec::BytesRefCodec;
 use crate::facet::FacetType;
 use crate::update::del_add::{DelAdd, KvReaderDelAdd};
-use crate::update::index_documents::{create_writer, valid_lmdb_key, writer_into_reader};
+use crate::update::helpers::{create_writer, valid_lmdb_key, writer_into_reader};
 use crate::update::MergeDeladdCboRoaringBitmaps;
 use crate::{CboRoaringBitmapCodec, CboRoaringBitmapLenCodec, FieldId, Index, Result};
 

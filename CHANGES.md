@@ -69,7 +69,7 @@ Correctness only, on a debug build on macOS (2026-12-04):
 
 ## 2. Search quick wins: scoring, term derivations, match highlighting
 
-Status: not merged yet.
+Status: merged on 2026-12-05 ([#10](https://github.com/qdequele/LIRA/pull/10)).
 
 ### What
 
@@ -109,6 +109,8 @@ Measured on 2026-12-05 on a MacBook (arm64, 12 cores), TREC-COVID (171,331 docum
 
 ## 3. One tokenization for the word and proximity databases
 
+Status: merged on 2026-12-05 ([#13](https://github.com/qdequele/LIRA/pull/13)).
+
 ### What
 
 - The indexer tokenized every document twice: once to fill the word databases, once to fill the word pair proximities. A new extractor, `WordsAndProximityExtractor`, tokenizes each document once and fills both sets of caches.
@@ -146,6 +148,8 @@ Measured on 2026-12-05, on a 12-core Apple Silicon laptop that ran other work at
 - Document updates and deletions are covered by milli's tests but their speed is not measured.
 
 ## 4. `byPosition` proximity precision: word proximity without the pair database
+
+Status: merged on 2026-12-05 ([#14](https://github.com/qdequele/LIRA/pull/14)).
 
 ### What
 
@@ -195,7 +199,6 @@ CQADupStack (89,008 documents), one round:
 - **Search is 8 to 15 times slower on these datasets.** To know how close two words are in a document, the search must read the document's positions, so the cost grows with the number of documents that contain both words. The pair database is the same answer computed at indexing time. Queries with frequent words ("what is the origin of") are the slowest. Stop words reduce this; it is not measured.
 - A phrase of frequent words reads all the documents that contain all its words.
 - The indexing gain is on document imports. The speed of updates, deletions and settings changes is not measured.
-- The legacy settings indexer (`--experimental-no-edition-2024-for-settings`) does not write the positions: a settings update is refused with `invalid_settings_proximity_precision` when the precision is, or becomes, `byPosition`.
 - The positions take 2 bytes per word more than they need, for the binary search. No compression.
 - Dump export and import with `byPosition` are not tested.
 - Two datasets, one machine, and the machine was not idle. Search latency is a single pass, not a load test.
@@ -203,7 +206,7 @@ CQADupStack (89,008 documents), one round:
 
 ## 5. Rescoring binary-quantized vector search with full-precision vectors
 
-Status: proposed in [#12](https://github.com/qdequele/LIRA/pull/12), not merged.
+Status: merged on 2026-12-05 ([#12](https://github.com/qdequele/LIRA/pull/12)).
 
 ### What
 
@@ -287,13 +290,13 @@ Hybrid queries (`hybrid` mode, nDCG@10):
 
 ## 6. Pull requests test only the crates they affect
 
-Status: not merged yet.
+Status: merged on 2026-12-06 ([#15](https://github.com/qdequele/LIRA/pull/15)).
 
 ### What
 
 - A first job of the test suite, `changes`, lists the files a pull request changes and maps each one to its crate. It then adds every crate that depends on a changed one, through normal, build or dev dependencies, read from `cargo metadata` (`.github/scripts/affected-crates.py`).
 - The test jobs run `cargo build` and `cargo test` with `-p` for these crates in place of `--all`. The enterprise run is dropped when no affected crate has the `enterprise` feature.
-- The Ollama and legacy indexer jobs run only when the `meilisearch` crate is affected. The declarative tests run when `meilisearch`, `xtask` or `workloads/tests/` is. Clippy, rustfmt and the release build run when any crate is.
+- The Ollama job runs only when the `meilisearch` crate is affected. The declarative tests run when `meilisearch`, `xtask` or `workloads/tests/` is. Clippy, rustfmt and the release build run when any crate is.
 - A pull request that changes no crate (documentation, benchmark workloads, other workflows) runs no test job.
 - A change to `Cargo.toml`, `Cargo.lock`, the toolchain, `clippy.toml`, the workflow or the script selects every crate. So does a path the script cannot place.
 - The whole suite runs on every pushed tag, in addition to the nightly and manual runs. That run includes the macOS, all-features and disabled-tokenization jobs, which pull requests never run. A merge to `main` starts no run.
@@ -334,3 +337,90 @@ Each of the 27 crates compiles when selected alone, with `cargo check --tests -p
 - The `latest` git tag workflow does not wait for the suite.
 - The lists of top-level paths in the script are kept by hand.
 - The benchmark, fuzzer, OpenAPI and SDK workflows are not changed.
+
+## 7. Prefix databases: correct after deletions, updated from the changed words on additions
+
+Status: merged on 2026-12-06 ([#16](https://github.com/qdequele/LIRA/pull/16)).
+
+### What
+
+- **Bug fix.** When a batch removed the last document of a word, the indexer deleted the entries of every stored prefix of that word, and of every stored prefix that starts with it, and did not compute them again. A prefix search then missed the documents of the other words with that prefix until a later batch wrote one of these words. Now the prefixes of a deleted word are computed again from the word database, and an entry is deleted only when its prefix leaves the list of stored prefixes, by its exact key (`crates/milli/src/update/new/words_prefix_docids.rs`).
+- **All four databases are tracked.** Only the words written to `word_docids` selected the prefixes to update. A batch that changed a word only in the exact word, word field or word position databases left their prefix databases stale. The merge of each of these databases now records its own written and deleted words (`OtherDatabasesChangedWords` in `crates/milli/src/update/new/indexer/word_delta.rs`).
+- **Additions update a prefix without reading all its words.** Before, each prefix touched by a batch was computed again as the union of all its words. Now, for each written word, the indexer compares the entry before the batch (read from the last commit) with the entry after it. When the new entry contains the old one, it adds the difference to the prefixes of the word. When documents left the entry, or a key was deleted, the prefixes of the word are computed again in full.
+- The full computation is still used for prefixes that enter the list of stored prefixes, for settings changes, and when the batch writes more than half of the words of the index.
+- No change to the database format.
+
+### Why
+
+After the first import, the prefix databases were the largest part of the post-processing of a small batch: a batch of 10 documents touches common prefixes ("a", "co", "the"), and each one was computed again from thousands of words. The bug was found while reading this code: on TREC-COVID, after the deletion of one document that held a unique word starting with "z", the prefix search `z` returned 1,629 documents instead of 14,481.
+
+### Result
+
+Measured on 2026-12-06, on a 12-core Apple Silicon laptop that ran other work at the same time. Method: TREC-COVID (IRBench), default settings; all but the last 2,000 documents sent in one request (169,332 documents), then four batches: 1,000 new documents, 10 new documents, 1,000 existing documents replaced by other text, 1,000 documents deleted. Times from the progress trace of each batch. "Prefix databases" is the sum of the word prefix, word prefix field id and word prefix position steps. Two alternated rounds, both shown (round 1 / round 2).
+
+| Batch | Prefix databases, before | Prefix databases, after | Batch duration, before | Batch duration, after |
+|---|---|---|---|---|
+| Add 10 documents | 0.47 s / 0.70 s | 0.05 s / 0.07 s | 0.95 s / 1.48 s | 0.53 s / 2.28 s |
+| Add 1,000 documents | 0.30 s / 0.65 s | 0.17 s / 0.25 s | 2.04 s / 2.76 s | 2.44 s / 3.00 s |
+| Replace 1,000 documents | 0.64 s / 0.78 s | 0.70 s / 0.89 s | 3.27 s / 3.72 s | 3.71 s / 4.11 s |
+| Delete 1,000 documents | 0.65 s / 0.92 s | 0.86 s / 0.88 s | 2.55 s / 3.06 s | 3.12 s / 3.31 s |
+
+- The prefix step is 7 to 10 times shorter for a batch of 10 new documents and about 2 times shorter for 1,000 new documents.
+- Replacements and deletions are not faster: documents leave the entries of their words, so their prefixes are computed in full. Part of the time of "before" on these batches is the bug: it deleted entries without computing them.
+- **The batch durations do not show a gain.** They vary more between rounds than the prefix step weighs: the commit of the 10-document batch took 0.11 s in one round and 1.55 s in the other. The gain on a whole batch is not established by this measure.
+- Tests: `assert_prefix_databases_are_consistent` compares each prefix database with the union computed from its word database, for every stored prefix. Seven tests use it: deletion of a word, additions, a word that moves between documents, replacements and deletions, prefixes that stop being stored, exact attributes, and 40 random batches of additions, replacements and deletions. The first one fails on the code before this change.
+
+### Limits
+
+- One dataset, two rounds, and the machine was not idle.
+- Replacements and deletions keep the full computation. A subtraction is not possible from the prefix entry alone: a document removed from one word can still hold another word with the same prefix.
+- The threshold for the full computation (more than half of the words written) is not tuned.
+- The words FST is still built again at each batch (0.1 to 0.6 s here), and is now the largest step of the post-processing of a small batch. The commit is not changed.
+- Settings changes compute the prefixes in full, as before.
+- An index that already has wrong prefix entries from the bug is not repaired by this change. The entries of a prefix become correct when a later batch computes that prefix in full; a full reimport repairs all of them.
+- The facet search databases are not changed.
+
+
+## 8. The legacy indexer is removed
+
+Status: merged on 2026-12-06 ([#21](https://github.com/qdequele/LIRA/pull/21)).
+
+### What
+
+- `crates/milli/src/update/index_documents/` is deleted: the extractors, the transform, the typed chunks and the document enrichment of the indexer that preceded `update/new/`.
+- Settings changes always go through `update/new/`. `Settings::legacy_execute`, the `--experimental-no-edition-2024-for-settings` option, its `MEILI_EXPERIMENTAL_NO_EDITION_2024_FOR_SETTINGS` variable and its analytics field are removed.
+- Code that only the legacy indexer called is removed with it: `WordPrefixDocids`, `WordPrefixIntegerDocids`, `FacetsUpdate`, `FacetsUpdateIncremental`, `UpdateIndexingStep`, the `UsingStableIndexer` progress step, some del/add and merge helpers, and milli's dependencies on `flatten-serde-json` and `json-depth-checker`.
+- The error code `unsupported_setting_for_legacy_indexer` is removed, and so is the refusal of `byPosition` with the legacy indexer.
+- What the rest of milli shared with it moved: the grenad helpers and merge functions to `update/helpers/`, the document types (`IndexDocumentsMethod`, `MissingDocumentPolicy`, `DocumentAdditionResult`, `DocumentId`) to `update/document_types.rs`, and its tests, which already ran on `update/new/`, to `update/test_documents.rs`.
+- `milli::update::request_threads` is now the pool of `update/new/`. The export task and the indexer shared two pools of the same size; they share one.
+- The CI job `test-legacy-indexer` is removed.
+
+66 files, +345 / −9,106 lines before this entry.
+
+### Why
+
+- Only settings changes could still reach the legacy indexer, and only with an opt-in option that existed as a fallback. LIRA keeps no fallback: each storage or indexing experiment had to be written twice, or refused on that path as `byPosition` and `wordPosition` were.
+- The pull request test suite ran the `meilisearch` tests one more time for it.
+
+### Result
+
+Correctness only, on a debug build on macOS (2026-12-06):
+
+| Check | Result |
+|---|---|
+| milli, unit tests | 300 pass, 3 ignored |
+| milli, `tests/` | 92 pass |
+| index-scheduler | 80 pass |
+| dump | 24 pass |
+| meilisearch, `tests/integration.rs` | 1,038 pass, 10 ignored |
+| `cargo clippy --all-targets`, with and without `enterprise` | pass |
+| `cargo build --no-default-features --all` | pass |
+
+With the `enterprise` feature, the milli and index-scheduler tests passed before `main` was merged in (293 milli unit tests at that point); they and the `meilisearch` tests were not run with it afterwards. **Build time, binary size and CI time are not measured yet.**
+
+### Limits
+
+- An instance started with `--experimental-no-edition-2024-for-settings`, or with the variable set, no longer starts: the option is unknown.
+- `update/facet/incremental.rs` stays, compiled for tests only: the facet search tests build their databases with it.
+- The crates `flatten-serde-json` and `json-depth-checker` stay in the workspace; no crate depends on them.
+- The grenad sorters of `update/new/` still get 5% of the indexing memory, a share chosen when the legacy indexer needed the rest. It is not measured again.
