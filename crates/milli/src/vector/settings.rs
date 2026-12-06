@@ -814,6 +814,11 @@ impl SettingsDiff {
                     Setting::Reset => quantization = Setting::NotSet,
                     Setting::NotSet => (),
                 }
+                // an explicit `binaryQuantized` stays visible in the settings,
+                // `store_quantization` gives it the value that matches
+                if let Setting::Set(new_binary_quantize) = new_binary_quantize {
+                    binary_quantize = Setting::Set(new_binary_quantize);
+                }
                 store_quantization(new_quantization, &mut quantization, &mut binary_quantize);
                 rescore.apply(new_rescore);
                 // changes to the oversampling only change how searches read the stores
