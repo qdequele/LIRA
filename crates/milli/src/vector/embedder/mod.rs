@@ -14,7 +14,7 @@ use composite::SubEmbedderOptions;
 use crate::progress::EmbedderStats;
 use crate::prompt::PromptData;
 use crate::vector::error::{EmbedError, NewEmbedderError};
-use crate::vector::{DistributionShift, Embedding};
+use crate::vector::{DistributionShift, Embedding, Quantization, SearchQuantization};
 use crate::{fetch_from_env_or, ThreadPoolNoAbort};
 
 pub static EMBEDDER_ERROR_RATE_THRESHOLD: LazyLock<f32> =
@@ -52,16 +52,31 @@ pub struct EmbeddingConfig {
     pub prompt: PromptData,
     /// If this embedder is binary quantized
     pub quantized: Option<bool>,
-    /// If this embedder keeps the full-precision vectors next to the binary-quantized
+    /// If this embedder keeps the full-precision vectors next to the quantized
     /// ones, to rescore search results with the exact distance.
     #[serde(default)]
     pub rescore: Option<bool>,
+    /// How this embedder stores its vectors. When it is `None`, `quantized`
+    /// alone tells: binary quantized or not. When it is `Some`, `quantized` is
+    /// true if and only if it is [`Quantization::Binary`].
+    #[serde(default)]
+    pub quantization: Option<Quantization>,
+    /// How many neighbours a rescored search fetches for each result it returns.
+    #[serde(default)]
+    pub oversampling: Option<f32>,
     // TODO: add metrics and anything needed
 }
 
 impl EmbeddingConfig {
-    pub fn quantized(&self) -> bool {
-        self.quantized.unwrap_or_default()
+    /// How this embedder stores its vectors.
+    pub fn quantization(&self) -> Quantization {
+        self.quantization
+            .unwrap_or(Quantization::from_binary_quantized(self.quantized.unwrap_or_default()))
+    }
+
+    /// What a search needs to know about how this embedder stores its vectors.
+    pub fn search_quantization(&self) -> SearchQuantization {
+        SearchQuantization { quantization: self.quantization(), oversampling: self.oversampling }
     }
 
     pub fn rescore(&self) -> bool {

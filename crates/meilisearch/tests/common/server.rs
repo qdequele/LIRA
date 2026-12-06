@@ -487,7 +487,10 @@ impl<State> Server<State> {
 
         // try several times to get status, or panic to not wait forever
         let url = format!("/tasks/{update_id}");
-        let max_attempts = 400; // 200 seconds in total, 0.5secs per attempt
+        // 600 seconds in total, 0.5secs per attempt. CI runs every test in its
+        // own process, next to the tests of the other crates: the task that
+        // indexes the shared geojson documents has taken more than 200 seconds.
+        let max_attempts = 1200;
 
         for _i in 0..max_attempts {
             let (response, status_code) = self.service.get(url.clone()).await;

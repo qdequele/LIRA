@@ -42,7 +42,8 @@ use crate::vector::settings::{
     ReindexAction, SubEmbeddingSettings, WriteBackToDocuments,
 };
 use crate::vector::{
-    Embedder, EmbeddingConfig, RuntimeEmbedder, RuntimeEmbedders, RuntimeFragment,
+    Embedder, EmbeddingConfig, Quantization, RuntimeEmbedder, RuntimeEmbedders, RuntimeFragment,
+    VectorStoreBackend,
 };
 use crate::word_position_enabled::WordPosition;
 use crate::{
@@ -1207,7 +1208,7 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
                                         .embedding_status
                                         .into_user_provided(),
                                 },
-                                config.quantized(),
+                                config.quantization(),
                             ),
                         ))
                     })
@@ -1244,7 +1245,10 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
             match joined {
                 // updated config
                 EitherOrBoth::Both((name, (old, mut fragments)), (_, new)) => {
-                    let was_quantized = old.binary_quantized.set().unwrap_or_default();
+                    let was_quantized = crate::vector::settings::resolved_quantization(
+                        &old.quantization,
+                        &old.binary_quantized,
+                    );
                     let settings_diff = SettingsDiff::from_settings(&name, old, new)?;
                     match settings_diff {
                         SettingsDiff::Remove => {
@@ -1272,6 +1276,13 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
                         }
                         SettingsDiff::Reindex { action, updated_settings, quantize } => {
                             let mut remove_fragments = None;
+                            let quantize_to = quantize.then(|| {
+                                crate::vector::settings::resolved_quantization(
+                                    &updated_settings.quantization,
+                                    &updated_settings.binary_quantized,
+                                )
+                            });
+                            self.check_quantization_backend(&name, quantize_to)?;
                             let updated_settings = Setting::Set(updated_settings);
                             if let ReindexAction::RegenerateFragments(regenerate_fragments) =
                                 &action
@@ -1311,7 +1322,7 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
 
                             let embedder_action =
                                 EmbedderAction::with_reindex(action, was_quantized)
-                                    .with_is_being_quantized(quantize);
+                                    .with_quantize_to(quantize_to);
 
                             let embedder_action = if let Some(remove_fragments) = remove_fragments {
                                 embedder_action.with_remove_fragments(remove_fragments)
@@ -1329,6 +1340,13 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
                         }
                         SettingsDiff::UpdateWithoutReindex { updated_settings, quantize } => {
                             tracing::debug!(embedder = name, "update without reindex embedder");
+                            let quantize_to = quantize.then(|| {
+                                crate::vector::settings::resolved_quantization(
+                                    &updated_settings.quantization,
+                                    &updated_settings.binary_quantized,
+                                )
+                            });
+                            self.check_quantization_backend(&name, quantize_to)?;
                             let new = validate_embedding_settings(
                                 Setting::Set(updated_settings),
                                 &name,
@@ -1337,7 +1355,7 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
                             if quantize {
                                 embedder_actions.insert(
                                     name.clone(),
-                                    EmbedderAction::default().with_is_being_quantized(true),
+                                    EmbedderAction::default().with_quantize_to(quantize_to),
                                 );
                             }
                             updated_configs.insert(name, (new, fragments));
@@ -1366,15 +1384,24 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
                         &name,
                         EmbeddingValidationContext::FullSettings,
                     )?;
-                    let is_being_quantized = setting
+                    let quantize_to = setting
                         .as_ref()
                         .set()
-                        .and_then(|settings| settings.binary_quantized.set())
-                        .unwrap_or_default();
+                        .map(|settings| {
+                            crate::vector::settings::resolved_quantization(
+                                &settings.quantization,
+                                &settings.binary_quantized,
+                            )
+                        })
+                        .filter(|quantization| quantization.is_quantized());
+                    self.check_quantization_backend(&name, quantize_to)?;
                     embedder_actions.insert(
                         name.clone(),
-                        EmbedderAction::with_reindex(ReindexAction::FullReindex, false)
-                            .with_is_being_quantized(is_being_quantized),
+                        EmbedderAction::with_reindex(
+                            ReindexAction::FullReindex,
+                            Quantization::None,
+                        )
+                        .with_quantize_to(quantize_to),
                     );
                     let mut fragments = FragmentConfigs::new();
                     fragments.add_new_fragments(
@@ -1414,6 +1441,24 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
             embedders.put_embedding_configs(self.wtxn, updated_configs)?;
         }
         Ok(embedder_actions)
+    }
+
+    /// arroy has no scalar quantization: refuses it on an index that still uses arroy.
+    fn check_quantization_backend(
+        &self,
+        embedder_name: &str,
+        quantize_to: Option<Quantization>,
+    ) -> Result<()> {
+        if quantize_to == Some(Quantization::Scalar)
+            && self.index.get_vector_store(self.wtxn)?.unwrap_or_default()
+                == VectorStoreBackend::Arroy
+        {
+            return Err(UserError::InvalidScalarQuantizationBackend {
+                embedder_name: embedder_name.to_owned(),
+            }
+            .into());
+        }
+        Ok(())
     }
 
     fn update_search_cutoff(&mut self) -> Result<bool> {
@@ -1753,7 +1798,8 @@ impl InnerIndexSettingsDiff {
                 let was_quantized = old_settings
                     .runtime_embedders
                     .get(embedder_name)
-                    .is_some_and(|conf| conf.is_quantized);
+                    .map(|conf| conf.quantization)
+                    .unwrap_or_default();
                 // skip embedders that don't use document templates
                 if !runtime.embedder.uses_document_template() {
                     continue;
@@ -1773,7 +1819,7 @@ impl InnerIndexSettingsDiff {
                         // case in point: adding `remove_fragments` was detected.
                         let EmbedderAction {
                             was_quantized: _,
-                            is_being_quantized: _,
+                            quantize_to: _,
                             write_back, // We are deleting this embedder, so no point in regeneration
                             reindex,
                             remove_fragments: _,
@@ -2155,47 +2201,46 @@ fn embedders(
 ) -> Result<RuntimeEmbedders> {
     let res: Result<_> = embedding_configs
         .into_iter()
-        .map(
-            |IndexEmbeddingConfig {
-                 name,
-                 config: EmbeddingConfig { embedder_options, prompt, quantized, rescore },
-                 fragments,
-             }| {
-                let document_template = prompt.try_into().map_err(crate::Error::from)?;
+        .map(|IndexEmbeddingConfig { name, config, fragments }| {
+            let quantization = config.quantization();
+            let EmbeddingConfig {
+                embedder_options,
+                prompt,
+                quantized: _,
+                rescore,
+                quantization: _,
+                oversampling,
+            } = config;
+            let document_template = prompt.try_into().map_err(crate::Error::from)?;
 
-                let embedder =
+            let embedder =
                     // cache_cap: no cache needed for indexing purposes
                     Arc::new(Embedder::new(embedder_options.clone(), 0, ip_policy.clone())
                         .map_err(crate::vector::Error::from)
                         .map_err(crate::Error::from)?);
 
-                let fragments = fragments
-                    .into_inner()
-                    .into_iter()
-                    .map(|fragment| {
-                        let template = JsonTemplate::new(
-                            embedder_options.indexing_fragment(&fragment.name).unwrap().clone(),
-                        )
-                        .unwrap();
+            let fragments = fragments
+                .into_inner()
+                .into_iter()
+                .map(|fragment| {
+                    let template = JsonTemplate::new(
+                        embedder_options.indexing_fragment(&fragment.name).unwrap().clone(),
+                    )
+                    .unwrap();
 
-                        RuntimeFragment { name: fragment.name, id: fragment.id, template }
-                    })
-                    .collect();
+                    RuntimeFragment { name: fragment.name, id: fragment.id, template }
+                })
+                .collect();
 
-                Ok((
-                    name,
-                    Arc::new(
-                        RuntimeEmbedder::new(
-                            embedder,
-                            document_template,
-                            fragments,
-                            quantized.unwrap_or_default(),
-                        )
-                        .with_rescore(rescore.unwrap_or_default()),
-                    ),
-                ))
-            },
-        )
+            Ok((
+                name,
+                Arc::new(
+                    RuntimeEmbedder::new(embedder, document_template, fragments, quantization)
+                        .with_rescore(rescore.unwrap_or_default())
+                        .with_oversampling(oversampling),
+                ),
+            ))
+        })
         .filter(|r| if ignore_build_errors { r.is_ok() } else { true })
         .collect();
     res.map(RuntimeEmbedders::new)
@@ -2256,9 +2301,24 @@ pub fn validate_embedding_settings(
         mut indexing_embedder,
         distribution,
         headers,
-        binary_quantized: binary_quantize,
+        binary_quantized: mut binary_quantize,
+        mut quantization,
         rescore,
+        oversampling,
     } = settings;
+
+    // A new embedder goes through here without a diff: check its two
+    // quantization settings against each other, and store them the usual way.
+    if context == EmbeddingValidationContext::FullSettings {
+        let old = crate::vector::settings::resolved_quantization(&quantization, &binary_quantize);
+        let new = crate::vector::settings::requested_quantization(
+            name,
+            old,
+            &quantization,
+            &binary_quantize,
+        )?;
+        crate::vector::settings::store_quantization(new, &mut quantization, &mut binary_quantize);
+    }
 
     let document_template = validate_prompt(name, document_template, document_template_max_bytes)?;
 
@@ -2394,7 +2454,9 @@ pub fn validate_embedding_settings(
             distribution,
             headers,
             binary_quantized: binary_quantize,
+            quantization,
             rescore,
+            oversampling,
         }));
     };
     EmbeddingSettings::check_settings(
@@ -2588,7 +2650,9 @@ pub fn validate_embedding_settings(
         distribution,
         headers,
         binary_quantized: binary_quantize,
+        quantization,
         rescore,
+        oversampling,
     }))
 }
 

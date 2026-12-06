@@ -421,9 +421,33 @@ and can not be more than 511 bytes.", .document_id.to_string()
     )]
     InvalidDisableBinaryQuantization { embedder_name: String },
     #[error(
-        "`.embedders.{embedder_name}.rescore`: Cannot change `rescore` once the embedder is binary quantized.\n - Note: Binary quantization discards the full-precision vectors that rescoring needs.\n - Hint: Add a new embedder with `rescore` and `binaryQuantized` set together, and regenerate the vectors."
+        "`.embedders.{embedder_name}.rescore`: Cannot change `rescore` once the embedder is quantized.\n - Note: Quantization discards the full-precision vectors that rescoring needs.\n - Hint: Add a new embedder with `rescore` and its quantization set together, and regenerate the vectors."
     )]
     InvalidChangeRescoreAfterQuantization { embedder_name: String },
+    #[error(
+        "`.embedders.{embedder_name}.quantization`: Cannot change the quantization from `{from}` to `{to}`.\n - Note: Quantization is a lossy operation that cannot be reverted.\n - Hint: Add a new embedder with the quantization you want and regenerate the vectors."
+    )]
+    InvalidChangeQuantization {
+        embedder_name: String,
+        from: crate::vector::Quantization,
+        to: crate::vector::Quantization,
+    },
+    #[error(
+        "`.embedders.{embedder_name}`: `quantization` is `{quantization}` but `binaryQuantized` is `{binary_quantized}`.\n - Note: `binaryQuantized: true` means the same as `quantization: \"binary\"`.\n - Hint: Set only one of the two."
+    )]
+    InvalidQuantizationWithBinaryQuantized {
+        embedder_name: String,
+        quantization: crate::vector::Quantization,
+        binary_quantized: bool,
+    },
+    #[error(
+        "`.embedders.{embedder_name}.quantization`: The `scalar` quantization needs the hannoy vector store, and this index uses arroy."
+    )]
+    InvalidScalarQuantizationBackend { embedder_name: String },
+    #[error(
+        "An embedder uses the `scalar` quantization, which the arroy vector store does not have."
+    )]
+    ScalarQuantizationNeedsHannoy,
     #[error("`.embedders.{embedder_name}.documentTemplateMaxBytes`: `documentTemplateMaxBytes` cannot be zero")]
     InvalidSettingsDocumentTemplateMaxBytes { embedder_name: String },
     #[error("`.embedders.{embedder_name}.url`: could not parse `{url}`: {inner_error}")]

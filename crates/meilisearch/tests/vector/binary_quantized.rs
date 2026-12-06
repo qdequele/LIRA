@@ -603,7 +603,7 @@ async fn try_to_change_rescore_after_quantization() {
     let ret = server.wait_task(response.uid()).await;
     snapshot!(json_string!(ret["error"]), @r#"
     {
-      "message": "Index `[uuid]`: `.embedders.manual.rescore`: Cannot change `rescore` once the embedder is binary quantized.\n - Note: Binary quantization discards the full-precision vectors that rescoring needs.\n - Hint: Add a new embedder with `rescore` and `binaryQuantized` set together, and regenerate the vectors.",
+      "message": "Index `[uuid]`: `.embedders.manual.rescore`: Cannot change `rescore` once the embedder is quantized.\n - Note: Quantization discards the full-precision vectors that rescoring needs.\n - Hint: Add a new embedder with `rescore` and its quantization set together, and regenerate the vectors.",
       "code": "invalid_settings_embedders",
       "type": "invalid_request",
       "link": "https://docs.meilisearch.com/errors#invalid_settings_embedders"

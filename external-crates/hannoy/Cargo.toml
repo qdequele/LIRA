@@ -5,7 +5,9 @@
 # - the benches and their dev-dependencies are removed;
 # - the dev profile is removed (cargo ignores it outside a workspace root);
 # - the arroy dev-dependency points to the vendored arroy;
-# - the insta and proptest dev-dependencies are lowered to fit the workspace lock.
+# - the insta and proptest dev-dependencies are lowered to fit the workspace lock;
+# - the `Scalar` vector codec (one signed byte per dimension) and the
+#   `ScalarQuantizedCosine` distance are added.
 [package]
 name = "hannoy"
 description = "HNSW Approximate Nearest Neighbors in Rust, based on LMDB and optimized for memory usage"

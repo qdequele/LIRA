@@ -466,6 +466,8 @@ fn import_vectors_first_and_embedder_later() {
                 },
                 quantized: None,
                 rescore: None,
+                quantization: None,
+                oversampling: None,
             },
             fragments: FragmentConfigs(
                 [],
@@ -659,6 +661,8 @@ fn delete_document_containing_vector() {
                 },
                 quantized: None,
                 rescore: None,
+                quantization: None,
+                oversampling: None,
             },
             fragments: FragmentConfigs(
                 [],
@@ -704,6 +708,8 @@ fn delete_document_containing_vector() {
                 },
                 quantized: None,
                 rescore: None,
+                quantization: None,
+                oversampling: None,
             },
             fragments: FragmentConfigs(
                 [],

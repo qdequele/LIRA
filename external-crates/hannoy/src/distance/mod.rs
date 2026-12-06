@@ -8,6 +8,7 @@ pub use cosine::{Cosine, NodeHeaderCosine};
 pub use euclidean::{Euclidean, NodeHeaderEuclidean};
 pub use hamming::Hamming;
 pub use manhattan::Manhattan;
+pub use scalar_quantized_cosine::{NodeHeaderScalarQuantizedCosine, ScalarQuantizedCosine};
 
 use crate::node::Item;
 use crate::unaligned_vector::{UnalignedVector, UnalignedVectorCodec};
@@ -19,6 +20,7 @@ mod cosine;
 mod euclidean;
 mod hamming;
 mod manhattan;
+mod scalar_quantized_cosine;
 
 /// A trait used by hannoy to compute the distances,
 /// compute the split planes, and normalize user vectors.

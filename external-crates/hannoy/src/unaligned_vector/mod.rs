@@ -6,10 +6,12 @@ use std::mem::transmute;
 pub use binary::Binary;
 pub use binary_quantized::BinaryQuantized;
 use bytemuck::pod_collect_to_vec;
+pub use scalar::Scalar;
 
 mod binary;
 mod binary_quantized;
 mod f32;
+pub(crate) mod scalar;
 
 #[cfg(test)]
 mod binary_quantized_test;

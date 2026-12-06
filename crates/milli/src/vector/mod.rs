@@ -19,7 +19,10 @@ pub use distribution::DistributionShift;
 pub use embedder::{Embedder, EmbedderOptions, EmbeddingConfig, SearchQuery};
 pub use embeddings::Embeddings;
 pub use runtime::{RuntimeEmbedder, RuntimeEmbedders, RuntimeFragment};
-pub use store::{QuantizationStatus, VectorStore, VectorStoreBackend, VectorStoreStats};
+pub use store::{
+    Oversampling, Quantization, QuantizationStatus, SearchQuantization, VectorStore,
+    VectorStoreBackend, VectorStoreStats, DEFAULT_RESCORE_OVERSAMPLING, RESCORE_OVERSAMPLING_RANGE,
+};
 
 pub const REQUEST_PARALLELISM: usize = 40;
 

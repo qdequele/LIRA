@@ -1272,6 +1272,10 @@ impl ErrorCode for milli::Error {
                 | UserError::InvalidPrompt(_)
                 | UserError::InvalidDisableBinaryQuantization { .. }
                 | UserError::InvalidChangeRescoreAfterQuantization { .. }
+                | UserError::InvalidChangeQuantization { .. }
+                | UserError::InvalidQuantizationWithBinaryQuantized { .. }
+                | UserError::InvalidScalarQuantizationBackend { .. }
+                | UserError::ScalarQuantizationNeedsHannoy
                 | UserError::InvalidSourceForNested { .. }
                 | UserError::MissingSourceForNested { .. }
                 | UserError::InvalidSettingsEmbedder { .. }

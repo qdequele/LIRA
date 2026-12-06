@@ -287,7 +287,7 @@ impl UpgradeIndex for RebuildHannoyGraph {
                 backend,
                 index.vector_store,
                 embedder_info.embedder_id,
-                config.config.quantized(),
+                config.config.quantization(),
             );
 
             let dimensions = match vector_store.dimensions(wtxn)? {

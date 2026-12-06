@@ -13,7 +13,7 @@ use crate::update::Setting;
 use crate::vector::embedder::composite::{self, SubEmbedderOptions};
 use crate::vector::embedder::hf::{self, OverridePooling};
 use crate::vector::embedder::{manual, ollama, openai, rest, EmbedderOptions};
-use crate::vector::{DistributionShift, EmbeddingConfig};
+use crate::vector::{DistributionShift, EmbeddingConfig, Oversampling, Quantization};
 use crate::UserError;
 
 /// Embedder configuration for [AI-powered / hybrid search](https://www.meilisearch.com/docs/learn/ai_powered_search/getting_started_with_ai_search).
@@ -116,14 +116,31 @@ pub struct EmbeddingSettings {
     )]
     pub binary_quantized: Setting<bool>,
 
-    /// When true, the full-precision vectors are kept next to the binary-quantized ones,
+    /// How the vectors are stored.
+    ///
+    /// - `none`: full precision, 32 bits per dimension.
+    /// - `binary`: 1 bit per dimension. The same as `binaryQuantized: true`.
+    /// - `scalar`: 8 bits per dimension.
+    ///
+    /// - Available for all sources.
+    /// - Irreversible once set to `binary` or `scalar`.
+    /// - 🏗️ When set, embeddings are not regenerated, but they are quantized, which takes time.
+    /// - LIRA only: not part of Meilisearch.
+    #[request(
+        default,
+        skip_serializing_if = "Setting::is_not_set",
+        schema_type = Option<Quantization>
+    )]
+    pub quantization: Setting<Quantization>,
+
+    /// When true, the full-precision vectors are kept next to the quantized ones,
     /// and vector search rescores its results with them.
     ///
-    /// - Only has an effect when `binaryQuantized` is true. Costs as much storage as a
+    /// - Only has an effect when the embedder is quantized. Costs as much storage as a
     ///   non-quantized embedder, but the full-precision vectors are only read for the
     ///   results being rescored.
-    /// - Must be set before or together with `binaryQuantized`; cannot be changed once
-    ///   the embedder is binary quantized.
+    /// - Must be set before or together with the quantization; cannot be changed once
+    ///   the embedder is quantized.
     /// - LIRA only: not part of Meilisearch.
     #[request(
         default,
@@ -131,6 +148,19 @@ pub struct EmbeddingSettings {
         schema_type = Option<bool>
     )]
     pub rescore: Setting<bool>,
+
+    /// How many neighbours a rescored search fetches for each result it returns.
+    ///
+    /// - Only has an effect when the embedder is quantized and `rescore` is true.
+    /// - Between 1 and 100. Defaults to 3.
+    /// - 🌱 Changing the value of this parameter never regenerates embeddings
+    /// - LIRA only: not part of Meilisearch.
+    #[request(
+        default,
+        skip_serializing_if = "Setting::is_not_set",
+        schema_type = Option<f32>, example = json!(3.0)
+    )]
+    pub oversampling: Setting<Oversampling>,
 
     /// [Liquid template](https://shopify.github.io/liquid/) to build the text sent to the embedder for each document.
     ///
@@ -503,6 +533,76 @@ pub enum RegenerateFragment {
     Add,
 }
 
+/// The quantization that the `quantization` and `binaryQuantized` settings of
+/// an embedder describe together, once they were stored by [`store_quantization`].
+pub fn resolved_quantization(
+    quantization: &Setting<Quantization>,
+    binary_quantized: &Setting<bool>,
+) -> Quantization {
+    match quantization {
+        Setting::Set(quantization) => *quantization,
+        Setting::Reset | Setting::NotSet => {
+            Quantization::from_binary_quantized(matches!(binary_quantized, Setting::Set(true)))
+        }
+    }
+}
+
+/// The quantization that a settings update asks for, given the one the
+/// embedder has (`Quantization::None` for a new embedder).
+///
+/// `quantization` wins over `binaryQuantized`; setting both to values that
+/// disagree is an error. Setting `binaryQuantized` to false or null only asks
+/// to leave the binary quantization.
+pub fn requested_quantization(
+    embedder_name: &str,
+    old: Quantization,
+    quantization: &Setting<Quantization>,
+    binary_quantized: &Setting<bool>,
+) -> Result<Quantization, UserError> {
+    if let (Setting::Set(quantization), Setting::Set(binary_quantized)) =
+        (quantization, binary_quantized)
+    {
+        if (*quantization == Quantization::Binary) != *binary_quantized {
+            return Err(UserError::InvalidQuantizationWithBinaryQuantized {
+                embedder_name: embedder_name.to_string(),
+                quantization: *quantization,
+                binary_quantized: *binary_quantized,
+            });
+        }
+    }
+    Ok(match (quantization, binary_quantized) {
+        (Setting::Set(quantization), _) => *quantization,
+        (Setting::Reset, _) => Quantization::None,
+        (Setting::NotSet, Setting::Set(true)) => Quantization::Binary,
+        (Setting::NotSet, Setting::Set(false) | Setting::Reset) if old == Quantization::Binary => {
+            Quantization::None
+        }
+        (Setting::NotSet, _) => old,
+    })
+}
+
+/// Writes a quantization to the two settings that describe it, so that
+/// [`resolved_quantization`] reads it back.
+///
+/// `binaryQuantized` keeps the meaning it has in Meilisearch. `quantization`
+/// is only set when it was already, or when `binaryQuantized` cannot say it.
+pub fn store_quantization(
+    new: Quantization,
+    quantization: &mut Setting<Quantization>,
+    binary_quantized: &mut Setting<bool>,
+) {
+    if matches!(quantization, Setting::Set(_)) || new == Quantization::Scalar {
+        *quantization = Setting::Set(new);
+    } else {
+        *quantization = Setting::NotSet;
+    }
+    match (new, &binary_quantized) {
+        (Quantization::Binary, _) => *binary_quantized = Setting::Set(true),
+        (_, Setting::Set(_)) => *binary_quantized = Setting::Set(false),
+        (_, Setting::Reset | Setting::NotSet) => (),
+    }
+}
+
 pub enum SettingsDiff {
     Remove,
     Reindex { action: ReindexAction, updated_settings: EmbeddingSettings, quantize: bool },
@@ -511,8 +611,10 @@ pub enum SettingsDiff {
 
 #[derive(Default, Debug)]
 pub struct EmbedderAction {
-    pub was_quantized: bool,
-    pub is_being_quantized: bool,
+    /// How the embedder stored its vectors before this settings update.
+    pub was_quantized: Quantization,
+    /// The quantization that this settings update gives to the stores.
+    pub quantize_to: Option<Quantization>,
     pub write_back: Option<WriteBackToDocuments>,
     pub reindex: Option<ReindexAction>,
     pub remove_fragments: Option<RemoveFragments>,
@@ -525,7 +627,7 @@ pub struct RemoveFragments {
 
 impl EmbedderAction {
     pub fn is_being_quantized(&self) -> bool {
-        self.is_being_quantized
+        self.quantize_to.is_some_and(Quantization::is_quantized)
     }
 
     pub fn write_back(&self) -> Option<&WriteBackToDocuments> {
@@ -540,25 +642,25 @@ impl EmbedderAction {
         self.remove_fragments.as_ref()
     }
 
-    pub fn with_is_being_quantized(mut self, quantize: bool) -> Self {
-        self.is_being_quantized = quantize;
+    pub fn with_quantize_to(mut self, quantize_to: Option<Quantization>) -> Self {
+        self.quantize_to = quantize_to;
         self
     }
 
-    pub fn with_write_back(write_back: WriteBackToDocuments, was_quantized: bool) -> Self {
+    pub fn with_write_back(write_back: WriteBackToDocuments, was_quantized: Quantization) -> Self {
         Self {
             was_quantized,
-            is_being_quantized: false,
+            quantize_to: None,
             write_back: Some(write_back),
             reindex: None,
             remove_fragments: None,
         }
     }
 
-    pub fn with_reindex(reindex: ReindexAction, was_quantized: bool) -> Self {
+    pub fn with_reindex(reindex: ReindexAction, was_quantized: Quantization) -> Self {
         Self {
             was_quantized,
-            is_being_quantized: false,
+            quantize_to: None,
             write_back: None,
             reindex: Some(reindex),
             remove_fragments: None,
@@ -604,7 +706,9 @@ impl SettingsDiff {
                     mut headers,
                     mut document_template_max_bytes,
                     binary_quantized: mut binary_quantize,
+                    mut quantization,
                     mut rescore,
+                    mut oversampling,
                 } = old;
 
                 let EmbeddingSettings {
@@ -626,19 +730,37 @@ impl SettingsDiff {
                     headers: new_headers,
                     document_template_max_bytes: new_document_template_max_bytes,
                     binary_quantized: new_binary_quantize,
+                    quantization: new_quantization_setting,
                     rescore: new_rescore,
+                    oversampling: new_oversampling,
                 } = new;
 
-                if matches!(binary_quantize, Setting::Set(true))
-                    && matches!(new_binary_quantize, Setting::Set(false) | Setting::Reset)
-                {
-                    return Err(UserError::InvalidDisableBinaryQuantization {
-                        embedder_name: embedder_name.to_string(),
-                    });
+                let old_quantization = resolved_quantization(&quantization, &binary_quantize);
+                let new_quantization = requested_quantization(
+                    embedder_name,
+                    old_quantization,
+                    &new_quantization_setting,
+                    &new_binary_quantize,
+                )?;
+                match (old_quantization, new_quantization) {
+                    (old, new) if old == new => (),
+                    (Quantization::None, _) => (),
+                    (Quantization::Binary, Quantization::None) => {
+                        return Err(UserError::InvalidDisableBinaryQuantization {
+                            embedder_name: embedder_name.to_string(),
+                        });
+                    }
+                    (from, to) => {
+                        return Err(UserError::InvalidChangeQuantization {
+                            embedder_name: embedder_name.to_string(),
+                            from,
+                            to,
+                        });
+                    }
                 }
 
                 // Once quantized, the originals are either all kept or all gone.
-                if matches!(binary_quantize, Setting::Set(true)) {
+                if old_quantization.is_quantized() {
                     let was_rescored = rescore.set().unwrap_or_default();
                     let will_rescore = match new_rescore {
                         Setting::Set(new) => new,
@@ -686,8 +808,21 @@ impl SettingsDiff {
                     new_headers,
                 );
 
-                let binary_quantize_changed = binary_quantize.apply(new_binary_quantize);
+                let quantization_changed = old_quantization != new_quantization;
+                match new_quantization_setting {
+                    Setting::Set(_) => quantization = Setting::Set(new_quantization),
+                    Setting::Reset => quantization = Setting::NotSet,
+                    Setting::NotSet => (),
+                }
+                // an explicit `binaryQuantized` stays visible in the settings,
+                // `store_quantization` gives it the value that matches
+                if let Setting::Set(new_binary_quantize) = new_binary_quantize {
+                    binary_quantize = Setting::Set(new_binary_quantize);
+                }
+                store_quantization(new_quantization, &mut quantization, &mut binary_quantize);
                 rescore.apply(new_rescore);
+                // changes to the oversampling only change how searches read the stores
+                oversampling.apply(new_oversampling);
 
                 // changes to the *search* embedder never triggers any reindexing
                 search_embedder.apply(new_search_embedder);
@@ -718,18 +853,18 @@ impl SettingsDiff {
                     headers,
                     document_template_max_bytes,
                     binary_quantized: binary_quantize,
+                    quantization,
                     rescore,
+                    oversampling,
                 };
 
                 match reindex_action {
-                    Some(action) => Self::Reindex {
-                        action,
-                        updated_settings,
-                        quantize: binary_quantize_changed,
-                    },
+                    Some(action) => {
+                        Self::Reindex { action, updated_settings, quantize: quantization_changed }
+                    }
                     None => Self::UpdateWithoutReindex {
                         updated_settings,
-                        quantize: binary_quantize_changed,
+                        quantize: quantization_changed,
                     },
                 }
             }
@@ -1682,7 +1817,9 @@ impl EmbeddingSettings {
             indexing_embedder: Setting::NotSet,
             distribution: Setting::some_or_not_set(distribution),
             binary_quantized: Setting::some_or_not_set(quantized),
+            quantization: Setting::NotSet,
             rescore: Setting::NotSet,
+            oversampling: Setting::NotSet,
         }
     }
 
@@ -1717,7 +1854,9 @@ impl EmbeddingSettings {
             indexing_embedder: Setting::NotSet,
             distribution: Setting::some_or_not_set(distribution),
             binary_quantized: Setting::some_or_not_set(quantized),
+            quantization: Setting::NotSet,
             rescore: Setting::NotSet,
+            oversampling: Setting::NotSet,
         }
     }
 
@@ -1752,7 +1891,9 @@ impl EmbeddingSettings {
             indexing_embedder: Setting::NotSet,
             distribution: Setting::some_or_not_set(distribution),
             binary_quantized: Setting::some_or_not_set(quantized),
+            quantization: Setting::NotSet,
             rescore: Setting::NotSet,
+            oversampling: Setting::NotSet,
         }
     }
 
@@ -1779,7 +1920,9 @@ impl EmbeddingSettings {
             indexing_embedder: Setting::NotSet,
             distribution: Setting::some_or_not_set(distribution),
             binary_quantized: Setting::some_or_not_set(quantized),
+            quantization: Setting::NotSet,
             rescore: Setting::NotSet,
+            oversampling: Setting::NotSet,
         }
     }
 
@@ -1846,14 +1989,23 @@ impl EmbeddingSettings {
             search_embedder: Setting::NotSet,
             indexing_embedder: Setting::NotSet,
             binary_quantized: Setting::some_or_not_set(quantized),
+            quantization: Setting::NotSet,
             rescore: Setting::NotSet,
+            oversampling: Setting::NotSet,
         }
     }
 }
 
 impl From<EmbeddingConfig> for EmbeddingSettings {
     fn from(value: EmbeddingConfig) -> Self {
-        let EmbeddingConfig { embedder_options, prompt, quantized, rescore } = value;
+        let EmbeddingConfig {
+            embedder_options,
+            prompt,
+            quantized,
+            rescore,
+            quantization,
+            oversampling,
+        } = value;
         let document_template_max_bytes =
             Setting::Set(prompt.max_bytes.unwrap_or(default_max_bytes()).get());
         let mut settings = match embedder_options {
@@ -1893,7 +2045,9 @@ impl From<EmbeddingConfig> for EmbeddingSettings {
                     api_key: Setting::NotSet,
                     dimensions: Setting::NotSet,
                     binary_quantized: Setting::some_or_not_set(quantized),
+                    quantization: Setting::NotSet,
                     rescore: Setting::NotSet,
+                    oversampling: Setting::NotSet,
                     document_template: Setting::NotSet,
                     document_template_max_bytes: Setting::NotSet,
                     url: Setting::NotSet,
@@ -1917,6 +2071,11 @@ impl From<EmbeddingConfig> for EmbeddingSettings {
             }
         };
         settings.rescore = Setting::some_or_not_set(rescore);
+        settings.quantization = Setting::some_or_not_set(quantization);
+        // A stored value is always in range.
+        settings.oversampling = Setting::some_or_not_set(
+            oversampling.and_then(|oversampling| Oversampling::try_from(oversampling).ok()),
+        );
         settings
     }
 }
@@ -1980,7 +2139,9 @@ impl From<EmbeddingSettings> for SubEmbeddingSettings {
             response,
             headers,
             binary_quantized: _,
+            quantization: _,
             rescore: _,
+            oversampling: _,
             search_embedder: _,
             indexing_embedder: _,
             distribution: _,
@@ -2028,13 +2189,20 @@ impl From<EmbeddingSettings> for EmbeddingConfig {
             distribution,
             headers,
             binary_quantized,
+            quantization,
             rescore,
+            oversampling,
             search_embedder,
             mut indexing_embedder,
         } = value;
 
-        this.quantized = binary_quantized.set();
+        this.quantization = quantization.set();
+        this.quantized = match this.quantization {
+            Some(quantization) => Some(quantization == Quantization::Binary),
+            None => binary_quantized.set(),
+        };
         this.rescore = rescore.set();
+        this.oversampling = oversampling.set().map(Oversampling::get);
         if let Some((template, document_template_max_bytes)) =
             match (document_template, &mut indexing_embedder) {
                 (Setting::Set(template), _) => Some((template, document_template_max_bytes)),

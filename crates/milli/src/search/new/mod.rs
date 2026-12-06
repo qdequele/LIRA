@@ -63,7 +63,7 @@ use crate::search::facet::IndexFilter;
 use crate::search::new::distinct::apply_distinct_rule;
 use crate::search::steps::RetrieveIndexDataStep;
 use crate::stemming::Stemmers;
-use crate::vector::Embedder;
+use crate::vector::{Embedder, SearchQuantization};
 use crate::word_position_enabled::WordPosition;
 use crate::{
     AscDesc, Deadline, DocumentId, FieldId, FieldsIdsMap, Index, Member, Result,
@@ -473,7 +473,7 @@ fn get_ranking_rules_for_vector<'ctx>(
     target: &[f32],
     embedder_name: &str,
     embedder: &Embedder,
-    quantized: bool,
+    quantized: SearchQuantization,
 ) -> Result<Vec<BoxRankingRule<'ctx, PlaceholderQuery>>> {
     // query graph search
 
@@ -808,7 +808,7 @@ pub fn execute_vector_search(
     length: usize,
     embedder_name: &str,
     embedder: &Embedder,
-    quantized: bool,
+    quantized: SearchQuantization,
     deadline: Deadline,
     ranking_score_threshold: Option<f64>,
     progress: &Progress,

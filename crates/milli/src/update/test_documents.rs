@@ -2107,7 +2107,9 @@ fn test_multiple_vectors() {
                     search_embedder: Setting::NotSet,
                     indexing_embedder: Setting::NotSet,
                     binary_quantized: Setting::NotSet,
+                    quantization: Setting::NotSet,
                     rescore: Setting::NotSet,
+                    oversampling: Setting::NotSet,
                 }),
             );
             settings.set_embedder_settings(embedders);
@@ -2152,7 +2154,7 @@ fn test_multiple_vectors() {
     );
     let res = index
         .search(&rtxn, &fields_ids_map)
-        .semantic(embedder_name, embedder, false, Some([0.0, 1.0, 2.0].to_vec()), None)
+        .semantic(embedder_name, embedder, Default::default(), Some([0.0, 1.0, 2.0].to_vec()), None)
         .execute()
         .unwrap();
     assert_eq!(res.documents_ids.len(), 3);
