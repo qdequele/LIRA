@@ -46,8 +46,8 @@ obkv = "0.3.0"
 ordered-float = "5.3.0"
 permissive-json-pointer = { path = "../permissive-json-pointer" }
 rayon = "1.12.0"
-roaring = { version = "0.11.5", features = ["serde"] }
-rstar = { version = "0.12.2", features = ["serde"] }
+roaring = { version = "0.12.0", features = ["serde"] }
+rstar = { version = "0.14.0", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["preserve_order", "raw_value"] }
 slice-group-by = "0.3.1"
@@ -70,14 +70,14 @@ filter-parser = { path = "../filter-parser" }
 itertools = "0.15.0"
 
 csv = "1.4.0"
-candle-core = { version = "0.9.2" }
-candle-transformers = { version = "0.9.2" }
-candle-nn = { version = "0.9.2" }
-tokenizers = { version = "0.22.2", default-features = false, features = [
+candle-core = { version = "0.11.1" }
+candle-transformers = { version = "0.11.1" }
+candle-nn = { version = "0.11.1" }
+tokenizers = { version = "0.23.2", default-features = false, features = [
     "onig",
 ] }
 hf-hub = { version = "0.5.0", default-features = false, features = ["ureq"] }
-safetensors = "0.6.2"
+safetensors = "0.8.0"
 tiktoken-rs = "0.12.0"
 liquid = "0.26.11"
 rhai = { version = "1.25.1", features = [

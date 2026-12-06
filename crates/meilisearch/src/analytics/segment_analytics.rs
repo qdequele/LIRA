@@ -130,10 +130,11 @@ impl SegmentAnalytics {
         let instance_uid = instance_uid.unwrap_or_else(Uuid::new_v4);
         write_user_id(&opt.db_path, &instance_uid);
 
-        let client = http_client::reqwest::Client::builder()
-            .prepare(|inner| inner.connect_timeout(Duration::from_secs(10)))
-            // NO DANGER: we send requests to an owned and fixed domain
-            .danger_build_no_ip_policy();
+        // segment's HTTP client is built on reqwest 0.12, an older reqwest than
+        // the one of `http_client`, so it gets its own client.
+        // NO DANGER: we send requests to an owned and fixed domain
+        let client =
+            segment_reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).build();
 
         // if reqwest throws an error we won't be able to send analytics
         if client.is_err() {

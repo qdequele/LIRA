@@ -155,7 +155,7 @@ impl ClientBuilder {
         };
         let builder = self
             .0
-            .dns_resolver2(resolver::ExternalRequestResolver::new(ip_policy.clone()))
+            .dns_resolver(resolver::ExternalRequestResolver::new(ip_policy.clone()))
             .redirect(redirect_policy);
         Ok(Client { inner: builder.build()?, ip_policy })
     }

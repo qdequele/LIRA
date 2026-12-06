@@ -66,6 +66,8 @@ rustls = { version = "0.23.48", features = ["aws_lc_rs"], default-features = fal
 
 rustls-pemfile = "2.2.0"
 segment = { version = "0.2.6" }
+# The reqwest of segment's `HttpClient`, older than the one of http-client.
+segment-reqwest = { package = "reqwest", version = "0.12.28", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["preserve_order"] }
 static-files = { version = "0.3.1", optional = true }
@@ -89,7 +91,7 @@ tracing-subscriber = { version = "0.3.23", features = ["json"] }
 tracing-trace = { version = "0.1.0", path = "../tracing-trace" }
 tracing-actix-web = "0.7.22"
 build-info = { version = "1.7.0", path = "../build-info" }
-roaring = "0.11.5"
+roaring = "0.12.0"
 mopa-maintained = "0.2.3"
 utoipa = { version = "6.0.0", features = [
     "actix_extras",
@@ -131,9 +133,9 @@ yaup = "0.3.1"
 anyhow = { version = "1.0.104", optional = true }
 cargo_toml = { version = "1.0.1", optional = true }
 hex = { version = "0.4.3", optional = true }
-reqwest = { version = "0.12.28", features = [
+reqwest = { version = "0.13.5", features = [
     "blocking",
-    "rustls-tls",
+    "rustls",
 ], default-features = false, optional = true }
 sha-1 = { version = "0.10.1", optional = true }
 static-files = { version = "0.3.1", optional = true }

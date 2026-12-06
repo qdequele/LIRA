@@ -20,7 +20,7 @@ geojson = "0.24.2"
 h3o = { version = "0.9.0", features = ["geo"] }
 zerodb-typed = { workspace = true }
 ordered-float = "5.0.0"
-roaring = "0.11.1"
+roaring = "0.12.0"
 thiserror = "2.0.21"
 steppe = { version = "0.4.0", default-features = false }
 zerometry = { version = "0.3.0" }

@@ -10,11 +10,12 @@ license.workspace = true
 
 [dependencies]
 ureq = { version = "3.4.0", default-features = false, features = ["json", "gzip", "rustls"] }
-reqwest = { version = "0.12.28", features = [
+reqwest = { version = "0.13.5", features = [
     "stream",
+    "form",
     "multipart",
-    "rustls-tls-native-roots",
-    "rustls-tls",
+    "query",
+    "rustls",
     "json",
 ], default-features = false }
 hyper-util = { version = "0.1.20", features = [
