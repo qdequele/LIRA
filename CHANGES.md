@@ -275,12 +275,60 @@ Hybrid queries (`hybrid` mode, nDCG@10):
 - **Smallest recovery**: the scenario with the least recovery, covid-papers-abstracts, has only 50 queries.
 - **Hybrid equals semantic in three scenarios**: on web-questions, covid-papers-abstracts and covid-papers, the hybrid score equals the semantic score in every variant. These runs don't show why.
 
-**Search latency and disk size on a full index are not measured yet.**
+Search latency and disk size, with IRBench on AWS (2026-12-05 to 2026-12-06):
+
+- **Setup**:
+  - The same three variants and image, built on an EC2 c7i.4xlarge in eu-west-1.
+  - IRBench's `aws-c7i-4xlarge` profile: the engine on cores 0-7 with 16 GB, the load generator on cores 8-11.
+  - Scenarios: product-search, web-questions and community-qa.
+- **Method**:
+  - IRBench's perf stage: a warm-up, then every query once at concurrency 1 for latency, then 20-second steps from concurrency 1 to 64 until p99 passes 100 ms, for max QPS.
+  - Page sizes 20 and 100.
+  - Two passes, the second in the reverse variant order. The tables give the mean of the two.
+- **Noise**: between the two passes, semantic p50 differs by less than 5% in most cells and by at most 9%. Keyword queries, which no variant changes, differ by up to about 7%.
+
+Semantic p50 latency:
+
+| Scenario | Page size | float | bq | bq + rescore | Rescore vs bq | Rescore vs float |
+|---|---|---|---|---|---|---|
+| product-search | 20 | 4.55 ms | 4.99 ms | 4.99 ms | 0% | +10% |
+| product-search | 100 | 12.54 ms | 11.18 ms | 11.53 ms | +3% | −8% |
+| web-questions | 20 | 6.18 ms | 6.48 ms | 6.98 ms | +8% | +13% |
+| web-questions | 100 | 17.68 ms | 13.64 ms | 14.68 ms | +8% | −17% |
+| community-qa | 20 | 6.37 ms | 6.54 ms | 6.44 ms | −2% | +1% |
+| community-qa | 100 | 17.69 ms | 14.45 ms | 15.50 ms | +7% | −12% |
+
+Semantic max QPS at page size 100:
+
+| Scenario | float | bq | bq + rescore |
+|---|---|---|---|
+| product-search | 724 | 836 | 779 |
+| web-questions | 503 | 628 | 598 |
+| community-qa | 512 | 615 | 564 |
+
+Index size on disk, first pass:
+
+| Scenario | float | bq | bq + rescore |
+|---|---|---|---|
+| product-search | 688 MB | 525 MB | 700 MB |
+| web-questions | 1500 MB | 916 MB | 1422 MB |
+| community-qa | 1131 MB | 788 MB | 1188 MB |
+
+- **Latency**:
+  - Rescoring adds 0% to 8% to semantic p50 over bq, and costs 5% to 8% of max QPS at page size 100.
+  - Some of the cells where it adds 7% to 8% are close to the noise.
+- **Compared with float at page size 100**: rescoring is still 8% to 17% faster, with 8% to 19% more QPS. At page size 20 the three variants are within about 13%, and float is the fastest or tied.
+- **Hybrid queries**: rescoring stays within about 6% of bq on p50. Hybrid p99 is set by the keyword side and is about the same in all three variants.
+- **Disk**:
+  - bq saves 24% to 39% of the float index, and rescoring gives that saving back: its index is about the size of the float one.
+  - The same index differs by up to 14% between the two passes (web-questions float: 1500 MB and 1716 MB), so these sizes are accurate to about 15%.
+  - Peak memory while indexing is about the same as float.
+- **Not measured**: memory while serving searches. The originals share the store with the graph, so these runs do not show whether they stay out of memory.
 
 ### Limits
 
-- **Storage**: the originals cost 32 bits per dimension, about 33 times the 1-bit vectors (3 KB per vector at 768 dimensions). The disk size of a real index is not measured.
-- **Search cost**: each search fetches 3 times more neighbours and reads their originals. Search latency on a real index is not measured.
+- **Storage**: the originals cost 32 bits per dimension, about 33 times the 1-bit vectors (3 KB per vector at 768 dimensions). On the three IRBench scenarios, an index with rescoring is about the size of a float index: it keeps none of binary quantization's disk saving.
+- **Search cost**: each search fetches 3 times more neighbours and reads their originals. On the IRBench scenarios this adds up to 8% to semantic latency over bq. Memory while serving searches is not measured.
 - The oversampling factor is fixed at 3; it is not a setting or a search parameter. (Entry 10 makes it a setting.)
 - An embedder that is already quantized cannot turn rescoring on: its full-precision vectors were discarded. It needs a new embedder and new vectors.
 - If a store has originals for some items but not all, the search falls back to the Hamming order for that query rather than mix the two kinds of scores. This should not happen with the setting's rules, but it is not prevented at the storage level.
