@@ -772,7 +772,7 @@ Option 0 ran only on the coarse ladder, whose next step after these values was a
 
 ## 13. Spilled extraction caches are sorted and written in parallel
 
-Status: not merged yet.
+Status: not merged yet ([#48](https://github.com/qdequele/LIRA/pull/48)).
 
 ### What
 
