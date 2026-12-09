@@ -1557,6 +1557,7 @@ impl SearchByIndex {
                     progress,
                 )?;
 
+                search.threads(params.index_scheduler.search_threads().cloned());
                 search.offset(0);
                 search.limit(required_hit_count);
                 search.exhaustive_number_hits(params.is_exhaustive);
@@ -1802,6 +1803,7 @@ impl SearchByIndex {
                     &fidmap,
                     candidates,
                     progress,
+                    params.index_scheduler.search_threads(),
                 )
             })
             .transpose()
@@ -1880,6 +1882,7 @@ impl SearchByIndex {
                     &fidmap,
                     Default::default(),
                     progress,
+                    index_scheduler.search_threads(),
                 ) {
                     if self.show_federation_info == ShowFederationInfo::Always {
                         error.message = format!(

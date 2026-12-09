@@ -1,10 +1,12 @@
 use std::cmp::Ordering;
+use std::sync::atomic::{self, AtomicBool};
 
 use itertools::Itertools;
 use roaring::RoaringBitmap;
 use zerodb_typed::RoTxn;
 
 use crate::dynamic_search_rules::ConditionOutcomes;
+use crate::progress::Progress;
 use crate::score_details::{ScoreDetails, ScoreValue, ScoringStrategy};
 use crate::search::new::{distinct_fid, distinct_single_docid};
 use crate::search::steps::RetrieveIndexDataStep;
@@ -278,94 +280,63 @@ fn merge_pins_into_page(
     merged_hits.into_iter().unzip()
 }
 
-impl Search<'_> {
+impl<'a> Search<'a> {
     #[tracing::instrument(level = "trace", skip_all, target = "search::hybrid")]
     pub fn execute_hybrid(&self, semantic_ratio: f32) -> Result<(SearchResult, Option<u32>)> {
         // TODO: find classier way to achieve that than to reset vector and query params
         // create separate keyword and semantic searches
-        let mut search = Search {
-            query: self.query.clone(),
-            filter: self.filter.clone(),
-            offset: 0,
-            limit: self.limit + self.offset,
-            sort_criteria: self.sort_criteria.clone(),
-            distinct: self.distinct.clone(),
-            searchable_attributes: self.searchable_attributes,
-            geo_param: self.geo_param,
-            terms_matching_strategy: self.terms_matching_strategy,
-            scoring_strategy: ScoringStrategy::Detailed,
-            words_limit: self.words_limit,
-            retrieve_vectors: self.retrieve_vectors,
-            exhaustive_number_hits: self.exhaustive_number_hits,
-            max_total_hits: self.max_total_hits,
-            rtxn: self.rtxn,
-            index: self.index,
-            fields_ids_map: self.fields_ids_map,
-            index_uid: self.index_uid,
-            before_search: self.before_search,
-            semantic: self.semantic.clone(),
-            deadline: self.deadline.clone(),
-            ranking_score_threshold: self.ranking_score_threshold,
-            locales: self.locales.clone(),
-            progress: self.progress,
-            dynamic_search_rules: self.dynamic_search_rules,
-            candidates: self.candidates,
-        };
+        let mut search = self.copy();
+        search.offset = 0;
+        search.limit = self.limit + self.offset;
+        search.scoring_strategy = ScoringStrategy::Detailed;
+        // the two halves run on one thread each
+        search.threads = None;
 
         let semantic = search.semantic.take();
-        let keyword_results = search.execute()?;
-
-        // completely skip semantic search if the results of the keyword search are good enough
-        if self.results_good_enough(&keyword_results, semantic_ratio) {
-            return Ok(return_keyword_results(self.limit, self.offset, keyword_results));
-        }
 
         // no embedder, no semantic search
-        let Some(SemanticSearch { vector, embedder_name, embedder, quantized, media }) = semantic
-        else {
+        let Some(semantic) = semantic else {
+            let keyword_results = search.execute()?;
             return Ok(return_keyword_results(self.limit, self.offset, keyword_results));
         };
 
-        let vector_query = match vector {
-            Some(vector_query) => vector_query,
-            None => {
-                // attempt to embed the vector
-                self.progress.update_progress(RetrieveIndexDataStep::EmbedQuery);
-                let span = tracing::trace_span!(target: "search::hybrid", "embed_one");
-                let _entered = span.enter();
-
-                let q = search.query.as_deref();
-                let media = media.as_ref();
-
-                let query = match (q, media) {
-                    (Some(text), None) => SearchQuery::Text(text),
-                    (q, media) => SearchQuery::Media { q, media },
-                };
-
-                match embedder.embed_search(query, self.deadline.to_instant()) {
-                    Ok(embedding) => embedding,
-                    Err(error) => {
-                        tracing::error!(error=%error, "Embedding failed");
-                        return Ok(return_keyword_results(
-                            self.limit,
-                            self.offset,
-                            keyword_results,
-                        ));
-                    }
-                }
+        let keyword_results;
+        let vector_results;
+        if let Some(threads) = &self.threads {
+            // Embed the query and run the semantic search while the keyword search runs.
+            // The semantic half is dropped, or told to stop, when the keyword results are good enough.
+            let vector_progress = self.progress.fork();
+            let (keyword, vector) = threads.join_speculative(
+                || search.execute(),
+                |abandoned| search.execute_semantic_half(semantic, &vector_progress, abandoned),
+                |keyword| {
+                    !keyword
+                        .as_ref()
+                        .is_ok_and(|keyword| self.results_good_enough(keyword, semantic_ratio))
+                },
+            );
+            self.progress.absorb(vector_progress);
+            keyword_results = keyword?;
+            // completely skip semantic results if the results of the keyword search are good enough
+            if self.results_good_enough(&keyword_results, semantic_ratio) {
+                return Ok(return_keyword_results(self.limit, self.offset, keyword_results));
             }
+            vector_results = vector.expect("the semantic half runs when it is needed")?;
+        } else {
+            keyword_results = search.execute()?;
+            // completely skip semantic search if the results of the keyword search are good enough
+            if self.results_good_enough(&keyword_results, semantic_ratio) {
+                return Ok(return_keyword_results(self.limit, self.offset, keyword_results));
+            }
+            let not_abandoned = AtomicBool::new(false);
+            vector_results =
+                search.execute_semantic_half(semantic, self.progress, &not_abandoned)?;
+        }
+
+        // the query could not be embedded
+        let Some(vector_results) = vector_results else {
+            return Ok(return_keyword_results(self.limit, self.offset, keyword_results));
         };
-
-        search.semantic = Some(SemanticSearch {
-            vector: Some(vector_query.clone()),
-            embedder_name,
-            embedder,
-            quantized,
-            media,
-        });
-
-        // TODO: would be better to have two distinct functions at this point
-        let vector_results = search.execute()?;
 
         let keyword_results = ScoreWithRatioResult::new(keyword_results, 1.0 - semantic_ratio);
         let vector_results = ScoreWithRatioResult::new(vector_results, semantic_ratio);
@@ -382,6 +353,97 @@ impl Search<'_> {
         )?;
         assert!(merge_results.documents_ids.len() <= self.limit);
         Ok((merge_results, Some(semantic_hit_count)))
+    }
+
+    /// Embeds the query if needed, then runs the semantic search with the parameters of `self`.
+    ///
+    /// Returns `None` when the query could not be embedded, or when `abandoned` was set
+    /// before the work started.
+    fn execute_semantic_half(
+        &self,
+        semantic: SemanticSearch,
+        progress: &Progress,
+        abandoned: &AtomicBool,
+    ) -> Result<Option<SearchResult>> {
+        if abandoned.load(atomic::Ordering::Relaxed) {
+            return Ok(None);
+        }
+        let SemanticSearch { vector, embedder_name, embedder, quantized, media } = semantic;
+        let vector_query = match vector {
+            Some(vector_query) => vector_query,
+            None => {
+                // attempt to embed the vector
+                progress.update_progress(RetrieveIndexDataStep::EmbedQuery);
+                let span = tracing::trace_span!(target: "search::hybrid", "embed_one");
+                let _entered = span.enter();
+
+                let q = self.query.as_deref();
+                let media = media.as_ref();
+
+                let query = match (q, media) {
+                    (Some(text), None) => SearchQuery::Text(text),
+                    (q, media) => SearchQuery::Media { q, media },
+                };
+
+                match embedder.embed_search(query, self.deadline.to_instant()) {
+                    Ok(embedding) => embedding,
+                    Err(error) => {
+                        tracing::error!(error=%error, "Embedding failed");
+                        return Ok(None);
+                    }
+                }
+            }
+        };
+
+        if abandoned.load(atomic::Ordering::Relaxed) {
+            return Ok(None);
+        }
+
+        let mut search = self.copy();
+        search.progress = progress;
+        search.semantic = Some(SemanticSearch {
+            vector: Some(vector_query),
+            embedder_name,
+            embedder,
+            quantized,
+            media,
+        });
+
+        // TODO: would be better to have two distinct functions at this point
+        search.execute().map(Some)
+    }
+
+    /// A field by field copy of this search.
+    fn copy(&self) -> Search<'a> {
+        Search {
+            query: self.query.clone(),
+            filter: self.filter.clone(),
+            offset: self.offset,
+            limit: self.limit,
+            sort_criteria: self.sort_criteria.clone(),
+            distinct: self.distinct.clone(),
+            searchable_attributes: self.searchable_attributes,
+            geo_param: self.geo_param,
+            terms_matching_strategy: self.terms_matching_strategy,
+            scoring_strategy: self.scoring_strategy,
+            words_limit: self.words_limit,
+            retrieve_vectors: self.retrieve_vectors,
+            exhaustive_number_hits: self.exhaustive_number_hits,
+            max_total_hits: self.max_total_hits,
+            rtxn: self.rtxn,
+            index: self.index,
+            fields_ids_map: self.fields_ids_map,
+            index_uid: self.index_uid,
+            before_search: self.before_search,
+            semantic: self.semantic.clone(),
+            deadline: self.deadline.clone(),
+            ranking_score_threshold: self.ranking_score_threshold,
+            locales: self.locales.clone(),
+            progress: self.progress,
+            dynamic_search_rules: self.dynamic_search_rules,
+            candidates: self.candidates,
+            threads: self.threads.clone(),
+        }
     }
 
     fn results_good_enough(&self, keyword_results: &SearchResult, semantic_ratio: f32) -> bool {

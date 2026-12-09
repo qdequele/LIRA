@@ -74,7 +74,7 @@ use meilisearch_types::milli::vector::json_template::JsonTemplate;
 use meilisearch_types::milli::vector::{
     Embedder, EmbedderOptions, RuntimeEmbedder, RuntimeEmbedders, RuntimeFragment,
 };
-use meilisearch_types::milli::{self, Index};
+use meilisearch_types::milli::{self, Index, SearchThreads};
 use meilisearch_types::network::route::Status;
 use meilisearch_types::network::{Network, RemoteAvailability};
 use meilisearch_types::task_view::TaskView;
@@ -175,6 +175,10 @@ pub struct IndexSchedulerOptions {
     pub ip_policy: http_client::policy::IpPolicy,
     /// Fuel for Dynamic Search Rules
     pub dsr_fuel: DsrFuel,
+    /// The threads search requests split their work over.
+    ///
+    /// `None` runs each search on a single thread.
+    pub search_threads: Option<SearchThreads>,
 }
 
 /// Structure which holds meilisearch's indexes and schedules the tasks
@@ -245,6 +249,9 @@ pub struct IndexScheduler {
 
     /// Fuel for dynamic search rules
     dsr_fuel: DsrFuel,
+
+    /// The threads search requests split their work over
+    search_threads: Option<SearchThreads>,
 }
 
 impl IndexScheduler {
@@ -275,6 +282,7 @@ impl IndexScheduler {
             runtime: self.runtime.clone(),
             web_client: self.web_client.clone(),
             dsr_fuel: self.dsr_fuel,
+            search_threads: self.search_threads.clone(),
         }
     }
 
@@ -313,6 +321,7 @@ impl IndexScheduler {
             runtime: _,
             web_client: _,
             dsr_fuel: _,
+            search_threads: _,
 
             #[cfg(test)]
                 test_breakpoint_sdr: _,
@@ -495,6 +504,7 @@ impl IndexScheduler {
             runtime,
             web_client,
             dsr_fuel: options.dsr_fuel,
+            search_threads: options.search_threads,
         })
     }
 
@@ -1309,6 +1319,11 @@ impl IndexScheduler {
 
     pub fn dsr_fuel(&self) -> DsrFuel {
         self.dsr_fuel
+    }
+
+    /// The threads search requests split their work over, if multithreaded search is enabled.
+    pub fn search_threads(&self) -> Option<&SearchThreads> {
+        self.search_threads.as_ref()
     }
 
     pub fn update_runtime_webhooks(&self, runtime: RuntimeWebhooks) -> Result<()> {

@@ -133,6 +133,50 @@ impl Progress {
         Self::new(self.verbosity_mode)
     }
 
+    /// Creates an empty progress for work that runs at the same time as the rest of this one.
+    ///
+    /// Steps of work running on several threads at once cannot share one progress, as each
+    /// step replaces the steps of the same kind. Give each such piece a fork and
+    /// [`absorb`](Self::absorb) it back once the piece is done.
+    pub fn fork(&self) -> Self {
+        Self::new(self.verbosity_mode)
+    }
+
+    /// Ends the steps of a progress made by [`fork`](Self::fork) and adds its durations to
+    /// this progress, under the steps that are current here.
+    pub fn absorb(&self, fork: Progress) {
+        let fork_durations = {
+            let mut fork_inner = match fork.steps.write() {
+                Ok(inner) => inner,
+                Err(error) => {
+                    tracing::error!("Failed to read forked progress: {error}");
+                    return;
+                }
+            };
+            let InnerProgress { steps, durations } = &mut *fork_inner;
+            push_steps_durations(steps, durations, Instant::now(), 0);
+            steps.clear();
+            std::mem::take(durations)
+        };
+
+        let mut inner = match self.steps.write() {
+            Ok(inner) => inner,
+            Err(error) => {
+                tracing::error!("Failed to absorb forked progress: {error}");
+                return;
+            }
+        };
+        let InnerProgress { steps, durations } = &mut *inner;
+        let prefix = steps.iter().map(|(_, step, _)| step.name()).join(" > ");
+        durations.extend(fork_durations.into_iter().map(|(name, duration)| {
+            if prefix.is_empty() {
+                (name, duration)
+            } else {
+                (format!("{prefix} > {name}"), duration)
+            }
+        }));
+    }
+
     /// Update the progress and return `Updated` if the step was started, `NotUpdated` if it was already started.
     /// Return `Failed` if the RWLock failed to lock.
     pub fn update_progress<P: Step>(&self, sub_progress: P) -> UpdateStepStatus {

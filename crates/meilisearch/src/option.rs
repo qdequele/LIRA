@@ -63,6 +63,7 @@ const MEILI_EXPERIMENTAL_LEGACY_SEARCH_DEFAULT: &str = "MEILI_EXPERIMENTAL_LEGAC
 const MEILI_EXPERIMENTAL_SEARCH_QUEUE_SIZE: &str = "MEILI_EXPERIMENTAL_SEARCH_QUEUE_SIZE";
 const MEILI_EXPERIMENTAL_DROP_SEARCH_AFTER: &str = "MEILI_EXPERIMENTAL_DROP_SEARCH_AFTER";
 const MEILI_EXPERIMENTAL_NB_SEARCHES_PER_CORE: &str = "MEILI_EXPERIMENTAL_NB_SEARCHES_PER_CORE";
+const MEILI_EXPERIMENTAL_SEARCH_THREADS: &str = "MEILI_EXPERIMENTAL_SEARCH_THREADS";
 const MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE: &str =
     "MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE";
 const MEILI_EXPERIMENTAL_MAX_NUMBER_OF_BATCHED_TASKS: &str =
@@ -434,6 +435,20 @@ pub struct Opt {
     #[serde(default = "default_nb_searches_per_core")]
     pub experimental_nb_searches_per_core: NonZeroUsize,
 
+    /// Experimental: number of extra threads search requests share to run their
+    /// independent parts at the same time.
+    ///
+    /// These parts are the queries of a multi-search, the indexes of a federated search, the
+    /// keyword and semantic halves of a hybrid search, and the fields of a facet distribution.
+    /// The thread that handles a search keeps doing its own share; idle threads of this pool
+    /// help it. Results are the same with any value. A hybrid search may call the embedder
+    /// when its keyword results would have been enough.
+    ///
+    /// The default value is 0: each search runs on one thread.
+    #[clap(long, env = MEILI_EXPERIMENTAL_SEARCH_THREADS, default_value_t)]
+    #[serde(default)]
+    pub experimental_search_threads: usize,
+
     /// Experimental logs mode feature. For more information,
     /// see: <https://github.com/orgs/meilisearch/discussions/723>
     ///
@@ -612,6 +627,7 @@ impl Opt {
             experimental_search_queue_size,
             experimental_drop_search_after,
             experimental_nb_searches_per_core,
+            experimental_search_threads,
             experimental_logs_mode,
             upgrade_db,
             experimental_enable_logs_route,
@@ -690,6 +706,10 @@ impl Opt {
         export_to_env_if_not_present(
             MEILI_EXPERIMENTAL_NB_SEARCHES_PER_CORE,
             experimental_nb_searches_per_core.to_string(),
+        );
+        export_to_env_if_not_present(
+            MEILI_EXPERIMENTAL_SEARCH_THREADS,
+            experimental_search_threads.to_string(),
         );
         export_to_env_if_not_present(
             MEILI_EXPERIMENTAL_LOGS_MODE,

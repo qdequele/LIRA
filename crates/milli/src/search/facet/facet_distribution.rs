@@ -26,6 +26,7 @@ use crate::search::facet::facet_distribution_iter::{
     count_iterate_over_facet_distribution, lexicographically_iterate_over_facet_distribution,
 };
 use crate::search::steps::FacetDistributionStep;
+use crate::search::SearchThreads;
 use crate::{
     fetch_from_env_or, CboRoaringBitmapCodec, Error, FieldId, FieldsIdsMap,
     FilterableAttributesRule, Index, PatternMatch, Result, UserError,
@@ -79,6 +80,7 @@ pub struct FacetDistribution<'a> {
     rtxn: &'a zerodb_typed::RoTxn<'a>,
     index: &'a Index,
     fields_ids_map: &'a FieldsIdsMap,
+    threads: Option<SearchThreads>,
 }
 
 impl<'a> FacetDistribution<'a> {
@@ -95,6 +97,7 @@ impl<'a> FacetDistribution<'a> {
             rtxn,
             index,
             fields_ids_map,
+            threads: None,
         }
     }
 
@@ -123,6 +126,14 @@ impl<'a> FacetDistribution<'a> {
 
     pub fn candidates(&mut self, candidates: RoaringBitmap) -> &mut Self {
         self.candidates = Some(candidates);
+        self
+    }
+
+    /// Lets the distribution and the stats compute their fields at the same time on these threads.
+    ///
+    /// `None`, the default, computes the fields one after the other on the calling thread.
+    pub fn threads(&mut self, threads: Option<SearchThreads>) -> &mut Self {
+        self.threads = threads;
         self
     }
 
@@ -513,33 +524,40 @@ impl<'a> FacetDistribution<'a> {
         let filterable_attributes_rules = self.index.filterable_attributes_rules(self.rtxn)?;
         self.check_faceted_fields(&filterable_attributes_rules)?;
 
-        let mut distribution = BTreeMap::new();
-        for (fid, name) in self.fields_ids_map.iter() {
-            if self.select_field(name, &filterable_attributes_rules) {
-                let min_value = if let Some(min_value) = crate::search::facet::facet_min_value(
-                    self.index,
-                    self.rtxn,
-                    fid,
-                    candidates.clone(),
-                )? {
-                    min_value
-                } else {
-                    continue;
-                };
-                let max_value = if let Some(max_value) = crate::search::facet::facet_max_value(
-                    self.index,
-                    self.rtxn,
-                    fid,
-                    candidates.clone(),
-                )? {
-                    max_value
-                } else {
-                    continue;
-                };
+        let fields: Vec<_> = self
+            .fields_ids_map
+            .iter()
+            .filter(|(_, name)| self.select_field(name, &filterable_attributes_rules))
+            .collect();
 
-                distribution.insert(name.to_string(), (min_value, max_value));
-            }
-        }
+        let stats_of = |(fid, name): (FieldId, &str)| -> Result<Option<(String, (f64, f64))>> {
+            let Some(min_value) = crate::search::facet::facet_min_value(
+                self.index,
+                self.rtxn,
+                fid,
+                candidates.clone(),
+            )?
+            else {
+                return Ok(None);
+            };
+            let Some(max_value) = crate::search::facet::facet_max_value(
+                self.index,
+                self.rtxn,
+                fid,
+                candidates.clone(),
+            )?
+            else {
+                return Ok(None);
+            };
+            Ok(Some((name.to_string(), (min_value, max_value))))
+        };
+
+        // the first error in field order is returned, as when computing one field after the other
+        let stats: Vec<_> = match &self.threads {
+            Some(threads) => threads.map(fields, stats_of).into_iter().collect::<Result<_>>()?,
+            None => fields.into_iter().map(stats_of).collect::<Result<_>>()?,
+        };
+        let distribution = stats.into_iter().flatten().collect();
 
         Ok(distribution)
     }
@@ -550,65 +568,75 @@ impl<'a> FacetDistribution<'a> {
         let filterable_attributes_rules = self.index.filterable_attributes_rules(self.rtxn)?;
         self.check_faceted_fields(&filterable_attributes_rules)?;
 
-        let mut distribution = BTreeMap::new();
-        let mut sample_candidates = None;
-        for (fid, name) in self.fields_ids_map.iter() {
-            if self.select_field(name, &filterable_attributes_rules) {
+        let fields: Vec<_> = self
+            .fields_ids_map
+            .iter()
+            .filter(|(_, name)| self.select_field(name, &filterable_attributes_rules))
+            .map(|(fid, name)| {
                 let order_by = self
                     .facets
                     .as_ref()
                     .and_then(|facets| facets.get(name).copied())
                     .unwrap_or(self.default_order_by);
+                (fid, name, order_by)
+            })
+            .collect();
 
-                let order_by = match (order_by, sample_candidates.as_ref()) {
-                    (OrderBy::Lexicographic, _) => OrderByWithSample::Lexicographic,
-                    (OrderBy::Count, _) => OrderByWithSample::Count,
-                    (OrderBy::SampledCount, Some(sample_candidates)) => {
-                        OrderByWithSample::SampledCount { sample: sample_candidates }
-                    }
-                    (OrderBy::SampledCount, None) => {
-                        static SAMPLE_CANDIDATES_COUNT: LazyLock<usize> = LazyLock::new(|| {
-                            fetch_from_env_or(
-                                "MEILI_EXPERIMENTAL_SAMPLE_CANDIDATE_COUNT",
-                                SAMPLE_CANDIDATES,
-                            )
-                        });
+        // all the fields sorted by sampled count share one sample of the candidates
+        let sample_candidates = if fields
+            .iter()
+            .any(|(_, _, order_by)| *order_by == OrderBy::SampledCount)
+        {
+            static SAMPLE_CANDIDATES_COUNT: LazyLock<usize> = LazyLock::new(|| {
+                fetch_from_env_or("MEILI_EXPERIMENTAL_SAMPLE_CANDIDATE_COUNT", SAMPLE_CANDIDATES)
+            });
 
-                        let candidates;
-                        let candidates = match self.candidates.as_ref() {
-                            Some(cnd) => cnd,
-                            None => {
-                                candidates = self.index.documents_ids(self.rtxn)?;
-                                &candidates
-                            }
-                        };
+            let candidates;
+            let candidates = match self.candidates.as_ref() {
+                Some(cnd) => cnd,
+                None => {
+                    candidates = self.index.documents_ids(self.rtxn)?;
+                    &candidates
+                }
+            };
 
-                        let cardinality = candidates.len() as usize;
-                        // If there are less candidates than the sample we want...
-                        let sample = if *SAMPLE_CANDIDATES_COUNT >= cardinality {
-                            // ...we use all the candidates for the sample...
-                            candidates.clone()
-                        } else {
-                            // ...else we compute them by...
-                            let amount = SAMPLE_CANDIDATES_COUNT.min(cardinality);
-                            let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
-                            // ...efficiently computing a set of indices to fetch from the candidates...
-                            let indexes = rand::seq::index::sample(&mut rng, cardinality, amount);
+            let cardinality = candidates.len() as usize;
+            // If there are less candidates than the sample we want...
+            let sample = if *SAMPLE_CANDIDATES_COUNT >= cardinality {
+                // ...we use all the candidates for the sample...
+                candidates.clone()
+            } else {
+                // ...else we compute them by...
+                let amount = SAMPLE_CANDIDATES_COUNT.min(cardinality);
+                let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
+                // ...efficiently computing a set of indices to fetch from the candidates...
+                let indexes = rand::seq::index::sample(&mut rng, cardinality, amount);
 
-                            // ...and constructing a RoaringBitmap from the fetched values from these indices.
-                            RoaringBitmap::from_iter(
-                                indexes.into_iter().flat_map(|i| candidates.select(i as u32)),
-                            )
-                        };
+                // ...and constructing a RoaringBitmap from the fetched values from these indices.
+                RoaringBitmap::from_iter(
+                    indexes.into_iter().flat_map(|i| candidates.select(i as u32)),
+                )
+            };
+            Some(sample)
+        } else {
+            None
+        };
 
-                        OrderByWithSample::SampledCount { sample: sample_candidates.insert(sample) }
-                    }
-                };
+        let values_of = |(fid, name, order_by): (FieldId, &str, OrderBy)| -> Result<(String, IndexMap<String, u64>)> {
+            let order_by = match (order_by, sample_candidates.as_ref()) {
+                (OrderBy::Lexicographic, _) => OrderByWithSample::Lexicographic,
+                (OrderBy::Count, _) | (OrderBy::SampledCount, None) => OrderByWithSample::Count,
+                (OrderBy::SampledCount, Some(sample)) => OrderByWithSample::SampledCount { sample },
+            };
+            let values = self.facet_values(fid, order_by)?;
+            Ok((name.to_string(), values))
+        };
 
-                let values = self.facet_values(fid, order_by)?;
-                distribution.insert(name.to_string(), values);
-            }
-        }
+        // the first error in field order is returned, as when computing one field after the other
+        let distribution = match &self.threads {
+            Some(threads) => threads.map(fields, values_of).into_iter().collect::<Result<_>>()?,
+            None => fields.into_iter().map(values_of).collect::<Result<_>>()?,
+        };
 
         Ok(distribution)
     }
@@ -679,6 +707,7 @@ impl fmt::Debug for FacetDistribution<'_> {
             rtxn: _,
             index: _,
             fields_ids_map: _,
+            threads,
         } = self;
 
         f.debug_struct("FacetDistribution")
@@ -686,6 +715,7 @@ impl fmt::Debug for FacetDistribution<'_> {
             .field("candidates", candidates)
             .field("max_values_per_facet", max_values_per_facet)
             .field("default_order_by", default_order_by)
+            .field("threads", threads)
             .finish()
     }
 }
@@ -700,6 +730,83 @@ mod tests {
     use crate::index::tests::TempIndex;
     use crate::progress::Progress;
     use crate::{milli_snap, FacetDistribution, FilterableAttributesRule, OrderBy};
+
+    #[test]
+    fn threads_give_the_same_distribution_and_stats() {
+        use std::collections::BTreeMap;
+        use std::num::NonZeroUsize;
+
+        use indexmap::IndexMap;
+
+        use crate::SearchThreads;
+
+        let index = TempIndex::new();
+
+        index
+            .update_settings(|settings| {
+                settings.set_filterable_fields(vec![
+                    FilterableAttributesRule::Field(S("colour")),
+                    FilterableAttributesRule::Field(S("size")),
+                    FilterableAttributesRule::Field(S("price")),
+                ])
+            })
+            .unwrap();
+
+        let documents: Vec<_> = (0..2000)
+            .map(|id| {
+                let colour = ["Blue", "red", "Green", "black"][id % 4];
+                serde_json::json!({
+                    "id": id,
+                    "colour": colour,
+                    "size": id % 37,
+                    "price": (id % 101) as f64 / 3.0,
+                })
+                .as_object()
+                .unwrap()
+                .clone()
+            })
+            .collect();
+        index.add_documents(mmap_from_objects(documents)).unwrap();
+
+        let txn = index.read_txn().unwrap();
+        let fields_ids_map = index.fields_ids_map(&txn).unwrap();
+        let progress = Progress::quiet();
+        let threads = SearchThreads::new(NonZeroUsize::new(4).unwrap()).unwrap();
+        let candidates: roaring::RoaringBitmap = (0..2000).step_by(3).collect();
+
+        for order_by in [OrderBy::Lexicographic, OrderBy::Count, OrderBy::SampledCount] {
+            let compute = |threads: Option<SearchThreads>| {
+                let mut distribution = FacetDistribution::new(&txn, &index, &fields_ids_map);
+                distribution
+                    .facets([("colour", order_by), ("size", order_by), ("price", order_by)])
+                    .candidates(candidates.clone())
+                    .max_values_per_facet(1000)
+                    .threads(threads);
+                (distribution.execute(&progress).unwrap(), distribution.compute_stats().unwrap())
+            };
+
+            let (single_distribution, single_stats) = compute(None);
+            let (multi_distribution, multi_stats) = compute(Some(threads.clone()));
+            if order_by == OrderBy::SampledCount {
+                // Values with the same sampled count come in no set order, even on one thread:
+                // compare them as sets.
+                let sorted = |distribution: &BTreeMap<String, IndexMap<String, u64>>| {
+                    distribution
+                        .iter()
+                        .map(|(field, values)| {
+                            (field.clone(), values.clone().into_iter().collect())
+                        })
+                        .collect::<BTreeMap<String, BTreeMap<String, u64>>>()
+                };
+                assert_eq!(sorted(&single_distribution), sorted(&multi_distribution));
+            } else {
+                assert_eq!(single_distribution, multi_distribution, "order by {order_by}");
+            }
+            assert_eq!(single_stats, multi_stats, "order by {order_by}");
+            assert_eq!(single_distribution.len(), 3);
+            assert_eq!(single_stats.len(), 2);
+        }
+    }
 
     #[test]
     fn few_candidates_few_facet_values() {

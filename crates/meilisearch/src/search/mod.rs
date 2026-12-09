@@ -1894,6 +1894,7 @@ pub fn perform_search(
         features,
         progress,
     )?;
+    search.threads(index_scheduler.search_threads().cloned());
 
     let dsrs = index_scheduler
         .dynamic_search_rules(params.features, "")
@@ -2033,6 +2034,7 @@ pub fn perform_search(
                 &fields_ids_map,
                 candidates,
                 progress,
+                index_scheduler.search_threads(),
             )
         })
         .transpose()?
@@ -2133,9 +2135,11 @@ fn compute_facet_distribution_stats(
     fields_ids_map: &FieldsIdsMap,
     candidates: roaring::RoaringBitmap,
     progress: &Progress,
+    threads: Option<&milli::SearchThreads>,
 ) -> Result<ComputedFacets, ResponseError> {
     let _step = progress.update_progress_scoped(RetrieveIndexDataStep::FacetDistribution);
     let mut facet_distribution = index.facets_distribution(rtxn, fields_ids_map);
+    facet_distribution.threads(threads.cloned());
 
     let max_values_by_facet = index
         .max_values_per_facet(rtxn)
