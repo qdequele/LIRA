@@ -128,6 +128,7 @@ impl IndexScheduler {
                 10,
                 FilterConstraintFuel::new(100, 100, 25),
             ),
+            search_threads: None,
         };
         let version = configuration(&mut options).unwrap_or({
             (versioning::VERSION_MAJOR, versioning::VERSION_MINOR, versioning::VERSION_PATCH)

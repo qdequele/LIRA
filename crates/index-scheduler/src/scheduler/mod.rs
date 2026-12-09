@@ -127,6 +127,7 @@ impl Scheduler {
             embedding_cache_cap,
             ip_policy,
             dsr_fuel: _,
+            search_threads: _,
         } = options;
 
         let (waker, wake_up) = tokio::sync::broadcast::channel(32);

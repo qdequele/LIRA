@@ -259,6 +259,20 @@ impl Embedder {
         })
     }
 
+    /// Whether embedding a search query sends a request to a server, rather than running a
+    /// model in this process or using the vector given with the query.
+    pub fn embeds_search_remotely(&self) -> bool {
+        use composite::SubEmbedder;
+        match self {
+            Embedder::OpenAi(_) | Embedder::Ollama(_) | Embedder::Rest(_) => true,
+            Embedder::HuggingFace(_) | Embedder::UserProvided(_) => false,
+            Embedder::Composite(embedder) => match &embedder.search {
+                SubEmbedder::OpenAi(_) | SubEmbedder::Ollama(_) | SubEmbedder::Rest(_) => true,
+                SubEmbedder::HuggingFace(_) | SubEmbedder::UserProvided(_) => false,
+            },
+        }
+    }
+
     /// Embed in search context
 
     #[tracing::instrument(level = "debug", skip_all, target = "search")]

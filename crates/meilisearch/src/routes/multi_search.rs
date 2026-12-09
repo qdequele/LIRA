@@ -354,6 +354,7 @@ pub async fn legacy_multi_search_with_post(
                 &personalization_service,
                 &progress,
                 &auth_filter,
+                None,
             )
             .await;
             permit.drop().await;

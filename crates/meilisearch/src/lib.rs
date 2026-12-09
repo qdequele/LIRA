@@ -19,6 +19,7 @@ pub mod search;
 pub mod search_queue;
 
 use std::fs::File;
+use std::num::NonZeroUsize;
 use std::path::Path;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -48,7 +49,7 @@ use meilisearch_types::milli::dynamic_search_rules::DsrFuel;
 use meilisearch_types::milli::progress::{EmbedderStats, Progress};
 use meilisearch_types::milli::update::new::indexer;
 use meilisearch_types::milli::update::{IndexerConfig, MissingDocumentPolicy, StaticIndexerConfig};
-use meilisearch_types::milli::{FilterConstraintFuel, MustStopProcessing};
+use meilisearch_types::milli::{FilterConstraintFuel, MustStopProcessing, SearchThreads};
 use meilisearch_types::settings::apply_settings_to_builder;
 use meilisearch_types::tasks::KindWithContent;
 use meilisearch_types::versioning::{
@@ -352,6 +353,10 @@ pub fn setup_meilisearch(
         embedding_cache_cap: opt.experimental_embedding_cache_entries,
         ip_policy,
         dsr_fuel,
+        search_threads: match NonZeroUsize::new(opt.experimental_search_threads) {
+            Some(threads) => Some(SearchThreads::new(threads)?),
+            None => None,
+        },
     };
     let binary_version = (VERSION_MAJOR, VERSION_MINOR, VERSION_PATCH);
 

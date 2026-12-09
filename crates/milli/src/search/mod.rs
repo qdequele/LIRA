@@ -45,6 +45,9 @@ pub mod hybrid;
 pub mod new;
 pub mod similar;
 pub mod steps;
+mod threads;
+
+pub use self::threads::{QueryReservation, SearchThreads};
 
 #[derive(Debug, Clone)]
 pub struct SemanticSearch {
@@ -172,6 +175,7 @@ pub struct Search<'a> {
     dynamic_search_rules:
         Option<(Option<&'a DynamicSearchRules>, DsrFuel, Option<&'a RulePreview>)>,
     candidates: Option<&'a RoaringBitmap>,
+    threads: Option<SearchThreads>,
 }
 
 impl<'a> Search<'a> {
@@ -210,6 +214,7 @@ impl<'a> Search<'a> {
             progress,
             dynamic_search_rules: None,
             candidates: None,
+            threads: None,
         }
     }
 
@@ -334,6 +339,15 @@ impl<'a> Search<'a> {
     /// If there is a specified filter, it is applied on top of the candidates.
     pub fn candidates(&mut self, candidates: &'a RoaringBitmap) -> &mut Search<'a> {
         self.candidates = Some(candidates);
+        self
+    }
+
+    /// Lets the search run its independent parts at the same time on these threads.
+    ///
+    /// A hybrid search then runs its keyword search while it embeds the query and runs
+    /// its semantic search. `None`, the default, runs everything on the calling thread.
+    pub fn threads(&mut self, threads: Option<SearchThreads>) -> &mut Search<'a> {
+        self.threads = threads;
         self
     }
 
@@ -797,6 +811,7 @@ impl fmt::Debug for Search<'_> {
             candidates,
             progress: _,
             dynamic_search_rules: _,
+            threads,
         } = self;
         f.debug_struct("Search")
             .field("query", query)
@@ -821,6 +836,7 @@ impl fmt::Debug for Search<'_> {
             .field("ranking_score_threshold", ranking_score_threshold)
             .field("locales", locales)
             .field("candidates", candidates)
+            .field("threads", threads)
             .finish()
     }
 }

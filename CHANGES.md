@@ -677,3 +677,95 @@ Recall on synthetic vectors only, on a release build on macOS (2026-12-06), with
 - The scalar quantization (entry 10) still quantizes the query. The same trait could cover it.
 - The table lookups are plain Rust, with no hand-written SIMD.
 - It cannot be turned off, so the two searches cannot be compared on one instance.
+
+## 12. Search requests on several threads
+
+Status: not merged yet.
+
+### What
+
+- A new launch option, `--experimental-search-threads <N>` (`MEILI_EXPERIMENTAL_SEARCH_THREADS`, `experimental_search_threads` in the configuration file), starts a pool of `N` threads that search requests share. The default, `0`, starts no pool and searches as before.
+- With a pool, these parts of a request run at the same time:
+    - the queries of a multi-search;
+    - the indexes of a federated search, each index searching its queries and computing its facets;
+    - the call to the embedder of a hybrid search and its keyword search, when the embedder is a remote one (OpenAI, Ollama, REST, or a composite embedder that searches with one of them);
+    - the facet fields of a facet distribution and of the facet stats.
+- The thread that handles the request always does its share of the work. The pool only helps: a part goes to the pool when one of its threads is free, and runs on the request's own thread otherwise. A busy pool therefore never makes a request wait for a thread.
+- The pool's threads are one budget for the whole process. The extra queries of a multi-search, which run outside the pool, take their thread from the same budget, so searches use at most `N` threads beyond their own.
+- A pool thread never hands work back to the pool: the facets of an index that a pool thread searches for a federated search are computed on that thread.
+- A federated search whose queries need an embedding (`hybrid` without `vector`) searches its indexes one after the other, on the request's thread, so that a local model never runs inside the pool. A remote embedder is still called during each keyword search.
+- The results do not depend on the option. The parts are merged in the order of the request, so a response, and the error it reports when several parts fail, are the ones a search without threads gives.
+- milli has a new type, `SearchThreads`, that `Search` and `FacetDistribution` take. `Progress` can be forked and merged back, so that the indexes of a federated search, searched at the same time, report their steps in `performanceDetails`.
+
+### Why
+
+A search request runs on one thread from start to end. A multi-search with ten queries takes the sum of ten searches, and a hybrid search waits for the embedder before it starts the keyword search. On an instance that is not saturated, the other cores stay idle while one request takes its time.
+
+### Result
+
+Correctness only, on a debug build on macOS (2026-12-09), with the HTTP integration tests of search, multi-search, federated search, vector search, similar documents and facet search (`cargo test -p meilisearch --test integration -- search:: vector:: similar:: facet_search::`):
+
+| Option | Tests |
+|---|---|
+| `0` (no pool) | 444 pass, 6 ignored |
+| `4` (`MEILI_EXPERIMENTAL_SEARCH_THREADS=4`) | 444 pass, 6 ignored |
+
+The run with the option set checks every existing snapshot with the pool on. Seven of these tests are new, in `tests/search/multi/threads.rs`: they send the same requests (multi-search, federated search with merged facets and facets by index, errors in several queries, facets on 11 fields) to an instance without a pool and to one with four threads, and compare the responses, errors included. milli's search tests (149, including those of the pool) and index-scheduler's tests (80) pass; clippy passes in both editions.
+
+Latency under load, measured on 2026-12-09 on AWS (c7i.4xlarge, eu-west-1, Ubuntu 24.04), with release builds (`--no-default-features`) of `main` (b67f7aa28) and of this branch with the option at 0, 4 and 8:
+
+- Data: 300,000 products of the Amazon ESCI dataset (US), in one index `products` and split into three indexes `shard0`–`shard2` for federated search. `products` has a REST embedder pointing to a local mock that answers in 50 ms (64 dimensions).
+- Engine pinned to 8 vCPUs (`taskset`); the load generator and the mock embedder on the other 8.
+- Open loop: requests are sent at the target rate whatever the responses, and latency is measured from the time each request was due (no coordinated omission). 2,000 different requests per type, 10 s of warm-up, then 20 s per step. A step is saturated when more than 1% of requests fail or less than 90% of the target rate is served.
+- Request types: keyword search; search with 8 facets and a filter; multi-search of 5 queries with filters and 3 facets each; federated search over the 3 shards with facets by index and merged facets; hybrid search (`semanticRatio` 0.5).
+
+p90 latency in ms (p50 / p99 in parentheses):
+
+| Request | QPS | `main` | option 0 | option 4 | option 8 |
+|---|---:|---:|---:|---:|---:|
+| Keyword | 200 | 6.2 (4.1 / 10.2) | 6.3 (4.3 / 10.3) | 6.2 (4.2 / 10.2) | 6.1 (4.0 / 10.0) |
+| Keyword | 2,400 | 6.2 (3.7 / 10.7) | 6.5 (3.8 / 11.0) | 6.2 (3.7 / 10.6) | 6.1 (3.6 / 10.6) |
+| 8 facets | 40 | 18.4 (7.9 / 26.6) | 18.3 (8.2 / 26.3) | 10.2 (7.2 / 13.4) | 9.4 (6.8 / 12.2) |
+| 8 facets | 640 | 17.2 (6.9 / 25.4) | 17.1 (6.9 / 24.9) | 10.8 (6.1 / 22.8) | 10.4 (6.2 / 19.0) |
+| 8 facets | 1,040 | 22.4 (9.1 / 37.9) | | 21.2 (9.3 / 37.3) | 25.0 (11.4 / 41.6) |
+| Multi-search | 20 | 32.2 (25.0 / 40.0) | 32.4 (24.8 / 39.5) | 13.2 (10.2 / 17.2) | 12.2 (9.4 / 16.5) |
+| Multi-search | 160 | 31.3 (23.5 / 39.6) | 31.5 (23.7 / 39.4) | 17.0 (11.6 / 22.9) | 12.1 (8.8 / 16.6) |
+| Multi-search | 320 | 32.9 (24.0 / 43.7) | 34.1 (24.5 / 44.2) | 32.2 (19.1 / 50.2) | 23.5 (14.3 / 36.2) |
+| Multi-search | 360 | 58.0 (35.9 / 84.5) | | 55.7 (34.1 / 78.6) | 56.1 (31.7 / 84.1) |
+| Federated | 20 | 28.2 (13.2 / 38.2) | 28.1 (13.4 / 38.3) | 12.4 (7.5 / 16.1) | 12.6 (7.7 / 16.0) |
+| Federated | 480 | 26.5 (10.9 / 37.8) | 25.9 (10.7 / 37.1) | 16.1 (7.6 / 28.9) | 13.0 (6.6 / 22.8) |
+| Federated | 680 | 59.6 (27.5 / 94.9) | | 48.7 (20.7 / 85.6) | 44.8 (18.1 / 78.1) |
+| Hybrid | 40 | 63.7 (6.1 / 68.5) | 63.8 (6.2 / 68.5) | 61.5 (6.3 / 62.2) | 61.3 (6.1 / 62.0) |
+| Hybrid | 1,280 | 60.4 (4.5 / 65.9) | 60.8 (4.5 / 66.2) | 60.4 (4.5 / 66.1) | 60.1 (4.4 / 65.3) |
+
+The highest rate each build serves without saturating, from a ladder with finer steps near the limit for facets, multi-search and federated search (`main`, 4 and 8 only):
+
+| Request | `main` | option 0 | option 4 | option 8 |
+|---|---:|---:|---:|---:|
+| Keyword | 2,400 | 2,400 | 2,400 | 2,400 |
+| 8 facets | 1,120 | ≥ 960 | 1,120 | 1,120 |
+| Multi-search | 360 | ≥ 320 | 360 | 360 |
+| Federated | 720 | ≥ 640 | 720 | 720 |
+| Hybrid | 1,600 | 1,600 | 1,600 | 1,600 |
+
+Option 0 ran only on the coarse ladder, whose next step after these values was already saturated.
+
+- With the option at 0 the branch matches `main` within noise.
+- Below saturation, the pool cuts the p90 of requests that have parts to spread: by 45–50% for 8 facets, about 60% for a multi-search of 5 queries, about 55% for a federated search over 3 indexes. The gain shrinks as the load rises: at the last step before saturation, when nearly every core is busy, it is gone for facets and multi-search, and down to 20–25% for federated search.
+- The pool does not change the highest rate an instance serves: it spreads the same work over more cores, it does not reduce it.
+- Hybrid search gains 2–3 ms at p90: only the embedding overlaps the keyword search, and the keyword search takes about 5 ms against 50 ms for the embedder.
+- Embedder calls per 1,000 hybrid searches, over the whole hybrid ladder: 300 for `main`, 303 at 0, 355 at 4, 408 at 8. The extra calls are the speculative ones of the Limits section.
+
+### Limits
+
+- A hybrid search may call the embedder when it did not need to: the call starts before the keyword search knows whether its results are good enough. When they are, the request returns without waiting for the embedding, and the call ends on its own. Each such call costs a request to the embedder's provider, and fills the embedding cache.
+- Only the embedding overlaps the keyword search. The semantic search itself runs after the keyword search, and a hybrid search with a local model (Hugging Face) or a vector given in the request runs as without a pool. A local model runs its own threads, which should not count against the pool.
+- In `performanceDetails`, the durations of parts that ran at the same time overlap: their sum can exceed the time of the request. The step that embeds the query of a hybrid search counts only the time the request waited for the embedding.
+- The indexes of a federated search start their search at the same time, so a `searchCutoffMs` deadline starts at the same instant for all of them, where the searches without a pool each started after the previous one.
+- With the experimental feature `legacySearch` on, a multi-search without `federation` takes the legacy path, which still runs its queries one after the other.
+- Every request in flight still has its own thread: under load, the instance runs searches on up to the number of blocking threads of the HTTP server plus `N` threads.
+- When a query of a multi-search fails, the response waits for the queries already started. A query's place in the budget is held by its search, so a request dropped by its client keeps its threads counted until its searches end.
+- A multi-search starts a new query only when the first query still in flight returns, so a slow query holds back the start of the queries after the ones already started.
+- With `searchCutoffMs`, a hybrid search can differ with the pool on: the embedder is called before the keyword search, where without a pool it is called after it, possibly past the deadline.
+- An embedder call that is no longer needed keeps its place in the budget until it ends, retries included. A slow provider can hold every thread of the pool: requests then run as without a pool, and do not wait.
+- The pool lowers latency only while the instance has idle cores. It does not raise the highest rate an instance serves, and near saturation it gives no gain. Speculative embedder calls add up to about a third more calls to the provider.

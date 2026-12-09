@@ -39,6 +39,7 @@ pub fn snapshot_index_scheduler(scheduler: &IndexScheduler) -> String {
         runtime: _,
         web_client: _,
         dsr_fuel: _,
+        search_threads: _,
     } = scheduler;
 
     let rtxn = env.read_txn().unwrap();
