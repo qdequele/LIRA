@@ -156,23 +156,16 @@ pub async fn perform_federated_search(
         show_federation_info,
     );
 
-    let mut deadline = Deadline::never();
-
     let (search_by_index, params, deadline) = tokio::task::spawn_blocking({
         let progress = progress.clone();
         move || -> Result<_, (ResponseError, Option<usize>)> {
             progress.update_progress(PerformRetrievalStep::ExecuteLocal);
-            for (index_uid, queries) in partitioned_queries.local_queries_by_index {
-                // note: this is the only place we open `index_uid`
-                let index_deadline = search_by_index.execute(
-                    index_uid,
-                    before_search,
-                    queries,
-                    &params,
-                    &progress,
-                )?;
-                deadline = Deadline::earliest(deadline, index_deadline);
-            }
+            let deadline = search_by_index.execute(
+                partitioned_queries.local_queries_by_index,
+                before_search,
+                &params,
+                &progress,
+            )?;
 
             // bonus step, make sure to return an error if an index wants a non-faceted field, even if no query actually uses that index.
             search_by_index
@@ -409,7 +402,7 @@ pub async fn perform_federated_search(
 
     // 3.5. merge facets
     let (facet_distribution, facet_stats, facets_by_index) =
-        facet_order.merge(federation.merge_facets, remote_results, facets, rejected_hits);
+        facet_order.merge_facets(federation.merge_facets, remote_results, facets, rejected_hits);
 
     let after_merge = time::OffsetDateTime::now_utc();
 
@@ -1320,6 +1313,27 @@ struct SearchByIndexParams {
     has_remote: bool,
 }
 
+/// What searching one index produced, before it is merged with the other indexes.
+struct IndexShard {
+    index_uid: String,
+    first_query_index: Option<usize>,
+    /// The facet order of the index, to compare with the other indexes.
+    ///
+    /// `None` when the search failed before reading it.
+    facet_order: Option<FacetOrderContribution>,
+    /// The ranking rules of each query that got far enough to be checked, in query order.
+    ranking_rules: Vec<(RankingRules, usize)>,
+    result: Result<IndexShardResult, (ResponseError, Option<usize>)>,
+}
+
+struct IndexShardResult {
+    result_by_index: SearchResultByIndex,
+    uses_semantic: bool,
+    query_vectors: BTreeMap<usize, Embedding>,
+    query_outcomes: BTreeMap<usize, ConditionOutcomes>,
+    deadline: Deadline,
+}
+
 struct SearchByIndex {
     federation: Federation,
     show_federation_info: ShowFederationInfo,
@@ -1362,16 +1376,179 @@ impl SearchByIndex {
         }
     }
 
+    /// Searches the local indexes and merges their results, index after index.
+    ///
+    /// With search threads, the indexes are searched at the same time, then merged in the
+    /// same order and with the same checks as when they are searched one after the other.
     fn execute(
         &mut self,
+        local_queries_by_index: LocalQueriesByIndex,
+        before_search: time::OffsetDateTime,
+        params: &SearchByIndexParams,
+        progress: &Progress,
+    ) -> Result<Deadline, (ResponseError, Option<usize>)> {
+        let indexes: Vec<_> = local_queries_by_index
+            .into_iter()
+            .map(|(index_uid, queries)| {
+                let facet_patterns = self.federation.facets_by_index.remove(&index_uid).flatten();
+                (index_uid, facet_patterns, queries)
+            })
+            .collect();
+
+        let mut deadline = Deadline::never();
+        match params.index_scheduler.search_threads() {
+            Some(threads) if indexes.len() > 1 => {
+                let this = &*self;
+                let shards = threads.map(indexes, |(index_uid, facet_patterns, queries)| {
+                    let shard_progress = progress.fork();
+                    let shard = this.search_index(
+                        index_uid,
+                        facet_patterns,
+                        before_search,
+                        queries,
+                        params,
+                        &shard_progress,
+                    );
+                    (shard, shard_progress)
+                });
+                for (shard, shard_progress) in shards {
+                    progress.absorb(shard_progress);
+                    deadline = Deadline::earliest(deadline, self.merge_index(shard)?);
+                }
+            }
+            _ => {
+                for (index_uid, facet_patterns, queries) in indexes {
+                    let shard = self.search_index(
+                        index_uid,
+                        facet_patterns,
+                        before_search,
+                        queries,
+                        params,
+                        progress,
+                    );
+                    deadline = Deadline::earliest(deadline, self.merge_index(shard)?);
+                }
+            }
+        }
+        Ok(deadline)
+    }
+
+    /// Adds the results of one index, after the checks that compare it with the indexes
+    /// merged before it.
+    ///
+    /// The checks and the errors come in the order they would have come if this index had
+    /// been searched right after the previous ones.
+    fn merge_index(
+        &mut self,
+        shard: IndexShard,
+    ) -> Result<Deadline, (ResponseError, Option<usize>)> {
+        let IndexShard { index_uid, first_query_index, facet_order, ranking_rules, result } = shard;
+
+        if let Some(facet_order) = facet_order {
+            if let Err(mut error) = self.facet_order.merge(&index_uid, facet_order) {
+                if self.show_federation_info == ShowFederationInfo::Always {
+                    error.message =
+                        format!("Inside `.federation.facetsByIndex.{index_uid}`: {error}");
+                }
+                return Err((error, first_query_index));
+            }
+        }
+
+        for (ranking_rules, query_index) in ranking_rules {
+            if let Some((previous_ranking_rules, previous_query_index, previous_index_uid)) =
+                self.previous_query_data.take()
+            {
+                if let Err(error) = ranking_rules.is_compatible_with(&previous_ranking_rules) {
+                    return Err((
+                        error.to_response_error(
+                            &ranking_rules,
+                            &previous_ranking_rules,
+                            query_index,
+                            previous_query_index,
+                            &index_uid,
+                            &previous_index_uid,
+                        ),
+                        Some(query_index),
+                    ));
+                }
+                self.previous_query_data = if previous_ranking_rules.constraint_count()
+                    > ranking_rules.constraint_count()
+                {
+                    Some((previous_ranking_rules, previous_query_index, previous_index_uid))
+                } else {
+                    Some((ranking_rules, query_index, index_uid.clone()))
+                };
+            } else {
+                self.previous_query_data = Some((ranking_rules, query_index, index_uid.clone()));
+            }
+        }
+
+        let IndexShardResult {
+            result_by_index,
+            uses_semantic,
+            query_vectors,
+            query_outcomes,
+            deadline,
+        } = result?;
+        if uses_semantic {
+            self.semantic_hit_count = Some(0);
+        }
+        for (query_index, query_vector) in query_vectors {
+            debug_assert!(
+                !self.query_vectors.contains_key(&query_index),
+                "Query vector for query {query_index} already exists"
+            );
+            self.query_vectors.insert(query_index, query_vector);
+        }
+        self.query_outcomes.extend(query_outcomes);
+        self.results_by_index.push(result_by_index);
+        Ok(deadline)
+    }
+
+    /// Searches one index without looking at the other indexes.
+    ///
+    /// What must be compared with the other indexes (facet order, ranking rules) is recorded
+    /// in the shard for [`merge_index`](Self::merge_index).
+    fn search_index(
+        &self,
         index_uid: String,
+        facet_patterns_by_index: Option<AttributePatterns>,
         before_search: time::OffsetDateTime,
         queries: Vec<QueryByIndex>,
         params: &SearchByIndexParams,
         progress: &Progress,
-    ) -> Result<Deadline, (ResponseError, Option<usize>)> {
+    ) -> IndexShard {
         let first_query_index = queries.first().map(|query| query.query_index);
-        let index = match params.index_scheduler.user_index(&index_uid, &params.auth_filter) {
+        let mut facet_order = None;
+        let mut ranking_rules = Vec::new();
+        let result = self.search_index_inner(
+            &index_uid,
+            first_query_index,
+            facet_patterns_by_index,
+            before_search,
+            queries,
+            params,
+            progress,
+            &mut facet_order,
+            &mut ranking_rules,
+        );
+        IndexShard { index_uid, first_query_index, facet_order, ranking_rules, result }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn search_index_inner(
+        &self,
+        index_uid: &str,
+        first_query_index: Option<usize>,
+        facet_patterns_by_index: Option<AttributePatterns>,
+        before_search: time::OffsetDateTime,
+        queries: Vec<QueryByIndex>,
+        params: &SearchByIndexParams,
+        progress: &Progress,
+        facet_order: &mut Option<FacetOrderContribution>,
+        recorded_ranking_rules: &mut Vec<(RankingRules, usize)>,
+    ) -> Result<IndexShardResult, (ResponseError, Option<usize>)> {
+        let index = match params.index_scheduler.user_index(index_uid, &params.auth_filter) {
             Ok(index) => index,
             Err(err) => {
                 let mut err = ResponseError::from(err);
@@ -1412,20 +1589,25 @@ impl SearchByIndex {
 
         let metadata_builder = MetadataBuilder::from_index(&index, &rtxn).without_index()?;
 
-        let facet_patterns_by_index = self.federation.facets_by_index.remove(&index_uid).flatten();
-        if let Err(mut error) = self.facet_order.check_facet_order(
-            &index_uid,
+        match self.facet_order.contribution(
             &facet_patterns_by_index,
             &index,
             &rtxn,
             &fidmap,
             &metadata_builder,
         ) {
-            if self.show_federation_info == ShowFederationInfo::Always {
-                error.message = format!("Inside `.federation.facetsByIndex.{index_uid}`: {error}");
+            Ok(contribution) => *facet_order = contribution,
+            Err(mut error) => {
+                if self.show_federation_info == ShowFederationInfo::Always {
+                    error.message =
+                        format!("Inside `.federation.facetsByIndex.{index_uid}`: {error}");
+                }
+                return Err((error, first_query_index));
             }
-            return Err((error, first_query_index));
         }
+        let mut uses_semantic = false;
+        let mut query_vectors = BTreeMap::new();
+        let mut query_outcomes = BTreeMap::new();
         let mut results_by_query = Vec::with_capacity(queries.len());
 
         // all queries for an index share the same deadline
@@ -1493,34 +1675,12 @@ impl SearchByIndex {
                     canonicalization_kind,
                 );
 
-                if let Some((previous_ranking_rules, previous_query_index, previous_index_uid)) =
-                    self.previous_query_data.take()
-                {
-                    if let Err(error) = ranking_rules.is_compatible_with(&previous_ranking_rules) {
-                        return Err(error.to_response_error(
-                            &ranking_rules,
-                            &previous_ranking_rules,
-                            query_index,
-                            previous_query_index,
-                            &index_uid,
-                            &previous_index_uid,
-                        ));
-                    }
-                    self.previous_query_data = if previous_ranking_rules.constraint_count()
-                        > ranking_rules.constraint_count()
-                    {
-                        Some((previous_ranking_rules, previous_query_index, previous_index_uid))
-                    } else {
-                        Some((ranking_rules, query_index, index_uid.clone()))
-                    };
-                } else {
-                    self.previous_query_data =
-                        Some((ranking_rules, query_index, index_uid.clone()));
-                }
+                // checked against the other queries in `merge_index`
+                recorded_ranking_rules.push((ranking_rules, query_index));
 
                 match search_kind {
                     SearchKind::KeywordOnly => {}
-                    _ => self.semantic_hit_count = Some(0),
+                    _ => uses_semantic = true,
                 }
 
                 let retrieve_vectors = RetrieveVectors::new(query.retrieve_vectors);
@@ -1528,7 +1688,7 @@ impl SearchByIndex {
                 let filter = if let Some(filter) = query.filter.as_ref() {
                     parse_local_index_filter(
                         filter,
-                        Some(index_uid.as_str()),
+                        Some(index_uid),
                         params.features,
                         Code::InvalidSearchFilter,
                     )?
@@ -1636,16 +1796,12 @@ impl SearchByIndex {
 
                 if query.retrieve_vectors {
                     if let Some(query_vector) = query_vector {
-                        debug_assert!(
-                            !self.query_vectors.contains_key(&query_index),
-                            "Query vector for query {query_index} already exists"
-                        );
-                        self.query_vectors.insert(query_index, query_vector);
+                        query_vectors.insert(query_index, query_vector);
                     }
                 }
 
                 if let Some(inline_rule_condition_outcomes) = inline_rule_condition_outcomes {
-                    self.query_outcomes.insert(query_index, inline_rule_condition_outcomes);
+                    query_outcomes.insert(query_index, inline_rule_condition_outcomes);
                 }
 
                 candidates |= query_candidates;
@@ -1817,16 +1973,21 @@ impl SearchByIndex {
                 (error, first_query_index)
             })?;
 
-        self.results_by_index.push(SearchResultByIndex {
-            index: index_uid,
-            primary_key,
-            hits: merged_result,
-            estimated_total_hits,
-            degraded,
-            used_negative_operator,
-            facets,
-        });
-        Ok(deadline)
+        Ok(IndexShardResult {
+            result_by_index: SearchResultByIndex {
+                index: index_uid.to_string(),
+                primary_key,
+                hits: merged_result,
+                estimated_total_hits,
+                degraded,
+                used_negative_operator,
+                facets,
+            },
+            uses_semantic,
+            query_vectors,
+            query_outcomes,
+            deadline,
+        })
     }
 
     fn check_unused_facets(
@@ -1898,6 +2059,14 @@ impl SearchByIndex {
     }
 }
 
+/// What one index adds to a [`FacetOrder`].
+enum FacetOrderContribution {
+    /// The order of each facet of the index, in the order of its fields.
+    ByFacet(Vec<(String, OrderBy)>),
+    /// The order of the facets of the index, and its max values per facet.
+    ByIndex(OrderByMap, usize),
+}
+
 enum FacetOrder {
     /// The order is stored by facet to be able to merge facets regardless of index of origin
     ///
@@ -1938,60 +2107,100 @@ impl FacetOrder {
         fidmap: &FieldsIdsMap,
         metadata_builder: &MetadataBuilder,
     ) -> Result<(), ResponseError> {
-        match self {
-            FacetOrder::ByFacet(facet_order) => {
-                if let Some(facet_patterns_by_index) = facets_by_index {
-                    let index_facet_order = index.sort_facet_values_by(rtxn)?;
-
-                    for (_fid, fname) in fidmap.iter() {
-                        if facet_patterns_by_index.match_str(fname) != PatternMatch::Match {
-                            continue;
-                        }
-
-                        let (_, Some((_, rule))) =
-                            metadata_builder.filterable_rule_with_index(fname)
-                        else {
-                            continue;
-                        };
-
-                        if !rule.features().is_filterable() {
-                            continue;
-                        }
-
-                        let index_facet_order = index_facet_order.get(fname);
-
-                        let (previous_index, previous_facet_order) = facet_order
-                            .entry(fname.to_owned())
-                            .or_insert_with(|| (current_index.to_owned(), index_facet_order));
-                        if previous_facet_order != &index_facet_order {
-                            return Err(MeilisearchHttpError::InconsistentFacetOrder {
-                                facet: fname.to_owned(),
-                                previous_facet_order: *previous_facet_order,
-                                previous_uid: previous_index.clone(),
-                                current_uid: current_index.to_owned(),
-                                index_facet_order,
-                            }
-                            .into());
-                        }
-                    }
-                }
-            }
-            FacetOrder::ByIndex(order_by_index) => {
-                let max_values_per_facet = index
-                    .max_values_per_facet(rtxn)?
-                    .map(|x| x as usize)
-                    .unwrap_or(DEFAULT_VALUES_PER_FACET);
-                order_by_index.insert(
-                    current_index.to_owned(),
-                    (index.sort_facet_values_by(rtxn)?, max_values_per_facet),
-                );
-            }
-            FacetOrder::None => {}
+        if let Some(contribution) =
+            self.contribution(facets_by_index, index, rtxn, fidmap, metadata_builder)?
+        {
+            self.merge(current_index, contribution)?;
         }
         Ok(())
     }
 
+    /// Reads what the index adds to the facet order, without comparing it with other indexes.
+    fn contribution(
+        &self,
+        facets_by_index: &Option<AttributePatterns>,
+        index: &milli::Index,
+        rtxn: &milli::zerodb_typed::RoTxn<'_>,
+        fidmap: &FieldsIdsMap,
+        metadata_builder: &MetadataBuilder,
+    ) -> Result<Option<FacetOrderContribution>, ResponseError> {
+        match self {
+            FacetOrder::ByFacet(_) => {
+                let Some(facet_patterns_by_index) = facets_by_index else {
+                    return Ok(None);
+                };
+                let index_facet_order = index.sort_facet_values_by(rtxn)?;
+
+                let mut orders = Vec::new();
+                for (_fid, fname) in fidmap.iter() {
+                    if facet_patterns_by_index.match_str(fname) != PatternMatch::Match {
+                        continue;
+                    }
+
+                    let (_, Some((_, rule))) = metadata_builder.filterable_rule_with_index(fname)
+                    else {
+                        continue;
+                    };
+
+                    if !rule.features().is_filterable() {
+                        continue;
+                    }
+
+                    orders.push((fname.to_owned(), index_facet_order.get(fname)));
+                }
+                Ok(Some(FacetOrderContribution::ByFacet(orders)))
+            }
+            FacetOrder::ByIndex(_) => {
+                let max_values_per_facet = index
+                    .max_values_per_facet(rtxn)?
+                    .map(|x| x as usize)
+                    .unwrap_or(DEFAULT_VALUES_PER_FACET);
+                Ok(Some(FacetOrderContribution::ByIndex(
+                    index.sort_facet_values_by(rtxn)?,
+                    max_values_per_facet,
+                )))
+            }
+            FacetOrder::None => Ok(None),
+        }
+    }
+
+    /// Adds what an index adds to the facet order, and checks it agrees with the indexes added before.
     fn merge(
+        &mut self,
+        current_index: &str,
+        contribution: FacetOrderContribution,
+    ) -> Result<(), ResponseError> {
+        match (self, contribution) {
+            (FacetOrder::ByFacet(facet_order), FacetOrderContribution::ByFacet(orders)) => {
+                for (fname, index_facet_order) in orders {
+                    let (previous_index, previous_facet_order) = facet_order
+                        .entry(fname.clone())
+                        .or_insert_with(|| (current_index.to_owned(), index_facet_order));
+                    if previous_facet_order != &index_facet_order {
+                        return Err(MeilisearchHttpError::InconsistentFacetOrder {
+                            facet: fname,
+                            previous_facet_order: *previous_facet_order,
+                            previous_uid: previous_index.clone(),
+                            current_uid: current_index.to_owned(),
+                            index_facet_order,
+                        }
+                        .into());
+                    }
+                }
+            }
+            (
+                FacetOrder::ByIndex(order_by_index),
+                FacetOrderContribution::ByIndex(order_by_map, max_values_per_facet),
+            ) => {
+                order_by_index
+                    .insert(current_index.to_owned(), (order_by_map, max_values_per_facet));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn merge_facets(
         self,
         merge_facets: Option<MergeFacets>,
         remote_results: Vec<FederatedSearchResult>,

@@ -2,12 +2,15 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use actix_web::web::Data;
+use futures::stream::FuturesOrdered;
+use futures::StreamExt as _;
 use index_scheduler::{IndexScheduler, RoFeatures};
 use indexmap::IndexMap;
 use meilisearch_auth::AuthFilter;
 use meilisearch_types::error::{AuthenticationError, Code, ResponseError};
 use meilisearch_types::milli::progress::Progress;
 use meilisearch_types::milli::search::steps::{PerformRetrievalStep, TotalProcessingTimeStep};
+use meilisearch_types::milli::QueryReservation;
 use uuid::Uuid;
 
 use crate::error::MeilisearchHttpError;
@@ -239,15 +242,20 @@ impl MultiQuerySearch for MultiSearch {
             auth_filter,
         }: ExecutionContext<'_>,
     ) -> Result<(Self::Output, Self::ProgressTrace), (ResponseError, Option<usize>)> {
-        let search_results: Result<_, (ResponseError, _)> = async {
-            let mut multi_search_progress = progress;
-            let mut search_results = Vec::with_capacity(queries.len());
-            let mut progress_by_query = IndexMap::with_capacity(queries.len());
-            for (query_index, query) in queries.into_iter().enumerate() {
-                // recreate the progress for each query to reset the time tracking
-                let progress = multi_search_progress;
-                multi_search_progress = progress.recreate();
+        let threads = index_scheduler.search_threads().cloned();
+        let personalization_service = &*personalization_service;
 
+        // Searches one query of the multi-search, with its own progress.
+        let run_query = |query_index: usize,
+                         query: PreprocessedQuery<SearchQueryWithIndex>,
+                         progress: Progress,
+                         reservation: Option<QueryReservation>| {
+            let index_scheduler = index_scheduler.clone();
+            let hydration_cache = hydration_cache.clone();
+            let remote_errors = remote_errors.clone();
+            async move {
+                // the query keeps its place in the budget until it is done
+                let _reservation = reservation;
                 progress.update_progress(TotalProcessingTimeStep::Process);
                 if query.query.federation_options.is_some() {
                     return Err((
@@ -266,18 +274,18 @@ impl MultiQuerySearch for MultiSearch {
                 };
 
                 let (search_result, _) = perform_federated_search(
-                    index_scheduler.clone(),
+                    index_scheduler,
                     network_partitioner,
                     vec![fixed_query],
-                    hydration_cache.clone(),
-                    remote_errors.clone(),
+                    hydration_cache,
+                    remote_errors,
                     federation,
                     features,
                     is_proxy,
                     request_uid,
                     include_metadata,
                     ShowFederationInfo::OnNetworkOnly,
-                    &personalization_service,
+                    personalization_service,
                     &progress,
                     auth_filter,
                 )
@@ -285,21 +293,49 @@ impl MultiQuerySearch for MultiSearch {
                 // Fixup the query index for the error
                 .map_err(|(err, _)| (err, Some(query_index)))?;
 
-                // Because progress by query is an IndexMap<String, _> we need to format the query index as a string
-                progress_by_query
-                    .insert(format!("query[{}]", query_index), progress.accumulated_durations());
-                search_results.push(SearchResultWithIndex {
+                let result = SearchResultWithIndex {
                     result: search_result
                         .into_search_result(q.unwrap_or_default(), index_uid.as_str()),
                     index_uid,
-                });
+                };
+                Ok((query_index, result, progress.accumulated_durations()))
+            }
+        };
+
+        // One query is always in flight. With search threads, more queries start while the
+        // process-wide budget allows it. Results come back in query order, so the first
+        // error returned is the one of the first failing query, as when the queries run one
+        // after the other.
+        let mut search_results = Vec::with_capacity(queries.len());
+        let mut progress_by_query = IndexMap::with_capacity(queries.len());
+        let mut pending = queries.into_iter().enumerate().peekable();
+        let mut next_progress = progress;
+        let mut in_flight = FuturesOrdered::new();
+        loop {
+            while pending.peek().is_some() {
+                let reservation = if in_flight.is_empty() {
+                    None
+                } else {
+                    match threads.as_ref().and_then(|threads| threads.try_reserve_query()) {
+                        Some(reservation) => Some(reservation),
+                        None => break,
+                    }
+                };
+                let (query_index, query) = pending.next().expect("peeked");
+                // recreate the progress for each query to reset the time tracking
+                let fresh_progress = next_progress.recreate();
+                let progress = std::mem::replace(&mut next_progress, fresh_progress);
+                in_flight.push_back(run_query(query_index, query, progress, reservation));
             }
 
-            Ok((search_results, progress_by_query))
+            let Some(result) = in_flight.next().await else { break };
+            let (query_index, search_result, progress) = result?;
+            // Because progress by query is an IndexMap<String, _> we need to format the query index as a string
+            progress_by_query.insert(format!("query[{}]", query_index), progress);
+            search_results.push(search_result);
         }
-        .await;
 
-        search_results
+        Ok((search_results, progress_by_query))
     }
 }
 

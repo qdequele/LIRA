@@ -47,7 +47,7 @@ pub mod similar;
 pub mod steps;
 mod threads;
 
-pub use self::threads::SearchThreads;
+pub use self::threads::{QueryReservation, SearchThreads};
 
 #[derive(Debug, Clone)]
 pub struct SemanticSearch {
