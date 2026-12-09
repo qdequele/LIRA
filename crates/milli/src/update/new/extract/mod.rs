@@ -7,6 +7,7 @@ mod vectors;
 
 pub use cache::{
     merge_caches_sorted, transpose_and_freeze_caches, BalancedCaches, DelAddRoaringBitmap,
+    FrozenCache,
 };
 pub use documents::*;
 pub use faceted::*;

@@ -501,9 +501,35 @@ impl Index {
             term_derivation_cache: Arc::default(),
         };
 
+        this.enable_sequential_writes();
         Index::set_creation_dates(&this.env, this.main, created_at, updated_at)?;
 
         Ok(this)
+    }
+
+    /// Turns ZeroDB's sequential-writes fast path on for the databases that the
+    /// indexer writes in ascending key order (see `merge_buckets_in_key_order`).
+    ///
+    /// A put of a key greater than every key of the database then goes straight to the
+    /// rightmost leaf instead of descending from the root. The setting changes speed only,
+    /// not the content, and is not stored in the file: it is set again at each opening.
+    fn enable_sequential_writes(&self) {
+        let databases = [
+            self.word_docids.as_native(),
+            self.exact_word_docids.as_native(),
+            self.word_pair_proximity_docids.as_native(),
+            self.word_position_docids.as_native(),
+            self.word_fid_docids.as_native(),
+            self.field_id_word_count_docids.as_native(),
+            self.facet_id_f64_docids.as_native(),
+            self.facet_id_string_docids.as_native(),
+            self.facet_id_exists_docids.as_native(),
+            self.facet_id_is_null_docids.as_native(),
+            self.facet_id_is_empty_docids.as_native(),
+        ];
+        for database in databases {
+            self.env.set_sequential_writes(&database, Some(true));
+        }
     }
 
     pub fn new<P: AsRef<Path>>(
