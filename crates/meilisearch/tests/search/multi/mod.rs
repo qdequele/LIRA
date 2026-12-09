@@ -12,6 +12,7 @@ use crate::search::{SCORE_DOCUMENTS, VECTOR_DOCUMENTS};
 
 mod metadata;
 mod proxy;
+mod threads;
 
 pub async fn movies_index() -> Index<'static> {
     let server = Server::new_shared();

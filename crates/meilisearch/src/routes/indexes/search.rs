@@ -727,6 +727,7 @@ pub(crate) async fn legacy_search(
             service,
             progress,
             auth_filter,
+            None,
         )
         .await
         .map_err(|(err, _)| err);

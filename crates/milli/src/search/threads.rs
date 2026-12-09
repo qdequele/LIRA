@@ -1,20 +1,25 @@
 use std::fmt;
 use std::num::NonZeroUsize;
+use std::panic::{self, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Condvar, Mutex};
 
 /// Threads that search requests share to run their independent parts at the same time.
 ///
 /// One `SearchThreads` is shared by every search request of the process. The thread that
-/// runs a search keeps doing its share of the work: [`join`](Self::join) and
-/// [`map`](Self::map) run their first piece on the calling thread and offer the others to
-/// the pool. A piece the pool has not started by the time the calling thread gets to it
-/// runs on the calling thread. A search is therefore never slower to start than without
-/// threads, and the extra CPU it can use is bounded by the size of the pool for the whole
-/// process.
+/// runs a search keeps doing its share of the work: [`map`](Self::map) works through the
+/// items on the calling thread and lets idle pool threads help, and work given to
+/// [`offer`](Self::offer) runs on the calling thread when no pool thread has started it by
+/// the time its result is needed. A search is therefore never slower to start than without
+/// threads.
 ///
-/// A piece is offered to the pool only while the pool has an idle thread for it, so an
-/// offered piece starts at once or is taken back by the caller.
+/// The pool threads are a process-wide budget: a piece of work is offered to the pool, and a
+/// multi-search query runs beside the others, only while the budget has a thread for it. An
+/// offered piece therefore starts at once, and the extra CPU that searches use is bounded by
+/// the size of the pool.
+///
+/// Work is never offered from a pool thread: a pool thread that waited for the pool would run
+/// other requests' work while it waits, and its own request would wait for that work.
 #[derive(Clone)]
 pub struct SearchThreads {
     inner: Arc<Inner>,
@@ -22,10 +27,8 @@ pub struct SearchThreads {
 
 struct Inner {
     pool: rayon::ThreadPool,
-    /// Number of pool threads not yet promised to an offered piece.
+    /// Number of pool threads not yet promised to a piece of work or to a query.
     idle_helpers: AtomicUsize,
-    /// Number of extra queries that multi-search requests can still run at the same time.
-    free_query_slots: AtomicUsize,
 }
 
 impl SearchThreads {
@@ -35,13 +38,7 @@ impl SearchThreads {
             .num_threads(threads.get())
             .thread_name(|index| format!("search-{index}"))
             .build()?;
-        Ok(Self {
-            inner: Arc::new(Inner {
-                pool,
-                idle_helpers: AtomicUsize::new(threads.get()),
-                free_query_slots: AtomicUsize::new(threads.get()),
-            }),
-        })
+        Ok(Self { inner: Arc::new(Inner { pool, idle_helpers: AtomicUsize::new(threads.get()) }) })
     }
 
     /// The number of threads in the pool.
@@ -50,88 +47,66 @@ impl SearchThreads {
     }
 
     /// Reserves the right to run one more query of a multi-search at the same time as the
-    /// others, if the process-wide budget allows it.
+    /// others, if the budget of the pool allows it.
     ///
-    /// The budget is the number of threads of the pool. The reservation is released when the
-    /// returned value is dropped.
+    /// The query runs outside of the pool, but takes a thread from its budget. The
+    /// reservation is released when the returned value is dropped.
     pub fn try_reserve_query(&self) -> Option<QueryReservation> {
-        take_one(&self.inner.free_query_slots)
-            .then(|| QueryReservation { inner: Arc::clone(&self.inner) })
+        take_one(&self.inner.idle_helpers).then(|| QueryReservation {
+            _reservation: Reservation { inner: Arc::clone(&self.inner) },
+        })
     }
 
-    fn try_reserve_helper(&self) -> Option<HelperReservation<'_>> {
-        take_one(&self.inner.idle_helpers).then(|| HelperReservation { inner: &self.inner })
+    fn try_reserve_helper(&self) -> Option<Reservation> {
+        // A pool thread does not offer work: see the type's documentation.
+        if self.inner.pool.current_thread_index().is_some() {
+            return None;
+        }
+        take_one(&self.inner.idle_helpers).then(|| Reservation { inner: Arc::clone(&self.inner) })
     }
 
-    /// Runs `a` and `b` at the same time and returns both results.
+    /// Offers `job` to the pool, which starts it at once if the budget has a thread for it.
     ///
-    /// `a` runs on the calling thread, `b` on the pool or, if no pool thread is idle, on the
-    /// calling thread after `a`.
-    pub fn join<A, B, RA, RB>(&self, a: A, b: B) -> (RA, RB)
+    /// `job` owns its data, so the pool can finish it after the returned [`Offered`] is
+    /// dropped: dropping it cancels the job if it has not started, and leaves it to finish
+    /// alone otherwise. [`Offered::wait`] runs the job on the calling thread if no pool thread
+    /// started it.
+    pub fn offer<R, J>(&self, job: J) -> Offered<R>
     where
-        A: FnOnce() -> RA,
-        B: FnOnce() -> RB + Send,
-        RB: Send,
+        R: Send + 'static,
+        J: FnOnce() -> R + Send + 'static,
     {
-        let (ra, rb) = self.join_speculative(a, |_abandoned| b(), |_| true);
-        (ra, rb.expect("`b` is run when it is always needed"))
-    }
-
-    /// Runs `a` and `b` at the same time, where `b` is only needed when `needs_b(&a's result)`.
-    ///
-    /// `a` runs on the calling thread. `b` is offered to the pool. Once `a` is done:
-    /// - if `b` has not started, it runs on the calling thread when `needs_b` returns `true`
-    ///   and is dropped otherwise;
-    /// - if `b` has started and is not needed, the flag passed to `b` is set so that it can
-    ///   stop early; the call still waits for `b` to return, because `b` may borrow from the
-    ///   caller.
-    ///
-    /// Returns `None` for `b` when it did not run.
-    pub fn join_speculative<A, B, N, RA, RB>(&self, a: A, b: B, needs_b: N) -> (RA, Option<RB>)
-    where
-        A: FnOnce() -> RA,
-        B: FnOnce(&AtomicBool) -> RB + Send,
-        N: FnOnce(&RA) -> bool,
-        RB: Send,
-    {
-        let abandoned = AtomicBool::new(false);
-        let Some(helper) = self.try_reserve_helper() else {
-            let ra = a();
-            let rb = needs_b(&ra).then(|| b(&abandoned));
-            return (ra, rb);
-        };
-
-        let pending_b = Mutex::new(Some(b));
-        let result_b = Mutex::new(None);
-        let span = tracing::Span::current();
-
-        let ra = self.inner.pool.in_place_scope(|scope| {
-            scope.spawn(|_| {
-                let _helper = helper;
-                let b = pending_b.take_now();
-                if let Some(b) = b {
-                    let _entered = span.enter();
-                    let rb = b(&abandoned);
-                    *lock(&result_b) = Some(rb);
-                }
-            });
-
-            let ra = a();
-            let b = pending_b.take_now();
-            let needed = needs_b(&ra);
-            match b {
-                Some(b) if needed => {
-                    let rb = b(&abandoned);
-                    *lock(&result_b) = Some(rb);
-                }
-                Some(_) => (),
-                None if !needed => abandoned.store(true, Ordering::Relaxed),
-                None => (),
-            }
-            ra
+        let shared = Arc::new(OfferedState {
+            state: Mutex::new(JobState::Pending(Box::new(job))),
+            done: Condvar::new(),
         });
-
-        (ra, result_b.into_inner().unwrap_or_else(|e| e.into_inner()))
+        if let Some(helper) = self.try_reserve_helper() {
+            let shared = Arc::clone(&shared);
+            let span = tracing::Span::current();
+            self.inner.pool.spawn(move || {
+                let job = {
+                    let mut state = lock(&shared.state);
+                    match std::mem::replace(&mut *state, JobState::Running) {
+                        JobState::Pending(job) => job,
+                        // the caller took the job back or dropped it
+                        other => {
+                            *state = other;
+                            return;
+                        }
+                    }
+                };
+                let result = {
+                    let _entered = span.enter();
+                    // A panic must not unwind out of a spawned job: rayon aborts the process then.
+                    panic::catch_unwind(AssertUnwindSafe(job))
+                };
+                // give the thread back before the caller can see the result
+                drop(helper);
+                *lock(&shared.state) = JobState::Done(result);
+                shared.done.notify_all();
+            });
+        }
+        Offered { shared: Some(shared) }
     }
 
     /// Applies `f` to every item, several items at the same time, and returns the results in
@@ -152,12 +127,19 @@ impl SearchThreads {
         let pending: Vec<_> = items.into_iter().map(|item| Mutex::new(Some(item))).collect();
         let results: Vec<Mutex<Option<R>>> = (0..len).map(|_| Mutex::new(None)).collect();
         let next = AtomicUsize::new(0);
+        // set when an item panicked, so that the other threads stop taking items
+        let failed = AtomicBool::new(false);
         let work = || loop {
+            if failed.load(Ordering::Relaxed) {
+                break;
+            }
             let index = next.fetch_add(1, Ordering::Relaxed);
             let Some(item) = pending.get(index) else { break };
             let item = item.take_now();
             if let Some(item) = item {
+                let guard = FailOnUnwind(&failed);
                 let result = f(item);
+                std::mem::forget(guard);
                 *lock(&results[index]) = Some(result);
             }
         };
@@ -196,23 +178,81 @@ impl fmt::Debug for SearchThreads {
 
 /// The right to run one more query of a multi-search at the same time as the others.
 pub struct QueryReservation {
+    _reservation: Reservation,
+}
+
+/// A thread of the budget, given back when dropped.
+struct Reservation {
     inner: Arc<Inner>,
 }
 
-impl Drop for QueryReservation {
+impl Drop for Reservation {
     fn drop(&mut self) {
-        self.inner.free_query_slots.fetch_add(1, Ordering::Release);
+        self.inner.idle_helpers.fetch_add(1, Ordering::Release);
     }
 }
 
-/// A pool thread promised to an offered piece of work, given back when the piece is done.
-struct HelperReservation<'a> {
-    inner: &'a Inner,
+/// Sets the flag if dropped while unwinding: `forget` it once the work returned.
+struct FailOnUnwind<'a>(&'a AtomicBool);
+
+impl Drop for FailOnUnwind<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
 }
 
-impl Drop for HelperReservation<'_> {
+type Job<R> = Box<dyn FnOnce() -> R + Send>;
+
+enum JobState<R> {
+    Pending(Job<R>),
+    Running,
+    Done(std::thread::Result<R>),
+    Taken,
+}
+
+struct OfferedState<R> {
+    state: Mutex<JobState<R>>,
+    done: Condvar,
+}
+
+/// A job given to [`SearchThreads::offer`].
+pub struct Offered<R> {
+    shared: Option<Arc<OfferedState<R>>>,
+}
+
+impl<R> Offered<R> {
+    /// Returns the result of the job: runs it on the calling thread if no pool thread started
+    /// it, or waits for the pool thread that runs it. A panic of the job resumes here.
+    pub fn wait(mut self) -> R {
+        let shared = self.shared.take().expect("an offered job is waited for once");
+        let mut state = lock(&shared.state);
+        loop {
+            match std::mem::replace(&mut *state, JobState::Taken) {
+                JobState::Pending(job) => {
+                    drop(state);
+                    return job();
+                }
+                JobState::Running => {
+                    *state = JobState::Running;
+                    state = shared.done.wait(state).unwrap_or_else(|e| e.into_inner());
+                }
+                JobState::Done(Ok(result)) => return result,
+                JobState::Done(Err(payload)) => panic::resume_unwind(payload),
+                JobState::Taken => unreachable!("an offered job is taken once"),
+            }
+        }
+    }
+}
+
+impl<R> Drop for Offered<R> {
     fn drop(&mut self) {
-        self.inner.idle_helpers.fetch_add(1, Ordering::Release);
+        if let Some(shared) = self.shared.take() {
+            let mut state = lock(&shared.state);
+            // cancel the job if it has not started; a running job finishes alone
+            if matches!(*state, JobState::Pending(_)) {
+                *state = JobState::Taken;
+            }
+        }
     }
 }
 
@@ -240,6 +280,7 @@ fn take_one(counter: &AtomicUsize) -> bool {
 mod tests {
     use std::num::NonZeroUsize;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     use super::SearchThreads;
@@ -265,78 +306,89 @@ mod tests {
     fn nested_calls_finish_and_give_the_threads_back() {
         let threads = threads(2);
         let sums = threads.map((0..16).collect(), |n: usize| {
-            let (a, b) = threads.join(
-                || threads.map((0..n).collect(), |m| m + 1).into_iter().sum::<usize>(),
-                || threads.map((0..n).collect(), |m| m * 2).into_iter().sum::<usize>(),
-            );
-            a + b
+            let inner = threads.offer(move || (0..n).map(|m| m * 2).sum::<usize>());
+            let a = threads.map((0..n).collect(), |m| m + 1).into_iter().sum::<usize>();
+            a + inner.wait()
         });
         let expected: Vec<usize> = (0..16)
             .map(|n: usize| (1..=n).sum::<usize>() + (0..n).map(|m| m * 2).sum::<usize>())
             .collect();
         assert_eq!(sums, expected);
         assert_eq!(threads.inner.idle_helpers.load(Ordering::Acquire), 2);
-        assert_eq!(threads.inner.free_query_slots.load(Ordering::Acquire), 2);
+    }
+
+    #[test]
+    fn a_pool_thread_offers_nothing() {
+        let threads = threads(2);
+        let all_on_one_thread = threads.inner.pool.install(|| {
+            let me = std::thread::current().id();
+            let ran_on = threads.map((0..8).collect(), |_: usize| std::thread::current().id());
+            let offered = threads.offer(|| std::thread::current().id());
+            ran_on.iter().all(|id| *id == me) && offered.wait() == me
+        });
+        assert!(all_on_one_thread);
     }
 
     #[test]
     fn a_busy_pool_runs_everything_on_the_caller() {
         let threads = threads(1);
-        let release = AtomicBool::new(false);
-        let busy = AtomicBool::new(false);
-        std::thread::scope(|s| {
-            // Keep the only pool thread busy: the caller waits until `b` started on the pool.
-            let blocker = s.spawn(|| {
-                threads.join(
-                    || {
-                        while !busy.load(Ordering::Acquire) {
-                            std::thread::yield_now();
-                        }
-                    },
-                    || {
-                        busy.store(true, Ordering::Release);
-                        while !release.load(Ordering::Acquire) {
-                            std::thread::yield_now();
-                        }
-                    },
-                )
-            });
-            while !busy.load(Ordering::Acquire) {
-                std::thread::yield_now();
+        let release = Arc::new(AtomicBool::new(false));
+        let busy = Arc::new(AtomicBool::new(false));
+        // Keep the only pool thread busy.
+        let blocker = threads.offer({
+            let (busy, release) = (Arc::clone(&busy), Arc::clone(&release));
+            move || {
+                busy.store(true, Ordering::Release);
+                while !release.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
             }
-
-            let caller = std::thread::current().id();
-            let ran_on = threads.map((0..4).collect(), |_: usize| std::thread::current().id());
-            assert!(ran_on.iter().all(|id| *id == caller));
-
-            release.store(true, Ordering::Release);
-            blocker.join().unwrap();
         });
+        while !busy.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+
+        let caller = std::thread::current().id();
+        let ran_on = threads.map((0..4).collect(), |_: usize| std::thread::current().id());
+        assert!(ran_on.iter().all(|id| *id == caller));
+        let offered = threads.offer(|| std::thread::current().id());
+        assert_eq!(offered.wait(), caller);
+
+        release.store(true, Ordering::Release);
+        blocker.wait();
     }
 
     #[test]
-    fn speculative_work_is_skipped_or_abandoned() {
+    fn an_offered_job_is_cancelled_or_left_to_finish() {
         let threads = threads(2);
-        let started = AtomicUsize::new(0);
+        let finished = Arc::new(AtomicUsize::new(0));
         for _ in 0..50 {
-            let (a, b) = threads.join_speculative(
-                || 1,
-                |abandoned| {
-                    started.fetch_add(1, Ordering::Relaxed);
-                    while !abandoned.load(Ordering::Relaxed) {
-                        std::thread::yield_now();
-                    }
-                    2
-                },
-                |_| false,
-            );
-            assert_eq!(a, 1);
-            // either the caller dropped `b` before it started, or `b` saw the flag and stopped
-            assert!(b.is_none() || b == Some(2));
+            let job = threads.offer({
+                let finished = Arc::clone(&finished);
+                move || {
+                    std::thread::sleep(Duration::from_millis(1));
+                    finished.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+            drop(job);
         }
+        // the dropped jobs that started finish alone and give their thread back
+        while threads.inner.idle_helpers.load(Ordering::Acquire) != 2 {
+            std::thread::yield_now();
+        }
+        assert!(finished.load(Ordering::Relaxed) <= 50);
 
-        let (a, b) = threads.join_speculative(|| 1, |_| 2, |_| true);
-        assert_eq!((a, b), (1, Some(2)));
+        let job = threads.offer(|| 2);
+        assert_eq!(job.wait(), 2);
+    }
+
+    #[test]
+    #[should_panic(expected = "offered boom")]
+    fn a_panic_in_an_offered_job_reaches_the_caller() {
+        let threads = threads(2);
+        let job = threads.offer(|| -> usize { panic!("offered boom") });
+        std::thread::sleep(Duration::from_millis(10));
+        job.wait();
     }
 
     #[test]

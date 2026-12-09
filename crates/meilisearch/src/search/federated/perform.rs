@@ -20,6 +20,7 @@ use meilisearch_types::milli::search::steps::{
     PerformRetrievalStep, QueryStep, RetrieveIndexDataStep, TotalProcessingTimeStep,
 };
 use meilisearch_types::milli::vector::Embedding;
+use meilisearch_types::milli::QueryReservation;
 use meilisearch_types::milli::{
     self, merge_positioned_hits_into_page, AttributePatterns, Deadline, DocumentId, FieldsIdsMap,
     MetadataBuilder, OrderBy, PatternMatch, Pin, Precedence, DEFAULT_VALUES_PER_FACET,
@@ -73,6 +74,7 @@ pub async fn perform_federated_search(
     personalization_service: &PersonalizationService,
     progress: &Progress,
     auth_filter: &AuthFilter,
+    reservation: Option<QueryReservation>,
 ) -> Result<(FederatedSearchResult, Deadline), (ResponseError, Option<usize>)> {
     progress.update_progress(PerformRetrievalStep::Prepare);
     if is_proxy {
@@ -159,6 +161,9 @@ pub async fn perform_federated_search(
     let (search_by_index, params, deadline) = tokio::task::spawn_blocking({
         let progress = progress.clone();
         move || -> Result<_, (ResponseError, Option<usize>)> {
+            // The search keeps its place in the budget of the search threads until it ends,
+            // even when the request is dropped while it runs.
+            let _reservation = reservation;
             progress.update_progress(PerformRetrievalStep::ExecuteLocal);
             let deadline = search_by_index.execute(
                 partitioned_queries.local_queries_by_index,
@@ -1395,9 +1400,16 @@ impl SearchByIndex {
             })
             .collect();
 
+        // An index searched on a pool thread cannot embed its queries: a local model would run
+        // its threads inside the pool. Queries to embed keep the indexes on the calling thread,
+        // where a remote embedder is still called during the keyword search.
+        let embeds_queries = indexes.iter().any(|(_, _, queries)| {
+            queries.iter().any(|query| query.query.hybrid.is_some() && query.query.vector.is_none())
+        });
+
         let mut deadline = Deadline::never();
         match params.index_scheduler.search_threads() {
-            Some(threads) if indexes.len() > 1 => {
+            Some(threads) if indexes.len() > 1 && !embeds_queries => {
                 let this = &*self;
                 let shards = threads.map(indexes, |(index_uid, facet_patterns, queries)| {
                     let shard_progress = progress.fork();
@@ -1706,7 +1718,7 @@ impl SearchByIndex {
                     &index,
                     &rtxn,
                     &fidmap,
-                    &index_uid,
+                    index_uid,
                     before_search,
                     &query,
                     filter,
@@ -1849,7 +1861,7 @@ impl SearchByIndex {
                         .with_index(result_by_query.query_index)?;
                     let _federation = build_federation_hit(
                         params,
-                        &index_uid,
+                        index_uid,
                         result_by_query.query_index,
                         &score,
                         result_by_query.weight,
@@ -1923,7 +1935,7 @@ impl SearchByIndex {
 
                         let _federation = build_federation_hit(
                             params,
-                            &index_uid,
+                            index_uid,
                             query_index,
                             &score,
                             weight,

@@ -215,6 +215,7 @@ impl MultiQuerySearch for FederatedSearch {
             &personalization_service,
             &progress,
             auth_filter,
+            None,
         )
         .await?;
         Ok((search_result, progress.accumulated_durations()))
@@ -254,8 +255,6 @@ impl MultiQuerySearch for MultiSearch {
             let hydration_cache = hydration_cache.clone();
             let remote_errors = remote_errors.clone();
             async move {
-                // the query keeps its place in the budget until it is done
-                let _reservation = reservation;
                 progress.update_progress(TotalProcessingTimeStep::Process);
                 if query.query.federation_options.is_some() {
                     return Err((
@@ -288,6 +287,7 @@ impl MultiQuerySearch for MultiSearch {
                     personalization_service,
                     &progress,
                     auth_filter,
+                    reservation,
                 )
                 .await
                 // Fixup the query index for the error
@@ -302,18 +302,20 @@ impl MultiQuerySearch for MultiSearch {
             }
         };
 
-        // One query is always in flight. With search threads, more queries start while the
-        // process-wide budget allows it. Results come back in query order, so the first
-        // error returned is the one of the first failing query, as when the queries run one
-        // after the other.
+        // One query is always in flight without a reservation. With search threads, more
+        // queries start while the budget of the pool allows it. Results come back in query
+        // order, so the first error returned is the one of the first failing query, as when
+        // the queries run one after the other.
         let mut search_results = Vec::with_capacity(queries.len());
         let mut progress_by_query = IndexMap::with_capacity(queries.len());
         let mut pending = queries.into_iter().enumerate().peekable();
         let mut next_progress = progress;
         let mut in_flight = FuturesOrdered::new();
+        // the query in flight without a reservation
+        let mut unreserved_query = None;
         loop {
             while pending.peek().is_some() {
-                let reservation = if in_flight.is_empty() {
+                let reservation = if unreserved_query.is_none() {
                     None
                 } else {
                     match threads.as_ref().and_then(|threads| threads.try_reserve_query()) {
@@ -322,6 +324,9 @@ impl MultiQuerySearch for MultiSearch {
                     }
                 };
                 let (query_index, query) = pending.next().expect("peeked");
+                if reservation.is_none() {
+                    unreserved_query = Some(query_index);
+                }
                 // recreate the progress for each query to reset the time tracking
                 let fresh_progress = next_progress.recreate();
                 let progress = std::mem::replace(&mut next_progress, fresh_progress);
@@ -329,7 +334,18 @@ impl MultiQuerySearch for MultiSearch {
             }
 
             let Some(result) = in_flight.next().await else { break };
-            let (query_index, search_result, progress) = result?;
+            let (query_index, search_result, progress) = match result {
+                Ok(result) => result,
+                Err(error) => {
+                    // The searches already started run on blocking threads until they end.
+                    // Wait for them, so that their reservations cover them until then.
+                    while in_flight.next().await.is_some() {}
+                    return Err(error);
+                }
+            };
+            if unreserved_query == Some(query_index) {
+                unreserved_query = None;
+            }
             // Because progress by query is an IndexMap<String, _> we need to format the query index as a string
             progress_by_query.insert(format!("query[{}]", query_index), progress);
             search_results.push(search_result);

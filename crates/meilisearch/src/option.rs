@@ -439,10 +439,10 @@ pub struct Opt {
     /// independent parts at the same time.
     ///
     /// These parts are the queries of a multi-search, the indexes of a federated search, the
-    /// keyword and semantic halves of a hybrid search, and the fields of a facet distribution.
-    /// The thread that handles a search keeps doing its own share; idle threads of this pool
-    /// help it. Results are the same with any value. A hybrid search may call the embedder
-    /// when its keyword results would have been enough.
+    /// call to a remote embedder during the keyword half of a hybrid search, and the fields of
+    /// a facet distribution. The thread that handles a search keeps doing its own share; idle
+    /// threads of this pool help it. Results are the same with any value. A hybrid search may
+    /// call the embedder when its keyword results would have been enough.
     ///
     /// The default value is 0: each search runs on one thread.
     #[clap(long, env = MEILI_EXPERIMENTAL_SEARCH_THREADS, default_value_t)]
