@@ -62,6 +62,9 @@ impl IndexScheduler {
             self.maybe_fail(crate::test_utils::FailureLocation::InsideProcessBatch)?;
             self.maybe_fail(crate::test_utils::FailureLocation::PanicInsideProcessBatch)?;
             self.breakpoint(crate::test_utils::Breakpoint::InsideProcessBatch);
+            if let Some(index_uid) = batch.index_uid() {
+                self.maybe_fail_on_index(index_uid)?;
+            }
         }
 
         let ids = batch.ids().clone();

@@ -336,6 +336,7 @@ pub fn setup_meilisearch(
         max_number_of_tasks: 1_000_000,
         export_default_payload_size_bytes: almost_as_big_as(opt.http_payload_size_limit),
         max_number_of_batched_tasks: opt.experimental_max_number_of_batched_tasks,
+        max_concurrent_index_batches: opt.experimental_max_concurrent_index_batches.get(),
         batched_tasks_size_limit: opt.experimental_limit_batched_tasks_total_size.map_or_else(
             || {
                 opt.indexer_options

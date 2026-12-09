@@ -366,8 +366,8 @@ impl Queue {
         query: &Query,
         processing_tasks: &ProcessingTasks,
     ) -> Result<RoaringBitmap> {
-        let ProcessingTasks { batch: processing_batch, processing: processing_tasks, progress: _ } =
-            processing_tasks;
+        let processing = processing_tasks;
+        let processing_tasks = &processing.processing;
         let Query {
             limit,
             from,
@@ -400,8 +400,8 @@ impl Queue {
         if let Some(batch_uids) = batch_uids {
             let mut batch_tasks = RoaringBitmap::new();
             for batch_uid in batch_uids {
-                if processing_batch.as_ref().is_some_and(|batch| batch.uid == *batch_uid) {
-                    batch_tasks |= &**processing_tasks;
+                if let Some(running) = processing.running_batch(*batch_uid) {
+                    batch_tasks |= running.tasks;
                 } else {
                     batch_tasks |= self.tasks_in_batch(rtxn, *batch_uid)?;
                 }
@@ -483,15 +483,23 @@ impl Queue {
                 |start: Bound<OffsetDateTime>, end: Bound<OffsetDateTime>| {
                     let start = map_bound(start, |b| b.unix_timestamp_nanos());
                     let end = map_bound(end, |b| b.unix_timestamp_nanos());
-                    let is_within_dates = RangeBounds::contains(
-                        &(start, end),
-                        &processing_batch
-                            .as_ref()
-                            .map_or_else(OffsetDateTime::now_utc, |batch| batch.started_at)
-                            .unix_timestamp_nanos(),
-                    );
-                    if !is_within_dates {
-                        filtered_processing_tasks.clear();
+                    if processing.batch.is_none() {
+                        let is_within_dates = RangeBounds::contains(
+                            &(start, end),
+                            &OffsetDateTime::now_utc().unix_timestamp_nanos(),
+                        );
+                        if !is_within_dates {
+                            filtered_processing_tasks.clear();
+                        }
+                    }
+                    for running in processing.running() {
+                        let is_within_dates = RangeBounds::contains(
+                            &(start, end),
+                            &running.batch.started_at.unix_timestamp_nanos(),
+                        );
+                        if !is_within_dates {
+                            filtered_processing_tasks -= &running.tasks;
+                        }
                     }
                 };
 
@@ -604,30 +612,20 @@ impl Queue {
             .tasks
             .get_existing_tasks(rtxn, tasks.take(query.limit.unwrap_or(u32::MAX) as usize))?;
 
-        let ProcessingTasks { batch, processing, progress: _ } = processing_tasks;
-
-        let ret = tasks.into_iter();
-        if processing.is_empty() || batch.is_none() {
-            Ok((ret.collect(), total))
-        } else {
-            // Safe because we ensured there was a batch in the previous branch
-            let batch = batch.as_ref().unwrap();
-            Ok((
-                ret.map(|task| {
-                    if processing.contains(task.uid) {
-                        Task {
-                            status: Status::Processing,
-                            batch_uid: Some(batch.uid),
-                            started_at: Some(batch.started_at),
-                            ..task
-                        }
-                    } else {
-                        task
-                    }
+        Ok((
+            tasks
+                .into_iter()
+                .map(|task| match processing_tasks.batch_of_task(task.uid) {
+                    Some(batch) => Task {
+                        status: Status::Processing,
+                        batch_uid: Some(batch.uid),
+                        started_at: Some(batch.started_at),
+                        ..task
+                    },
+                    None => task,
                 })
                 .collect(),
-                total,
-            ))
-        }
+            total,
+        ))
     }
 }

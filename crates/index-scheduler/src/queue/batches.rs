@@ -309,11 +309,12 @@ impl BatchQueue {
         batches
             .into_iter()
             .map(|batch_id| {
-                if Some(batch_id) == processing.batch.as_ref().map(|batch| batch.uid) {
-                    let mut batch = processing.batch.as_ref().unwrap().to_batch();
-                    batch.progress = processing.get_progress_view();
+                if let Some(running) = processing.running_batch(batch_id) {
+                    let mut batch = running.batch.to_batch();
+                    batch.progress =
+                        running.progress.as_ref().and_then(|progress| progress.as_progress_view());
                     // Add progress_trace from the current progress state
-                    if let Some(progress) = &processing.progress {
+                    if let Some(progress) = &running.progress {
                         batch.stats.progress_trace = progress
                             .accumulated_durations()
                             .into_iter()
@@ -361,9 +362,8 @@ impl Queue {
         } = query;
 
         let mut batches = self.batches.all_batch_ids(rtxn)?;
-        if let Some(batch_id) = processing.batch.as_ref().map(|batch| batch.uid) {
-            batches.insert(batch_id);
-        }
+        let processing_batches = processing.batch_uids();
+        batches |= &processing_batches;
 
         if let Some(from) = from {
             let range = if reverse.unwrap_or_default() {
@@ -385,9 +385,7 @@ impl Queue {
                 match status {
                     // special case for Processing batches
                     Status::Processing => {
-                        if let Some(batch_id) = processing.batch.as_ref().map(|batch| batch.uid) {
-                            status_batches.insert(batch_id);
-                        }
+                        status_batches |= &processing_batches;
                     }
                     // Enqueued tasks are not stored in batches
                     Status::Enqueued => (),
@@ -395,18 +393,16 @@ impl Queue {
                 };
             }
             if !status.contains(&Status::Processing) {
-                if let Some(ref batch) = processing.batch {
-                    batches.remove(batch.uid);
-                }
+                batches -= &processing_batches;
             }
             batches &= status_batches;
         }
 
         if let Some(task_uids) = &uids {
             let mut batches_by_task_uids = RoaringBitmap::new();
-            if task_uids.iter().any(|tuid| processing.processing.contains(*tuid)) {
-                if let Some(batch_id) = processing.batch.as_ref().map(|batch| batch.uid) {
-                    batches_by_task_uids.insert(batch_id);
+            for task_uid in task_uids {
+                if let Some(batch) = processing.batch_of_task(*task_uid) {
+                    batches_by_task_uids.insert(batch.uid);
                 }
             }
 
@@ -448,12 +444,10 @@ impl Queue {
             let mut kind_batches = RoaringBitmap::new();
             for kind in kind {
                 kind_batches |= self.batches.get_kind(rtxn, *kind)?;
-                if let Some(uid) = processing
-                    .batch
-                    .as_ref()
-                    .and_then(|batch| batch.kinds.contains(kind).then_some(batch.uid))
-                {
-                    kind_batches.insert(uid);
+                for running in processing.running() {
+                    if running.batch.kinds.contains(kind) {
+                        kind_batches.insert(running.batch.uid);
+                    }
                 }
             }
             batches &= &kind_batches;
@@ -463,12 +457,10 @@ impl Queue {
             let mut index_batches = RoaringBitmap::new();
             for index in index {
                 index_batches |= self.batches.index_batches(rtxn, index)?;
-                if let Some(uid) = processing
-                    .batch
-                    .as_ref()
-                    .and_then(|batch| batch.indexes.contains(index).then_some(batch.uid))
-                {
-                    index_batches.insert(uid);
+                for running in processing.running() {
+                    if running.batch.indexes.contains(index) {
+                        index_batches.insert(running.batch.uid);
+                    }
                 }
             }
             batches &= &index_batches;
@@ -480,24 +472,22 @@ impl Queue {
         // Once we have filtered the two subsets, we put them back together and assign it back to `batches`.
         batches = {
             let (mut filtered_non_processing_batches, mut filtered_processing_batches) =
-                (&batches - &*processing.processing, &batches & &*processing.processing);
+                (&batches - &processing_batches, &batches & &processing_batches);
 
             // special case for Processing batches
-            // A closure that clears the filtered_processing_batches if their started_at date falls outside the given bounds
+            // A closure that removes the processing batches whose started_at date falls outside the given bounds
             let mut clear_filtered_processing_batches =
                 |start: Bound<OffsetDateTime>, end: Bound<OffsetDateTime>| {
                     let start = map_bound(start, |b| b.unix_timestamp_nanos());
                     let end = map_bound(end, |b| b.unix_timestamp_nanos());
-                    let is_within_dates = RangeBounds::contains(
-                        &(start, end),
-                        &processing
-                            .batch
-                            .as_ref()
-                            .map_or_else(OffsetDateTime::now_utc, |batch| batch.started_at)
-                            .unix_timestamp_nanos(),
-                    );
-                    if !is_within_dates {
-                        filtered_processing_batches.clear();
+                    for running in processing.running() {
+                        let is_within_dates = RangeBounds::contains(
+                            &(start, end),
+                            &running.batch.started_at.unix_timestamp_nanos(),
+                        );
+                        if !is_within_dates {
+                            filtered_processing_batches.remove(running.batch.uid);
+                        }
                     }
                 };
             match (after_started_at, before_started_at) {
@@ -583,9 +573,9 @@ impl Queue {
         if query.index_uids.is_some() || !filters.all_indexes_authorized() {
             for kind in enum_iterator::all::<Kind>().filter(|kind| !kind.related_to_one_index()) {
                 batches -= self.tasks.get_kind(rtxn, kind)?;
-                if let Some(batch) = processing.batch.as_ref() {
-                    if batch.kinds.contains(&kind) {
-                        batches.remove(batch.uid);
+                for running in processing.running() {
+                    if running.batch.kinds.contains(&kind) {
+                        batches.remove(running.batch.uid);
                     }
                 }
             }
@@ -606,7 +596,8 @@ impl Queue {
                     forbidden_indexes |= index_tasks;
                 }
             }
-            if let Some(batch) = processing.batch.as_ref() {
+            for running in processing.running() {
+                let batch = &running.batch;
                 for index in &batch.indexes {
                     if filters.is_index_authorized(index) {
                         valid_indexes.insert(batch.uid);
