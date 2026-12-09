@@ -769,3 +769,52 @@ Option 0 ran only on the coarse ladder, whose next step after these values was a
 - With `searchCutoffMs`, a hybrid search can differ with the pool on: the embedder is called before the keyword search, where without a pool it is called after it, possibly past the deadline.
 - An embedder call that is no longer needed keeps its place in the budget until it ends, retries included. A slow provider can hold every thread of the pool: requests then run as without a pool, and do not wait.
 - The pool lowers latency only while the instance has idle cores. It does not raise the highest rate an instance serves, and near saturation it gives no gain. Speculative embedder calls add up to about a third more calls to the provider.
+
+## 13. Spilled extraction caches are sorted and written in parallel
+
+Status: not merged yet.
+
+### What
+
+- After an extraction, each indexing thread holds one cache per database, split into buckets. A cache that went over its memory limit also holds one grenad sorter per bucket, with the entries it spilled.
+- Before the merge, `transpose_and_freeze_caches` freezes every cache. For a cache that spilled, this sorts the entries each sorter still holds in memory and writes them to a temporary file.
+- This ran one cache after the other, on one thread. The sorters are now taken out of the caches and finished on the indexing thread pool, all at once. The in-memory maps are still frozen in a loop, which is cheap.
+- One file changed: `crates/milli/src/update/new/extract/cache.rs`. The code is the same in Meilisearch v1.60.0.
+
+### Why
+
+A profile of a document import on a 32-core server showed one thread working alone at the start of each merge, while the other indexing threads and the database writer waited: 8 s of a 24 s batch on TREC-COVID with 16 indexing threads, in `Sorter::write_chunk` under `transpose_and_freeze_caches`. The step grew with the number of threads: "merging word proximity" took 2.9 s with 12 threads and 11.2 s with 16.
+
+### Result
+
+Measured on 2026-12-09 on an AWS `c8gd.8xlarge` (Graviton4, 32 vCPU, 64 GiB, local NVMe, Ubuntu 24.04) that ran nothing else. Release builds of commit `b67f7aa` with and without the change, alternated. Times go from the first request to the end of the last task, on an empty database.
+
+TREC-COVID from IRBench (171,331 documents, 218 MB), one request, default settings:
+
+| Indexing threads | Before | After | Change | Runs each |
+|---|---|---|---|---|
+| 8 | 21.9 s | 22.0 s | 0% | 1 |
+| 12 | 19.5 s | 18.3 s | -6% | 1 |
+| 16 (default on this machine) | 26.0 s | 16.1 s | -38% | 3 |
+| 32 | 23.4 s | 14.2 s | -39% | 3 |
+
+Hackernews (1,000,000 documents in ten files of 100,000, 460 MB), every field searchable, `by` filterable, `score` and `time` sortable:
+
+| | Before | After | Change | Runs each |
+|---|---|---|---|---|
+| Ten requests enqueued together, 16 threads | 57.9 s | 40.6 s | -30% | 2 |
+| Ten requests enqueued together, 32 threads | 54.9 s | 36.6 s | -33% | 2 |
+| One request at a time, 16 threads | 108.8 s | 106.0 s | -3% | 1 |
+
+- On TREC-COVID with 16 threads, "merging word proximity" goes from 12.0 s to 3.0 s and "merging word caches" from 1.8 s to 0.7 s. The other steps do not move.
+- Peak resident memory is unchanged: 7.4 GB before and 7.3 GB after on TREC-COVID with 16 threads, 12.0 GB and 11.9 GB on hackernews with 32.
+- The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical on an index built by each build, in the three runs with 16 threads.
+- milli: 300 unit tests and 94 other tests pass. Clippy passes on both editions.
+
+### Limits
+
+- No gain when no cache spills: small batches, or few threads on this dataset. The memory of the extraction is shared between the threads, so more threads spill sooner.
+- After the change, the database writer is the longest serial step: 6 s of the 16 s TREC-COVID batch and 11 s of the 36 s hackernews batch run on its single thread, with the indexing threads idle.
+- milli's tests do not make a cache spill. The spilled path is covered here only by the comparison of search answers.
+- One machine, Arm only. Runs repeat within 1.7 s before and 0.3 s after on TREC-COVID.
+- Document updates and deletions were not measured.
