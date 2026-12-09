@@ -820,3 +820,39 @@ Hackernews (1,000,000 documents in ten files of 100,000, 460 MB), every field se
 - The option is off by default: an instance must opt in.
 - One machine, Arm only. Runs repeat within 1.7 s before and 0.3 s after on TREC-COVID.
 - Document updates and deletions were not measured.
+
+## 14. Word and facet docids reach the database in key order
+
+### What
+
+- The merge of the word and facet caches sends each database its keys in ascending order. Before, each bucket of a merge was sent as the spilled entries first, then the leftovers of every in-memory map, each sorted on its own, and the buckets were interleaved as their threads went. The database writer saw many short sorted runs mixed together.
+- Each bucket now comes out of `merge_caches_sorted` as one sorted stream. The spilled entries and the keys of the in-memory maps share one heap. The keys of the maps are sorted range by range, about 131,072 keys at a time, so that the sorted vectors stay small.
+- The buckets are still merged in parallel, one thread each. They write their entries into bounded queues of 256 KiB chunks, and the calling thread interleaves the queues by key before it sends the entries to the writer. The buckets hold disjoint keys, so the result is one ascending stream per database.
+- The word and facet databases turn on ZeroDB's sequential writes (`Env::set_sequential_writes`, ZeroDB ADR-0015) when the index is opened. A put whose key sorts after the last key of the tree skips the descent from the root. The setting is not stored in the file.
+- Files changed: `crates/milli/src/update/new/extract/cache.rs`, `crates/milli/src/update/new/merger.rs`, `crates/milli/src/update/new/channel.rs`, `crates/milli/src/index.rs`. Meilisearch v1.60.0 sends the keys in the old order and has no sequential writes (LMDB has none).
+
+### Why
+
+During an import the indexing threads wait on the single database writer at the end of a batch ("waiting for database writes"). An instrumented build counted the puts of a TREC-COVID import on an empty index: about half of the puts in each word database came after the previous put's key, and about 15% after the largest key of the tree, the only ones ZeroDB's rightmost-leaf finger can take. Replaying the captured puts into ZeroDB alone, outside Meilisearch, took 5.4 s of CPU as received, 3.3 s once sorted, and 1.3 s sorted with sequential writes.
+
+### Result
+
+Measured on 2026-12-09 on a MacBook (Apple silicon, 12 cores, other work running at the same time). Release builds of commit `adb50c4` (before) and of this change (after), alternated, three runs each. TREC-COVID from IRBench (171,331 documents), default settings, one request per file. "Update" adds the even lines of the file to an index of the odd lines. Peak memory is the "peak memory footprint" of `/usr/bin/time -l` for the whole server; its maximum resident size is not used because it counts the pages of the memory-mapped database.
+
+| Case | Batch before | Batch after | Waiting for database writes, before | After |
+|---|---|---|---|---|
+| Whole file, empty index | 14.2–15.5 s | 11.3–11.8 s | 3.07–3.14 s | 0.55–0.58 s |
+| Odd lines, empty index | 7.8–8.5 s | 5.9–6.2 s | about 2.0 s | about 0.44 s |
+| Even lines, update | 9.0–9.4 s | 8.8–8.9 s | 2.55–2.86 s | 1.87–1.94 s |
+
+- Peak memory footprint: 3,193–3,205 MB before and 3,093–3,106 MB after for the whole file; 2,927–2,946 MB and 2,792–2,806 MB for the two imports.
+- The puts each database receives are the same: an order-independent fingerprint of every (database, key, value) put is identical before and after, for the whole file and for both halves. The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical.
+- A new unit test merges 300,000 keys from three sources, one of which spills, over two key ranges, and checks that they come out once each, in order, with the merged values.
+- milli tests and clippy on both editions pass.
+
+### Limits
+
+- The update case gains little. Its keys land inside the tree, between existing keys, where the rightmost-leaf finger does not apply, and each put still descends from the root: about 70% of the replayed put time is that descent. A prototype of a finger that serves any leaf, in ZeroDB (draft ADR-0053, not merged, needs approval), brings "waiting for database writes" in the update case from 1.81 s to 1.13–1.21 s and the batch from 8.7–8.9 s to 7.4–7.8 s, with the same answers, measured the same way through a local `[patch]` against ZeroDB `462d66f`. LIRA does not use it.
+- Each merge starts one thread per bucket, so as many threads as rayon has, next to the rayon pool. Not measured on a machine with more cores yet: a 32-core server would run 32 merge threads and one sequencing thread, whose throughput could become the limit.
+- Replacing the lock taken by `flume`'s `len` on every frame with an atomic flag was tried and dropped: no measurable change (indexing 10.76 s against 10.90 s, minimum of three runs), likely because each merge now sends its frames from one thread.
+- Not measured yet: hackernews, a server with many cores, document deletions.
