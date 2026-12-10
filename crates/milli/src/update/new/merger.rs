@@ -404,7 +404,7 @@ impl ChunkWriter {
     ) -> Result<()> {
         let value_length =
             prefix.is_some() as usize + CboRoaringBitmapCodec::serialized_size(bitmap);
-        self.push_header(1, key, value_length);
+        self.push_header(1, key, value_length)?;
         self.chunk.extend_from_slice(key);
         self.chunk.extend(prefix);
         CboRoaringBitmapCodec::serialize_into_writer(bitmap, &mut self.chunk)?;
@@ -412,19 +412,22 @@ impl ChunkWriter {
     }
 
     fn delete(&mut self, key: &[u8]) -> Result<()> {
-        self.push_header(0, key, 0);
+        self.push_header(0, key, 0)?;
         self.chunk.extend_from_slice(key);
         self.flush_if_full()
     }
 
-    fn push_header(&mut self, tag: u8, key: &[u8], value_length: usize) {
-        // The writer refuses keys longer than `u16::MAX` with an error; we keep their length
-        // so that it receives them and reports it.
-        let key_length = u16::try_from(key.len()).unwrap_or(u16::MAX);
-        let value_length = u32::try_from(value_length).unwrap();
+    /// Writes the header of an entry. The header stores the key length on two bytes and the
+    /// value length on four, so a longer key or value is an error: written with a wrong
+    /// length, it would make the reader misparse the rest of the chunk.
+    fn push_header(&mut self, tag: u8, key: &[u8], value_length: usize) -> Result<()> {
+        let too_long = || InternalError::MergedEntryTooLong { key_length: key.len(), value_length };
+        let key_length = u16::try_from(key.len()).map_err(|_| too_long())?;
+        let value_length = u32::try_from(value_length).map_err(|_| too_long())?;
         self.chunk.push(tag);
         self.chunk.extend_from_slice(&key_length.to_le_bytes());
         self.chunk.extend_from_slice(&value_length.to_le_bytes());
+        Ok(())
     }
 
     fn flush_if_full(&mut self) -> Result<()> {
@@ -702,5 +705,45 @@ fn merge_cbo_bitmaps(
                 Ok(Operation::Write { bitmap: output, status: Updated })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use roaring::RoaringBitmap;
+
+    use super::{ChunkReader, ChunkWriter, CHUNKS_IN_FLIGHT};
+    use crate::{Error, InternalError};
+
+    /// A key whose length does not fit the two bytes of the entry header is refused
+    /// with an error that names its length, and leaves the chunk readable.
+    #[test]
+    fn a_key_too_long_for_the_chunk_header_is_an_error() {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(CHUNKS_IN_FLIGHT);
+        let mut writer = ChunkWriter::new(sender);
+
+        let long_key = vec![b'k'; u16::MAX as usize + 1];
+        let bitmap = RoaringBitmap::from_iter([1, 2, 3]);
+        for result in [writer.delete(&long_key), writer.write_bitmap(&long_key, None, &bitmap)] {
+            match result {
+                Err(Error::InternalError(InternalError::MergedEntryTooLong {
+                    key_length, ..
+                })) => assert_eq!(key_length, u16::MAX as usize + 1),
+                other => panic!("expected MergedEntryTooLong, got {other:?}"),
+            }
+        }
+
+        writer.write_bitmap(b"short", None, &bitmap).unwrap();
+        writer.delete(b"gone").unwrap();
+        writer.flush().unwrap();
+        drop(writer);
+
+        let mut reader = ChunkReader::new(receiver);
+        let mut entries = Vec::new();
+        while reader.advance().unwrap() {
+            let (key, value) = reader.current();
+            entries.push((key.to_vec(), value.is_some()));
+        }
+        assert_eq!(entries, [(b"short".to_vec(), true), (b"gone".to_vec(), false)]);
     }
 }
