@@ -655,6 +655,136 @@ impl PartialOrd for Entry<'_> {
     }
 }
 
+/// Merges the caches of one bucket and calls `f` once per key, without a global order.
+///
+/// The spilled entries of every source come first, in ascending key order, and then
+/// the keys left in each in-memory map, sorted map by map. This is the merge used when
+/// ordered index writes are off (see [`crate::update::set_ordered_index_writes`]).
+///
+/// # Panics
+///
+/// - If the bucket IDs in these frozen caches are not exactly the same.
+pub fn merge_caches_by_source<F>(frozen: Vec<FrozenCache>, mut f: F) -> Result<()>
+where
+    F: for<'a> FnMut(&'a [u8], DelAddRoaringBitmap) -> Result<()>,
+{
+    let mut maps = Vec::new();
+    let mut heap = BinaryHeap::new();
+    let mut current_bucket = None;
+    for FrozenCache { source_id, bucket_id, cache, spilled } in frozen {
+        assert_eq!(*current_bucket.get_or_insert(bucket_id), bucket_id);
+        maps.push((source_id, cache));
+        for reader in spilled {
+            let mut cursor = reader.into_cursor()?;
+            if cursor.move_on_next()?.is_some() {
+                heap.push(CursorEntry { cursor, source_id });
+            }
+        }
+    }
+
+    loop {
+        let mut first_entry = match heap.pop() {
+            Some(entry) => entry,
+            None => break,
+        };
+
+        let (first_key, first_value) = match first_entry.cursor.current() {
+            Some((key, value)) => (key, value),
+            None => break,
+        };
+
+        let mut output = DelAddRoaringBitmap::from_bytes(first_value)?;
+        while let Some(mut entry) = heap.peek_mut() {
+            if let Some((key, value)) = entry.cursor.current() {
+                if first_key != key {
+                    break;
+                }
+
+                let new = DelAddRoaringBitmap::from_bytes(value)?;
+                output = output.merge(new);
+                // When we are done we the current value of this entry move make
+                // it move forward and let the heap reorganize itself (on drop)
+                if entry.cursor.move_on_next()?.is_none() {
+                    PeekMut::pop(entry);
+                }
+            }
+        }
+
+        // Once we merged all of the spilled bitmaps we must also
+        // fetch the entries from the non-spilled entries (the HashMaps).
+        for (source_id, map) in maps.iter_mut() {
+            debug_assert!(
+                !(map.get_mut(first_key).is_some() && first_entry.source_id == *source_id),
+                "A thread should not have spiled a key that has been inserted in the cache"
+            );
+            if first_entry.source_id != *source_id {
+                if let Some(new) = map.get_mut(first_key) {
+                    output.union_and_clear_bbbul(new);
+                }
+            }
+        }
+
+        // We send the merged entry outside.
+        (f)(first_key, output)?;
+
+        // Don't forget to put the first entry back into the heap.
+        if first_entry.cursor.move_on_next()?.is_some() {
+            heap.push(first_entry);
+        }
+    }
+
+    // Then manage the content on the HashMap entries that weren't taken (mem::take).
+    while let Some((_, mut map)) = maps.pop() {
+        // Make sure we don't try to work with entries already managed by the spilled
+        let mut ordered_entries: Vec<_> =
+            map.iter_mut().filter(|(_, bbbul)| !bbbul.is_empty()).collect();
+        ordered_entries.sort_unstable_by_key(|(key, _)| *key);
+
+        for (key, bbbul) in ordered_entries {
+            let mut output = DelAddRoaringBitmap::empty();
+            output.union_and_clear_bbbul(bbbul);
+
+            for (_, rhs) in maps.iter_mut() {
+                if let Some(new) = rhs.get_mut(key) {
+                    output.union_and_clear_bbbul(new);
+                }
+            }
+
+            // We send the merged entry outside.
+            (f)(key, output)?;
+        }
+    }
+
+    Ok(())
+}
+
+struct CursorEntry<R> {
+    cursor: ReaderCursor<R>,
+    source_id: usize,
+}
+
+impl<R> Ord for CursorEntry<R> {
+    fn cmp(&self, other: &CursorEntry<R>) -> Ordering {
+        let skey = self.cursor.current().map(|(k, _)| k);
+        let okey = other.cursor.current().map(|(k, _)| k);
+        skey.cmp(&okey).then(self.source_id.cmp(&other.source_id)).reverse()
+    }
+}
+
+impl<R> Eq for CursorEntry<R> {}
+
+impl<R> PartialEq for CursorEntry<R> {
+    fn eq(&self, other: &CursorEntry<R>) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl<R> PartialOrd for CursorEntry<R> {
+    fn partial_cmp(&self, other: &CursorEntry<R>) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 pub struct DelAddBbbul<'bump, B> {
     pub del: Option<Bbbul<'bump, B>>,
     pub add: Option<Bbbul<'bump, B>>,
@@ -688,6 +818,13 @@ unsafe impl<'a, 'bump: 'a, B: 'static> Freezable<'a> for DelAddBbbul<'bump, B> {
 pub struct FrozenDelAddBbbul<'a, 'bump, B> {
     pub del: Option<FrozenBbbul<'a, 'bump, B>>,
     pub add: Option<FrozenBbbul<'a, 'bump, B>>,
+}
+
+impl<'a, B> FrozenDelAddBbbul<'a, '_, B> {
+    fn is_empty(&self) -> bool {
+        self.del.as_ref().is_none_or(|del| del.is_empty())
+            && self.add.as_ref().is_none_or(|add| add.is_empty())
+    }
 }
 
 #[derive(Debug, Default, Clone)]

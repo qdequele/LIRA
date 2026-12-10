@@ -501,7 +501,9 @@ impl Index {
             term_derivation_cache: Arc::default(),
         };
 
-        this.enable_sequential_writes();
+        if crate::update::ordered_index_writes() {
+            this.enable_sequential_writes();
+        }
         Index::set_creation_dates(&this.env, this.main, created_at, updated_at)?;
 
         Ok(this)

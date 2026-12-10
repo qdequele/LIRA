@@ -6,8 +6,8 @@ pub use self::document_types::*;
 pub use self::facet::bulk::FacetsUpdateBulk;
 pub use self::helpers::*;
 pub use self::indexer_config::{
-    default_thread_pool_and_threads, IndexerConfig, RuntimeTogglableFeatures, S3SnapshotOptions,
-    StaticIndexerConfig,
+    default_thread_pool_and_threads, ordered_index_writes, set_ordered_index_writes, IndexerConfig,
+    RuntimeTogglableFeatures, S3SnapshotOptions, StaticIndexerConfig,
 };
 pub use self::new::indexer::request_threads;
 pub use self::new::{ChannelCongestion, EmbedderFailureModes};

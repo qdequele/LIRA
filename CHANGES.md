@@ -825,11 +825,12 @@ Hackernews (1,000,000 documents in ten files of 100,000, 460 MB), every field se
 
 ### What
 
-- The merge of the word and facet caches sends each database its keys in ascending order. Before, each bucket of a merge was sent as the spilled entries first, then the leftovers of every in-memory map, each sorted on its own, and the buckets were interleaved as their threads went. The database writer saw many short sorted runs mixed together.
+- Behind an experimental launch option, off by default: `--experimental-ordered-index-writes` (environment variable `MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES`, configuration key `experimental_ordered_index_writes`). With the option off, the merge and the writer behave as in Meilisearch v1.60.0. The option is a process-wide switch in milli (`milli::update::set_ordered_index_writes`), set at startup before any index is opened, because sequential writes are chosen when an index is opened.
+- With the option on, the merge of the word and facet caches sends each database its keys in ascending order. Before, each bucket of a merge was sent as the spilled entries first, then the leftovers of every in-memory map, each sorted on its own, and the buckets were interleaved as their threads went. The database writer saw many short sorted runs mixed together.
 - Each bucket now comes out of `merge_caches_sorted` as one sorted stream. The spilled entries and the keys of the in-memory maps share one heap. The keys of the maps are sorted range by range, about 131,072 keys at a time, so that the sorted vectors stay small.
 - The buckets are still merged in parallel, one thread each. They write their entries into bounded queues of 256 KiB chunks, and the calling thread interleaves the queues by key before it sends the entries to the writer. The buckets hold disjoint keys, so the result is one ascending stream per database.
 - The word and facet databases turn on ZeroDB's sequential writes (`Env::set_sequential_writes`, ZeroDB ADR-0015) when the index is opened. A put whose key sorts after the last key of the tree skips the descent from the root. The setting is not stored in the file.
-- Files changed: `crates/milli/src/update/new/extract/cache.rs`, `crates/milli/src/update/new/merger.rs`, `crates/milli/src/update/new/channel.rs`, `crates/milli/src/index.rs`. Meilisearch v1.60.0 sends the keys in the old order and has no sequential writes (LMDB has none).
+- Files changed: `crates/milli/src/update/new/extract/cache.rs`, `crates/milli/src/update/new/merger.rs`, `crates/milli/src/update/new/channel.rs`, `crates/milli/src/index.rs`, `crates/milli/src/update/indexer_config.rs`, and the option in `crates/meilisearch/src/option.rs`, `lib.rs` and the analytics. Meilisearch v1.60.0 sends the keys in the old order and has no sequential writes (LMDB has none).
 
 ### Why
 
@@ -837,18 +838,20 @@ During an import the indexing threads wait on the single database writer at the 
 
 ### Result
 
-Measured on 2026-12-09 on a MacBook (Apple silicon, 12 cores, other work running at the same time). Release builds of commit `adb50c4` (before) and of this change (after), alternated, three runs each. TREC-COVID from IRBench (171,331 documents), default settings, one request per file. "Update" adds the even lines of the file to an index of the odd lines. Peak memory is the "peak memory footprint" of `/usr/bin/time -l` for the whole server; its maximum resident size is not used because it counts the pages of the memory-mapped database.
+Measured on 2026-12-10 on a MacBook (Apple silicon, 12 cores, other work running at the same time). One release binary of this change, run with the option off and on, alternated, three runs each. TREC-COVID from IRBench (171,331 documents), default settings, one request per file. "Update" adds the even lines of the file to an index of the odd lines. Peak memory is the "peak memory footprint" of `/usr/bin/time -l` for the whole server; its maximum resident size is not used because it counts the pages of the memory-mapped database.
 
-| Case | Batch before | Batch after | Waiting for database writes, before | After |
+| Case | Batch, off | Batch, on | Waiting for database writes, off | On |
 |---|---|---|---|---|
-| Whole file, empty index | 14.2–15.5 s | 11.3–11.8 s | 3.07–3.14 s | 0.55–0.58 s |
-| Odd lines, empty index | 7.8–8.5 s | 5.9–6.2 s | about 2.0 s | about 0.44 s |
-| Even lines, update | 9.0–9.4 s | 8.8–8.9 s | 2.55–2.86 s | 1.87–1.94 s |
+| Whole file, empty index | 14.0–15.0 s | 11.1–13.1 s | 3.15–3.52 s | 0.50–0.63 s |
+| Odd lines, empty index | 7.8–8.2 s | 5.9–6.1 s | 1.97–2.02 s | 0.43–0.44 s |
+| Even lines, update | 9.2–10.4 s | 8.8–9.2 s | 2.64–2.73 s | 1.83–1.87 s |
 
-- Peak memory footprint: 3,193–3,205 MB before and 3,093–3,106 MB after for the whole file; 2,927–2,946 MB and 2,792–2,806 MB for the two imports.
+- Peak memory footprint: 3,203–3,220 MB off and 3,082–3,096 MB on for the whole file; 2,886–2,931 MB and 2,799–2,807 MB for the two imports.
+- With the option off, the numbers match those of commit `adb50c4`, before the change, measured the same way on 2026-12-09: batch 14.2–15.5 s and waiting 3.07–3.14 s for the whole file, 7.8–8.5 s and about 2.0 s for the odd lines, 9.0–9.4 s and 2.55–2.86 s for the update.
+- The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical with the option off and on, for the whole file and after the update.
 - The puts each database receives are the same: an order-independent fingerprint of every (database, key, value) put is identical before and after, for the whole file and for both halves. The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical.
 - A new unit test merges 300,000 keys from three sources, one of which spills, over two key ranges, and checks that they come out once each, in order, with the merged values.
-- milli tests and clippy on both editions pass.
+- milli tests, clippy on both editions and the OpenAPI summary check pass. The existing tests run with the option off; the new unit test covers the sorted merge.
 
 ### Limits
 

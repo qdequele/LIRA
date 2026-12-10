@@ -134,5 +134,9 @@ experimental_reduce_indexing_memory_usage = false
 # to disk are sorted and written on all the indexing threads, instead of on one.
 # experimental_parallel_cache_freeze = false
 
+# Experimental (LIRA): sends the word and facet postings to the database in ascending key order
+# and turns on ZeroDB's sequential writes for these databases. See CHANGES.md, entry 14.
+# experimental_ordered_index_writes = false
+
 # Experimentally reduces the maximum number of tasks that will be processed at once, see: <https://github.com/orgs/meilisearch/discussions/713>
 # experimental_max_number_of_batched_tasks = 100

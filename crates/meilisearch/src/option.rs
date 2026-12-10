@@ -65,6 +65,7 @@ const MEILI_EXPERIMENTAL_DROP_SEARCH_AFTER: &str = "MEILI_EXPERIMENTAL_DROP_SEAR
 const MEILI_EXPERIMENTAL_NB_SEARCHES_PER_CORE: &str = "MEILI_EXPERIMENTAL_NB_SEARCHES_PER_CORE";
 const MEILI_EXPERIMENTAL_SEARCH_THREADS: &str = "MEILI_EXPERIMENTAL_SEARCH_THREADS";
 const MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE: &str = "MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE";
+const MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES: &str = "MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES";
 const MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE: &str =
     "MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE";
 const MEILI_EXPERIMENTAL_MAX_NUMBER_OF_BATCHED_TASKS: &str =
@@ -871,6 +872,14 @@ pub struct IndexerOpts {
     #[clap(long, env = MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE)]
     #[serde(default)]
     pub experimental_parallel_cache_freeze: bool,
+
+    /// Experimental: sends the word and facet postings to the database in ascending key
+    /// order and turns on ZeroDB's sequential writes for these databases, so that most
+    /// puts skip the descent from the root. Off by default, to compare it with the
+    /// previous merge on the same binary.
+    #[clap(long, env = MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES)]
+    #[serde(default)]
+    pub experimental_ordered_index_writes: bool,
 }
 
 impl IndexerOpts {
@@ -882,6 +891,7 @@ impl IndexerOpts {
             skip_index_budget: _,
             experimental_config_embedder_failure_modes,
             experimental_parallel_cache_freeze,
+            experimental_ordered_index_writes,
         } = self;
         if let Some(max_indexing_memory) = max_indexing_memory.0 {
             export_to_env_if_not_present(
@@ -907,6 +917,10 @@ impl IndexerOpts {
             MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE,
             experimental_parallel_cache_freeze.to_string(),
         );
+        export_to_env_if_not_present(
+            MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES,
+            experimental_ordered_index_writes.to_string(),
+        );
     }
 }
 
@@ -920,6 +934,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             skip_index_budget,
             experimental_config_embedder_failure_modes,
             experimental_parallel_cache_freeze,
+            experimental_ordered_index_writes: _,
         } = other;
 
         let thread_pool = ThreadPoolNoAbortBuilder::new_for_indexing()

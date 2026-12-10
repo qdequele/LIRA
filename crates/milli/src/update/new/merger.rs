@@ -3,16 +3,18 @@ use std::ops::BitOr;
 
 use hashbrown::HashMap;
 use memmap2::Mmap;
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use roaring::RoaringBitmap;
 use zerodb_typed::types::Bytes;
 use zerodb_typed::{Database, RoTxn};
 
 use super::channel::*;
 use super::extract::{
-    merge_caches_sorted, transpose_and_freeze_caches, BalancedCaches, DelAddRoaringBitmap,
-    FacetKind, FrozenCache, GeoExtractorData,
+    merge_caches_by_source, merge_caches_sorted, transpose_and_freeze_caches, BalancedCaches,
+    DelAddRoaringBitmap, FacetKind, FrozenCache, GeoExtractorData,
 };
 use crate::update::facet::new_incremental::FacetFieldIdChange;
+use crate::update::ordered_index_writes;
 use crate::{
     CboRoaringBitmapCodec, FieldId, GeoPoint, Index, InternalError, MustStopProcessing, Result,
 };
@@ -102,6 +104,32 @@ where
     CP: Fn(&mut St, &[u8], &Operation) -> Result<()> + Sync + Send,
 {
     let buckets = transpose_and_freeze_caches(&mut caches, parallel_cache_freeze)?;
+    if !ordered_index_writes() {
+        return buckets
+            .into_par_iter()
+            .map(|frozen| -> Result<_> {
+                let rtxn = index.read_txn()?;
+                if must_stop_processing.get() {
+                    return Err(InternalError::AbortedIndexation.into());
+                }
+
+                let mut output = St::default();
+                merge_caches_by_source(frozen, |key, DelAddRoaringBitmap { del, add }| {
+                    let current = database.get(&rtxn, key)?;
+                    let operation = merge_cbo_bitmaps(current, del, add)?;
+                    scan(&mut output, key, &operation)?;
+                    match operation {
+                        Operation::Write { bitmap, status: _ } => docids_sender.write(key, &bitmap),
+                        Operation::Delete => docids_sender.delete(key),
+                        Operation::Ignore => Ok(()),
+                    }
+                })?;
+
+                Ok(output)
+            })
+            .try_reduce(Default::default, |lhs, rhs| Ok(lhs | rhs));
+    }
+
     let states = merge_buckets_in_key_order(
         buckets,
         |frozen, out| -> Result<St> {
@@ -147,6 +175,37 @@ pub fn merge_and_send_facet_docids(
     let max_string_count = max_string_count.clamp(1000, 100_000);
     let max_number_count = max_number_count.clamp(1000, 100_000);
     let buckets = transpose_and_freeze_caches(&mut caches, parallel_cache_freeze)?;
+    if !ordered_index_writes() {
+        return buckets
+            .into_par_iter()
+            .map(|frozen| {
+                let mut facet_field_ids_delta =
+                    FacetFieldIdsDelta::new(max_string_count, max_number_count);
+                let rtxn = index.read_txn()?;
+                merge_caches_by_source(frozen, |key, DelAddRoaringBitmap { del, add }| {
+                    let current = database.get_cbo_roaring_bytes_value(&rtxn, key)?;
+                    match merge_cbo_bitmaps(current, del, add)? {
+                        Operation::Write { bitmap, status: _ } => {
+                            facet_field_ids_delta.register_from_key(key);
+                            docids_sender.write(key, &bitmap)?;
+                            Ok(())
+                        }
+                        Operation::Delete => {
+                            facet_field_ids_delta.register_from_key(key);
+                            docids_sender.delete(key)?;
+                            Ok(())
+                        }
+                        Operation::Ignore => Ok(()),
+                    }
+                })?;
+                Ok(facet_field_ids_delta)
+            })
+            .reduce(
+                || Ok(FacetFieldIdsDelta::new(max_string_count, max_number_count)),
+                |lhs, rhs| Ok(lhs?.merge(rhs?)),
+            );
+    }
+
     let deltas = merge_buckets_in_key_order(
         buckets,
         |frozen, out| -> Result<FacetFieldIdsDelta> {
