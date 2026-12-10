@@ -117,6 +117,8 @@ where
                 index,
                 &rtxn,
                 extractor_sender.facet_docids(),
+                indexing_context.grenad_parameters.parallel_cache_freeze,
+                indexing_context.grenad_parameters.ordered_index_writes,
             )?;
         }
     }
@@ -193,6 +195,8 @@ where
                         Ok(())
                     },
                     indexing_context.must_stop_processing,
+                    indexing_context.grenad_parameters.parallel_cache_freeze,
+                    indexing_context.grenad_parameters.ordered_index_writes,
                 )?;
             }
 
@@ -209,6 +213,8 @@ where
                     extractor_sender.docids::<WordFidDocids>(),
                     register_changed_word::<3>,
                     indexing_context.must_stop_processing,
+                    indexing_context.grenad_parameters.parallel_cache_freeze,
+                    indexing_context.grenad_parameters.ordered_index_writes,
                 )?;
             }
 
@@ -225,6 +231,8 @@ where
                     extractor_sender.docids::<ExactWordDocids>(),
                     register_changed_word::<0>,
                     indexing_context.must_stop_processing,
+                    indexing_context.grenad_parameters.parallel_cache_freeze,
+                    indexing_context.grenad_parameters.ordered_index_writes,
                 )?;
             }
 
@@ -240,6 +248,8 @@ where
                     extractor_sender.docids::<WordPositionDocids>(),
                     register_changed_word::<3>,
                     indexing_context.must_stop_processing,
+                    indexing_context.grenad_parameters.parallel_cache_freeze,
+                    indexing_context.grenad_parameters.ordered_index_writes,
                 )?;
             }
 
@@ -254,6 +264,8 @@ where
                     index,
                     extractor_sender.docids::<FidWordCountDocids>(),
                     indexing_context.must_stop_processing,
+                    indexing_context.grenad_parameters.parallel_cache_freeze,
+                    indexing_context.grenad_parameters.ordered_index_writes,
                 )?;
             }
         }
@@ -270,6 +282,8 @@ where
                     index,
                     extractor_sender.docids::<WordPairProximityDocids>(),
                     indexing_context.must_stop_processing,
+                    indexing_context.grenad_parameters.parallel_cache_freeze,
+                    indexing_context.grenad_parameters.ordered_index_writes,
                 )?;
             }
         }
@@ -446,6 +460,8 @@ where
                 index,
                 &rtxn,
                 extractor_sender.facet_docids(),
+                indexing_context.grenad_parameters.parallel_cache_freeze,
+                indexing_context.grenad_parameters.ordered_index_writes,
             )?;
         }
     }
@@ -494,6 +510,8 @@ where
                     Ok(())
                 },
                 indexing_context.must_stop_processing,
+                indexing_context.grenad_parameters.parallel_cache_freeze,
+                indexing_context.grenad_parameters.ordered_index_writes,
             )?;
         }
 
@@ -509,6 +527,8 @@ where
                 index,
                 extractor_sender.docids::<WordFidDocids>(),
                 indexing_context.must_stop_processing,
+                indexing_context.grenad_parameters.parallel_cache_freeze,
+                indexing_context.grenad_parameters.ordered_index_writes,
             )?;
         }
 
@@ -524,6 +544,8 @@ where
                 index,
                 extractor_sender.docids::<ExactWordDocids>(),
                 indexing_context.must_stop_processing,
+                indexing_context.grenad_parameters.parallel_cache_freeze,
+                indexing_context.grenad_parameters.ordered_index_writes,
             )?;
         }
 
@@ -539,6 +561,8 @@ where
                 index,
                 extractor_sender.docids::<WordPositionDocids>(),
                 indexing_context.must_stop_processing,
+                indexing_context.grenad_parameters.parallel_cache_freeze,
+                indexing_context.grenad_parameters.ordered_index_writes,
             )?;
         }
 
@@ -554,6 +578,8 @@ where
                 index,
                 extractor_sender.docids::<FidWordCountDocids>(),
                 indexing_context.must_stop_processing,
+                indexing_context.grenad_parameters.parallel_cache_freeze,
+                indexing_context.grenad_parameters.ordered_index_writes,
             )?;
         }
     }
@@ -598,6 +624,8 @@ where
                 index,
                 extractor_sender.docids::<WordPairProximityDocids>(),
                 indexing_context.must_stop_processing,
+                indexing_context.grenad_parameters.parallel_cache_freeze,
+                indexing_context.grenad_parameters.ordered_index_writes,
             )?;
         }
     }

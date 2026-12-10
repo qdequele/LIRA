@@ -240,6 +240,8 @@ struct Infos {
     log_level: String,
     max_indexing_memory: MaxMemory,
     max_indexing_threads: MaxThreads,
+    experimental_word_pair_ids: bool,
+    experimental_parallel_cache_freeze: bool,
     with_configuration_file: bool,
     ssl_auth_path: bool,
     ssl_cert_path: bool,
@@ -249,6 +251,7 @@ struct Infos {
     ssl_resumption: bool,
     ssl_tickets: bool,
     experimental_config_embedder_failure_modes: bool,
+    experimental_ordered_index_writes: bool,
 }
 
 impl Infos {
@@ -317,6 +320,9 @@ impl Infos {
             max_indexing_threads,
             skip_index_budget: _,
             experimental_config_embedder_failure_modes,
+            experimental_word_pair_ids,
+            experimental_parallel_cache_freeze,
+            experimental_ordered_index_writes,
         } = indexer_options;
 
         let RuntimeTogglableFeatures {
@@ -391,6 +397,8 @@ impl Infos {
             log_level: log_level.to_string(),
             max_indexing_memory,
             max_indexing_threads,
+            experimental_word_pair_ids,
+            experimental_parallel_cache_freeze,
             with_configuration_file: config_file_path.is_some(),
             ssl_auth_path: ssl_auth_path.is_some(),
             ssl_cert_path: ssl_cert_path.is_some(),
@@ -402,6 +410,7 @@ impl Infos {
             experimental_personalization: experimental_personalization_api_key.is_some(),
             experimental_config_embedder_failure_modes: ignore_embedder_failure
                 || experimental_config_embedder_failure_modes.is_some(),
+            experimental_ordered_index_writes,
         }
     }
 }

@@ -770,16 +770,17 @@ Option 0 ran only on the coarse ladder, whose next step after these values was a
 - An embedder call that is no longer needed keeps its place in the budget until it ends, retries included. A slow provider can hold every thread of the pool: requests then run as without a pool, and do not wait.
 - The pool lowers latency only while the instance has idle cores. It does not raise the highest rate an instance serves, and near saturation it gives no gain. Speculative embedder calls add up to about a third more calls to the provider.
 
-## 13. Spilled extraction caches are sorted and written in parallel
+## 13. Spilled extraction caches are sorted and written in parallel (experimental)
 
-Status: not merged yet ([#48](https://github.com/qdequele/LIRA/pull/48)).
+Status: the parallel freeze was merged on 2026-12-10 ([#48](https://github.com/qdequele/LIRA/pull/48)); the launch option was merged on 2026-12-10 ([#50](https://github.com/qdequele/LIRA/pull/50)). Off by default.
 
 ### What
 
 - After an extraction, each indexing thread holds one cache per database, split into buckets. A cache that went over its memory limit also holds one grenad sorter per bucket, with the entries it spilled.
 - Before the merge, `transpose_and_freeze_caches` freezes every cache. For a cache that spilled, this sorts the entries each sorter still holds in memory and writes them to a temporary file.
-- This ran one cache after the other, on one thread. The sorters are now taken out of the caches and finished on the indexing thread pool, all at once. The in-memory maps are still frozen in a loop, which is cheap.
-- One file changed: `crates/milli/src/update/new/extract/cache.rs`. The code is the same in Meilisearch v1.60.0.
+- This runs one cache after the other, on one thread. A new launch option, `--experimental-parallel-cache-freeze` (environment variable `MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE`, configuration key `experimental_parallel_cache_freeze`), off by default, finishes the sorters of all the caches on the indexing thread pool at once. The in-memory maps are still frozen in a loop, which is cheap.
+- With the option off, the sorters are finished in the same order as in Meilisearch v1.60.0, on the calling thread.
+- The change is in `crates/milli/src/update/new/extract/cache.rs`. The option reaches it through `GrenadParameters` and the merge functions of `crates/milli/src/update/new/merger.rs`.
 
 ### Why
 
@@ -787,7 +788,7 @@ A profile of a document import on a 32-core server showed one thread working alo
 
 ### Result
 
-Measured on 2026-12-09 on an AWS `c8gd.8xlarge` (Graviton4, 32 vCPU, 64 GiB, local NVMe, Ubuntu 24.04) that ran nothing else. Release builds of commit `b67f7aa` with and without the change, alternated. Times go from the first request to the end of the last task, on an empty database.
+Measured on 2026-12-09 on an AWS `c8gd.8xlarge` (Graviton4, 32 vCPU, 64 GiB, local NVMe, Ubuntu 24.04) that ran nothing else. Release builds of commit `b67f7aa` with and without the change, alternated: two binaries, measured before the launch option existed. "After" is what the option turns on. Not measured yet with one binary and the option off and on. Times go from the first request to the end of the last task, on an empty database.
 
 TREC-COVID from IRBench (171,331 documents, 218 MB), one request, default settings:
 
@@ -809,17 +810,101 @@ Hackernews (1,000,000 documents in ten files of 100,000, 460 MB), every field se
 - On TREC-COVID with 16 threads, "merging word proximity" goes from 12.0 s to 3.0 s and "merging word caches" from 1.8 s to 0.7 s. The other steps do not move.
 - Peak resident memory is unchanged: 7.4 GB before and 7.3 GB after on TREC-COVID with 16 threads, 12.0 GB and 11.9 GB on hackernews with 32.
 - The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical on an index built by each build, in the three runs with 16 threads.
-- milli: 300 unit tests and 94 other tests pass. Clippy passes on both editions.
+- A unit test fills the caches of four threads, makes every entry spill, and checks that the merge gives the same entries with the serial freeze, with the parallel one, and with no spill.
+- milli's tests pass. Clippy passes on both editions.
 
 ### Limits
 
 - No gain when no cache spills: small batches, or few threads on this dataset. The memory of the extraction is shared between the threads, so more threads spill sooner.
 - After the change, the database writer is the longest serial step: 6 s of the 16 s TREC-COVID batch and 11 s of the 36 s hackernews batch run on its single thread, with the indexing threads idle.
-- milli's tests do not make a cache spill. The spilled path is covered here only by the comparison of search answers.
+- The option is off by default: an instance must opt in.
 - One machine, Arm only. Runs repeat within 1.7 s before and 0.3 s after on TREC-COVID.
 - Document updates and deletions were not measured.
 
-## 14. Index batches on different indexes at the same time (experimental)
+## 14. Word pairs computed on word numbers, behind `--experimental-word-pair-ids`
+
+Status: merged on 2026-12-10 ([#53](https://github.com/qdequele/LIRA/pull/53)). Off by default.
+
+### What
+
+- A document import extracts the words and the word pairs of each document in one pass (`WordsAndProximityExtractor`). For the pairs, the old path copies every token into an `Rc<str>`, keeps a window of the last positions, and collects `(Rc<str>, Rc<str>)` pairs with their proximity. It then sorts and deduplicates the pairs by comparing strings.
+- With `--experimental-word-pair-ids` (or `MEILI_EXPERIMENTAL_WORD_PAIR_IDS`), each distinct word of a document gets a `u32` number the first time it appears. The word is stored once, in the document's bump allocator. The window, the sort and the deduplication then work on pairs of numbers, and the database keys are built from the stored words.
+- The settings path and the old path are unchanged. The option goes through `IndexerOpts`, `StaticIndexerConfig` and `GrenadParameters`, like `--experimental-parallel-cache-freeze`.
+- Files: `extract/searchable/extract_word_pair_proximity_docids.rs` and `extract/searchable/extract_words_and_proximity.rs`, plus the option plumbing. The database format does not change.
+
+### Why
+
+A profile of a TREC-COVID import on `main` (macOS `sample` at 5 ms, 6 indexing threads) put 17.5% of the extraction CPU in the word-pair code. Most of it was sorting the pairs by string (835 samples), the position window (318), building keys (204) and allocating the `Rc<str>` (183).
+
+### Result
+
+Measured on 2026-12-10 on a MacBook (12 cores, 32 GiB) that was also running other sessions, with a load average of 2.8 to 6.4. One release binary, option off and on, alternated, 5 runs each. TREC-COVID from IRBench (171,331 documents), one request, empty index, default settings, 6 indexing threads. Peak memory is the footprint that `/usr/bin/time -l` reports.
+
+| Indexing memory | Option | Batch | Extracting words | Peak footprint |
+|---|---|---|---|---|
+| Default (1.07 GiB for the extractors) | off | 13.05–14.07 s (median 13.57) | 6.02–6.76 s (median 6.41) | 3,187–3,214 MB |
+| Default | on | 12.60–13.27 s (median 13.01) | 5.54–5.87 s (median 5.78) | 3,185–3,208 MB |
+| `--max-indexing-memory 2GiB` (caches spill) | off | 13.36–14.08 s (median 13.93) | 6.22–6.64 s (median 6.48) | 2,366–2,387 MB |
+| `--max-indexing-memory 2GiB` | on | 12.49–13.01 s (median 12.83) | 5.48–5.78 s (median 5.64) | 2,360–2,382 MB |
+
+- "Extracting words" is 10% to 13% shorter, and the batch 4% to 8% shorter. The ranges do not overlap.
+- The other steps ("merging word caches", "merging word proximity", "waiting for database writes") and the peak memory do not move.
+- All 171,331 documents are indexed. The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical with the option off and on, at both memory settings.
+- A unit test indexes, updates and deletes documents with the option off and on, and compares the six word databases entry by entry.
+
+### Limits
+
+- One machine, Arm, 6 threads, with other work running on it. Not measured on a server with more threads.
+- Only document imports with proximity precision `byWord` use this path. Settings changes keep the old path.
+- Document updates and deletions were tested for equality only; their speed was not measured.
+
+## 15. Word and facet docids reach the database in key order
+
+Status: merged on 2026-12-10 ([#52](https://github.com/qdequele/LIRA/pull/52)). Behind `--experimental-ordered-index-writes`, off by default.
+
+### What
+
+- Behind an experimental launch option, off by default: `--experimental-ordered-index-writes` (environment variable `MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES`, configuration key `experimental_ordered_index_writes`). With the option off, the merge and the writer behave as in Meilisearch v1.60.0. The option is carried like the parallel cache freeze of entry 13 (`StaticIndexerConfig`, then `GrenadParameters`, then a parameter of the merge functions), and the two options work independently.
+- With the option on, the merge of the word and facet caches sends each database its keys in ascending order. Before, each bucket of a merge was sent as the spilled entries first, then the leftovers of every in-memory map, each sorted on its own, and the buckets were interleaved as their threads went. The database writer saw many short sorted runs mixed together.
+- Each bucket now comes out of `merge_caches_sorted` as one sorted stream. The spilled entries and the keys of the in-memory maps share one heap. The keys of the maps are sorted range by range, about 131,072 keys at a time, so that the sorted vectors stay small.
+- The buckets are still merged in parallel, one thread each. They write their entries into bounded queues of 256 KiB chunks, and the calling thread interleaves the queues by key before it sends the entries to the writer. The buckets hold disjoint keys, so the result is one ascending stream per database.
+- The word and facet databases turn on ZeroDB's sequential writes (`Env::set_sequential_writes`, ZeroDB ADR-0015) right before the merge writes them. A put whose key sorts after the last key of the tree skips the descent from the root. The setting is not stored in the file. A write transaction reads it the first time it writes to a database, so it applies to the current batch. With the option off it is never turned on.
+- A merged entry whose key is longer than 65,535 bytes, or whose value is longer than 4 GiB, is refused with an internal error, because the chunk header stores the lengths on two and four bytes.
+- Files changed: `crates/milli/src/update/new/extract/cache.rs`, `crates/milli/src/update/new/merger.rs`, `crates/milli/src/update/new/channel.rs`, `crates/milli/src/index.rs`, `crates/milli/src/update/indexer_config.rs`, and the option in `crates/meilisearch/src/option.rs`, `lib.rs` and the analytics. Meilisearch v1.60.0 sends the keys in the old order and has no sequential writes (LMDB has none).
+
+### Why
+
+During an import the indexing threads wait on the single database writer at the end of a batch ("waiting for database writes"). An instrumented build counted the puts of a TREC-COVID import on an empty index: about half of the puts in each word database came after the previous put's key, and about 15% after the largest key of the tree, the only ones ZeroDB's rightmost-leaf finger can take. Replaying the captured puts into ZeroDB alone, outside Meilisearch, took 5.4 s of CPU as received, 3.3 s once sorted, and 1.3 s sorted with sequential writes.
+
+### Result
+
+Measured on 2026-12-10 on a MacBook (Apple silicon, 12 cores, other work running at the same time). One release binary of this change, rebased on entry 13, run with the option off and on (parallel cache freeze off), alternated, three runs each. TREC-COVID from IRBench (171,331 documents), default settings, one request per file. "Update" adds the even lines of the file to an index of the odd lines. Peak memory is the "peak memory footprint" of `/usr/bin/time -l` for the whole server; its maximum resident size is not used because it counts the pages of the memory-mapped database.
+
+| Case | Batch, off | Batch, on | Waiting for database writes, off | On |
+|---|---|---|---|---|
+| Whole file, empty index | 15.2–16.0 s | 12.3–13.1 s | 3.17–3.42 s | 0.51–0.54 s |
+| Odd lines, empty index | 8.7–9.8 s | 6.6–7.2 s | 2.05–2.10 s | 0.43–0.54 s |
+| Even lines, update | 9.9–10.9 s | 9.2–10.6 s | 2.63–3.25 s | 1.85–2.20 s |
+
+- Peak memory footprint: 3,185–3,203 MB off and 3,089–3,101 MB on for the whole file; 2,893–2,917 MB and 2,800–2,814 MB for the two imports.
+- The same comparison on the binary before the rebase, the day before, gave the same picture: waiting 3.15–3.52 s off and 0.50–0.63 s on for the whole file, 2.64–2.73 s and 1.83–1.87 s for the update. Both runs vary with the load of the machine; off and on were always alternated.
+- The four combinations of this option and the parallel cache freeze (entry 13), each importing the odd lines into an empty index once: every batch succeeds, the index holds 85,666 documents, and the answers to the 100 queries are identical.
+- With the option off, the numbers are in the range of commit `adb50c4`, before the change, measured the same way on 2026-12-09: batch 14.2–15.5 s and waiting 3.07–3.14 s for the whole file, 7.8–8.5 s and about 2.0 s for the odd lines, 9.0–9.4 s and 2.55–2.86 s for the update.
+- The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical with the option off and on, for the whole file and after the update.
+- The puts each database receives are the same: an order-independent fingerprint of every (database, key, value) put is identical before and after, for the whole file and for both halves. The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical.
+- A new unit test merges 300,000 keys from three sources, one of which spills, over two key ranges, and checks that they come out once each, in order, with the merged values.
+- milli tests, clippy on both editions and the OpenAPI summary check pass. The existing tests run with the option off; the new unit test covers the sorted merge.
+
+### Limits
+
+- The update case gains little. Its keys land inside the tree, between existing keys, where the rightmost-leaf finger does not apply, and each put still descends from the root: about 70% of the replayed put time is that descent. A prototype of a finger that serves any leaf, in ZeroDB (draft ADR-0053, not merged, needs approval), brings "waiting for database writes" in the update case from 1.81 s to 1.13–1.21 s and the batch from 8.7–8.9 s to 7.4–7.8 s, with the same answers, measured the same way through a local `[patch]` against ZeroDB `462d66f`. LIRA does not use it.
+- Each merge starts one thread per bucket, so as many threads as rayon has, next to the rayon pool. Not measured on a machine with more cores yet: a 32-core server would run 32 merge threads and one sequencing thread, whose throughput could become the limit.
+- Replacing the lock taken by `flume`'s `len` on every frame with an atomic flag was tried and dropped: no measurable change (indexing 10.76 s against 10.90 s, minimum of three runs), likely because each merge now sends its frames from one thread.
+- Not measured yet: hackernews, a server with many cores, document deletions.
+
+## 16. Index batches on different indexes at the same time (experimental)
+
+Status: merged on 2026-12-10 ([#51](https://github.com/qdequele/LIRA/pull/51)). Behind `--experimental-max-concurrent-index-batches`, off by default.
 
 ### What
 
