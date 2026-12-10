@@ -43,9 +43,19 @@ pub(crate) enum FailureLocation {
     ProcessExport,
     ProcessUpgrade,
     AcquiringWtxn,
-    UpdatingTaskAfterProcessBatchSuccess { task_uid: u32 },
+    UpdatingTaskAfterProcessBatchSuccess {
+        task_uid: u32,
+    },
     UpdatingTaskAfterProcessBatchFailure,
     CommittingWtxn,
+    /// Like `InsideProcessBatch`, for the batch on this index only.
+    InsideProcessBatchOnIndex {
+        index: &'static str,
+    },
+    /// Like `PanicInsideProcessBatch`, for the batch on this index only.
+    PanicInsideProcessBatchOnIndex {
+        index: &'static str,
+    },
 }
 
 impl IndexScheduler {
@@ -65,6 +75,10 @@ impl IndexScheduler {
         // We send two messages. The first one will sync with the call
         // to `handle.wait_until(b)`. The second one will block until the
         // the next call to `handle.wait_until(..)`.
+        //
+        // When batches run on several threads, the lock keeps the two messages of a breakpoint
+        // consecutive, so that the test sees the breakpoints one after the other.
+        let _guard = self.breakpoint_lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         self.test_breakpoint_sdr.send((b, false)).unwrap();
         // This one will only be able to be sent if the test handle stays alive.
         // If it fails, then it means that we have exited the test.
@@ -113,6 +127,7 @@ impl IndexScheduler {
             max_number_of_tasks: 1_000_000,
             max_number_of_batched_tasks: usize::MAX,
             batched_tasks_size_limit: u64::MAX,
+            max_concurrent_index_batches: 1,
             instance_features: Default::default(),
             export_default_payload_size_bytes: byte_unit::Byte::parse_str("20MiB", false).unwrap(),
             embedding_cache_cap: 10,
@@ -171,7 +186,8 @@ impl IndexScheduler {
     pub(crate) fn maybe_fail(&self, location: FailureLocation) -> crate::Result<()> {
         if self.planned_failures.contains(&(*self.run_loop_iteration.read().unwrap(), location)) {
             match location {
-                FailureLocation::PanicInsideProcessBatch => {
+                FailureLocation::PanicInsideProcessBatch
+                | FailureLocation::PanicInsideProcessBatchOnIndex { .. } => {
                     panic!("simulated panic")
                 }
                 _ => Err(Error::PlannedFailure),
@@ -179,6 +195,29 @@ impl IndexScheduler {
         } else {
             Ok(())
         }
+    }
+
+    /// Return a [`PlannedFailure`](Error::PlannedFailure) error, or panic, if a failure is
+    /// planned for the batch on this index in the current run loop iteration.
+    pub(crate) fn maybe_fail_on_index(&self, index_uid: &str) -> crate::Result<()> {
+        let iteration = *self.run_loop_iteration.read().unwrap();
+        for (planned_iteration, location) in &self.planned_failures {
+            if *planned_iteration != iteration {
+                continue;
+            }
+            match location {
+                FailureLocation::InsideProcessBatchOnIndex { index } if *index == index_uid => {
+                    return Err(Error::PlannedFailure)
+                }
+                FailureLocation::PanicInsideProcessBatchOnIndex { index }
+                    if *index == index_uid =>
+                {
+                    panic!("simulated panic on index {index_uid}")
+                }
+                _ => (),
+            }
+        }
+        Ok(())
     }
 }
 

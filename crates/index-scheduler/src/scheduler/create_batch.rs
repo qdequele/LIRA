@@ -1,8 +1,10 @@
+use std::collections::HashSet;
 use std::fmt;
 use std::io::ErrorKind;
 
 use meilisearch_types::index_uid::{AnyIndex, DsrIndex};
 use meilisearch_types::milli::update::{IndexDocumentsMethod, MissingDocumentPolicy};
+use meilisearch_types::network::Network;
 use meilisearch_types::settings::{Settings, Unchecked};
 use meilisearch_types::tasks::network::{DbTaskNetwork, NetworkTopologyState, Origin};
 use meilisearch_types::tasks::{BatchStopReason, Kind, KindWithContent, Status, Task};
@@ -688,21 +690,112 @@ impl IndexScheduler {
         let network = self.network();
 
         // 8. We make a batch from the unprioritised tasks.
-        let (batch, current_batch) =
-            self.create_next_batch_unprioritized(rtxn, enqueued, current_batch, |task| {
-                // We want to execute all tasks, except those that have a version strictly higher than the network version
-
-                let Some(task_version) =
-                    task.network.as_ref().map(|tastk_network| tastk_network.network_version())
-                else {
-                    // do not skip tasks that have no network version, otherwise we will never execute them
-                    return false;
-                };
-
-                // skip tasks with a version strictly higher than the network version
-                task_version > network.version
-            })?;
+        let (batch, current_batch) = self.create_next_batch_unprioritized(
+            rtxn,
+            enqueued,
+            current_batch,
+            skip_task_ahead_of_network(&network),
+        )?;
         Ok(batch.map(|batch| (batch, current_batch)))
+    }
+
+    /// Create up to `max_batches` index batches that can be processed at the same time as
+    /// `first_batch`, each on a different index.
+    ///
+    /// Nothing is returned unless `first_batch` is an index operation (documents or settings).
+    /// The enqueued tasks are scanned in order, and the scan stops at the first task that is not
+    /// an index operation on a single index: no task may overtake it. A task whose index already
+    /// has a batch, or whose index has an earlier task left out of the batches, is left for a
+    /// later tick and blocks the later tasks of its index.
+    ///
+    /// The batches get the ids following `first_batch_uid`.
+    #[tracing::instrument(level = "trace", skip_all, target = "indexing::scheduler")]
+    pub(crate) fn create_concurrent_index_batches(
+        &self,
+        rtxn: &RoTxn,
+        first_batch: &Batch,
+        first_batch_uid: u32,
+        max_batches: usize,
+    ) -> Result<Vec<(Batch, ProcessingBatch)>> {
+        let mut batches = Vec::new();
+        if max_batches == 0 {
+            return Ok(batches);
+        }
+        let Batch::IndexOperation { op, .. } = first_batch else {
+            return Ok(batches);
+        };
+
+        let mut taken = first_batch.ids();
+        let mut blocked_indexes: HashSet<String> = HashSet::new();
+        blocked_indexes.insert(op.index_uid().to_owned());
+
+        let all_enqueued = self.queue.tasks.get_status(rtxn, Status::Enqueued)?;
+        let network = self.network();
+        let mut skip_if = skip_task_ahead_of_network(&network);
+
+        // The tasks that can be batched now: those enqueued before the first barrier.
+        let mut candidates = &all_enqueued - &taken;
+        let mut barrier = None;
+        for task_id in candidates.iter() {
+            let task = self.queue.tasks.get_task(rtxn, task_id)?.ok_or_else(|| {
+                Error::CorruptedTaskQueue {
+                    file: file!(),
+                    message: format!(
+                        "Task content not found for uid `{task_id}` when creating concurrent batches"
+                    ),
+                }
+            })?;
+            if !is_single_index_operation(&task) {
+                barrier = Some(task_id);
+                break;
+            }
+        }
+        if let Some(barrier) = barrier {
+            candidates.remove_range(barrier..);
+        }
+
+        for task_id in candidates.clone().iter() {
+            if batches.len() >= max_batches {
+                break;
+            }
+            if taken.contains(task_id) {
+                continue;
+            }
+            let task = self.queue.tasks.get_task(rtxn, task_id)?.ok_or_else(|| {
+                Error::CorruptedTaskQueue {
+                    file: file!(),
+                    message: format!(
+                        "Task content not found for uid `{task_id}` when creating concurrent batches"
+                    ),
+                }
+            })?;
+            let Some(&index_name) = task.indexes().first() else { break };
+            if blocked_indexes.contains(index_name) {
+                continue;
+            }
+            blocked_indexes.insert(index_name.to_owned());
+            if skip_if(&task) {
+                continue;
+            }
+
+            let batch_uid = first_batch_uid + 1 + batches.len() as u32;
+            let enqueued = &candidates - &taken;
+            let (batch, current_batch) = self.create_next_batch_for_index(
+                rtxn,
+                index_name,
+                &enqueued,
+                all_enqueued.len(),
+                ProcessingBatch::new(batch_uid),
+                &mut skip_if,
+            )?;
+            // Another kind of batch cannot run concurrently: it is left for a later tick.
+            if let Some(batch @ Batch::IndexOperation { .. }) = batch {
+                taken |= batch.ids();
+                batches.push((batch, current_batch));
+            }
+        }
+
+        Ok(batches)
     }
 
     fn create_next_batch_unprioritized<F>(
@@ -755,6 +848,30 @@ impl IndexScheduler {
             };
         };
 
+        let index_name = index_name.to_owned();
+        self.create_next_batch_for_index(
+            rtxn,
+            &index_name,
+            enqueued,
+            count_total_enqueued,
+            current_batch,
+            skip_if,
+        )
+    }
+
+    /// Batch the enqueued tasks of one index, starting from the first one.
+    fn create_next_batch_for_index<F>(
+        &self,
+        rtxn: &RoTxn,
+        index_name: &str,
+        enqueued: &RoaringBitmap,
+        count_total_enqueued: u64,
+        mut current_batch: ProcessingBatch,
+        mut skip_if: F,
+    ) -> Result<(Option<Batch>, ProcessingBatch)>
+    where
+        F: FnMut(&Task) -> bool,
+    {
         let index_uid = AnyIndex::new(index_name);
 
         let index_already_exists = self.index_mapper.exists(rtxn, index_uid)?;
@@ -989,4 +1106,32 @@ impl IndexScheduler {
             }
         }
     }
+}
+
+/// Whether the task is skipped because it belongs to a network version that is not applied yet.
+fn skip_task_ahead_of_network(network: &Network) -> impl FnMut(&Task) -> bool + '_ {
+    |task| {
+        // We want to execute all tasks, except those that have a version strictly higher than the network version
+        let Some(task_version) =
+            task.network.as_ref().map(|tastk_network| tastk_network.network_version())
+        else {
+            // do not skip tasks that have no network version, otherwise we will never execute them
+            return false;
+        };
+
+        // skip tasks with a version strictly higher than the network version
+        task_version > network.version
+    }
+}
+
+/// Whether the task is a document or settings operation on one index, the kind of task whose
+/// batch can be processed at the same time as batches on other indexes.
+fn is_single_index_operation(task: &Task) -> bool {
+    matches!(
+        task.kind.as_kind(),
+        Kind::DocumentAdditionOrUpdate
+            | Kind::DocumentEdition
+            | Kind::DocumentDeletion
+            | Kind::SettingsUpdate
+    ) && task.indexes().len() == 1
 }

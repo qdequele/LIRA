@@ -83,7 +83,9 @@ pub struct IndexMapper {
 
     /// A few types of long running batches of tasks that act on a single index set this field
     /// so that a handle to the index is available from other threads (search) in an optimized manner.
-    currently_updating_index: Arc<RwLock<Option<(String, Index)>>>,
+    ///
+    /// Holds one entry per index when batches on several indexes are processed at the same time.
+    currently_updating_index: Arc<RwLock<Vec<(String, Index)>>>,
 }
 
 /// Whether the index is available for use or is forbidden to be inserted back in the index map
@@ -417,12 +419,14 @@ impl IndexMapper {
     /// Return an index, may open it if it wasn't already opened.
     pub fn index<'a>(&self, rtxn: &impl TxnRead, name: impl IndexUid<'a>) -> Result<Index> {
         let name = name.uid();
-        if let Some((current_name, current_index)) =
-            self.currently_updating_index.read().unwrap().as_ref()
+        if let Some((_, current_index)) = self
+            .currently_updating_index
+            .read()
+            .unwrap()
+            .iter()
+            .find(|(current_name, _)| current_name == name)
         {
-            if current_name == name {
-                return Ok(current_index.clone());
-            }
+            return Ok(current_index.clone());
         }
 
         let uuid = self
@@ -531,7 +535,7 @@ impl IndexMapper {
     ) -> Result<RollbackOutcome> {
         let name = name.uid();
         // remove any currently updating index to make sure that we aren't keeping a reference to the index somewhere
-        drop(self.currently_updating_index.write().unwrap().take());
+        drop(std::mem::take(&mut *self.currently_updating_index.write().unwrap()));
 
         let uuid = self
             .index_mapping
@@ -692,8 +696,19 @@ impl IndexMapper {
         self.index_base_map_size
     }
 
+    /// Makes the handle of an index that a batch is updating available to other threads.
+    ///
+    /// `Some` adds the index, replacing the handle stored for the same name; `None` forgets every
+    /// index, which is what is done once all processing batches are finished.
     pub fn set_currently_updating_index(&self, index: Option<(String, Index)>) {
-        *self.currently_updating_index.write().unwrap() = index;
+        let mut current = self.currently_updating_index.write().unwrap();
+        match index {
+            Some((name, index)) => {
+                current.retain(|(current_name, _)| *current_name != name);
+                current.push((name, index));
+            }
+            None => current.clear(),
+        }
     }
 }
 

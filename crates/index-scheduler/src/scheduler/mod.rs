@@ -16,6 +16,8 @@ mod process_upgrade;
 #[cfg(test)]
 mod test;
 #[cfg(test)]
+mod test_concurrent;
+#[cfg(test)]
 mod test_document_addition;
 #[cfg(test)]
 mod test_embedders;
@@ -23,13 +25,16 @@ mod test_embedders;
 mod test_failure;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::Arc;
 
+use create_batch::Batch;
 use meilisearch_types::error::ResponseError;
 use meilisearch_types::index_uid::AnyIndex;
+use meilisearch_types::milli::progress::Progress;
 use meilisearch_types::milli::update::S3SnapshotOptions;
 use meilisearch_types::milli::{self, MustStopProcessing};
-use meilisearch_types::tasks::Status;
+use meilisearch_types::tasks::{Status, Task};
 use meilisearch_types::zerodb_typed::Env;
 use process_batch::ProcessBatchInfo;
 use rayon::current_num_threads;
@@ -37,6 +42,7 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use roaring::RoaringBitmap;
 
 use crate::processing::{AtomicTaskStep, BatchProgress};
+use crate::utils::ProcessingBatch;
 use crate::{Error, IndexScheduler, IndexSchedulerOptions, Result, TickOutcome};
 
 pub struct Scheduler {
@@ -57,6 +63,13 @@ pub struct Scheduler {
 
     /// The maximum size, in bytes, of tasks in a batch.
     pub(crate) batched_tasks_size_limit: u64,
+
+    /// The maximum number of index batches, each on its own index, processed at the same time.
+    pub(crate) max_concurrent_index_batches: usize,
+
+    /// The number of batches processing in the current tick. Index batches divide the indexing
+    /// memory by this number.
+    pub(crate) running_batches: Arc<AtomicUsize>,
 
     /// The path used to create the dumps.
     pub(crate) dumps_path: PathBuf,
@@ -91,6 +104,8 @@ impl Scheduler {
             autobatching_enabled: self.autobatching_enabled,
             max_number_of_batched_tasks: self.max_number_of_batched_tasks,
             batched_tasks_size_limit: self.batched_tasks_size_limit,
+            max_concurrent_index_batches: self.max_concurrent_index_batches,
+            running_batches: self.running_batches.clone(),
             dumps_path: self.dumps_path.clone(),
             snapshots_path: self.snapshots_path.clone(),
             auth_env: self.auth_env.clone(),
@@ -122,6 +137,7 @@ impl Scheduler {
             max_number_of_tasks: _,
             max_number_of_batched_tasks,
             batched_tasks_size_limit,
+            max_concurrent_index_batches,
             export_default_payload_size_bytes: _,
             instance_features: _,
             embedding_cache_cap,
@@ -141,6 +157,8 @@ impl Scheduler {
             autobatching_enabled: *autobatching_enabled,
             max_number_of_batched_tasks: *max_number_of_batched_tasks,
             batched_tasks_size_limit: *batched_tasks_size_limit,
+            max_concurrent_index_batches: (*max_concurrent_index_batches).max(1),
+            running_batches: Arc::new(AtomicUsize::new(1)),
             dumps_path: dumps_path.clone(),
             snapshots_path: snapshots_path.clone(),
             auth_env,
@@ -152,17 +170,49 @@ impl Scheduler {
     }
 }
 
+/// A batch of the current tick, with what is needed to write its result.
+struct TickBatch {
+    batch: Option<Batch>,
+    processing_batch: ProcessingBatch,
+    ids: RoaringBitmap,
+    index_uid: Option<String>,
+    progress: Progress,
+}
+
+/// What happened to a batch once its result was handled.
+enum BatchOutcome {
+    /// The result was written to the task queue, or the batch is resumed on the next tick.
+    Written { stop_scheduler_forever: bool },
+    /// The batch was aborted or its index resized: its tasks are processed again on the next tick.
+    Retry,
+}
+
 impl IndexScheduler {
+    /// The grenad parameters of an index batch: the indexing memory is divided between the
+    /// batches processing at the same time.
+    pub(crate) fn batch_grenad_parameters(
+        &self,
+        indexer_config: &milli::update::IndexerConfig,
+    ) -> milli::update::GrenadParameters {
+        let mut parameters = indexer_config.grenad_parameters();
+        let running_batches = self.scheduler.running_batches.load(Ordering::Relaxed).max(1);
+        if running_batches > 1 {
+            parameters.max_memory = parameters.max_memory.map(|memory| memory / running_batches);
+        }
+        parameters
+    }
+
     /// Perform one iteration of the run loop.
     ///
     /// 1. See if we need to cleanup the task queue
-    /// 2. Find the next batch of tasks to be processed.
+    /// 2. Find the next batch of tasks to be processed, and, when it is an index batch and
+    ///    `--experimental-max-concurrent-index-batches` allows it, batches on other indexes.
     /// 3. Update the information of these tasks following the start of their processing.
     /// 4. Update the in-memory list of processed tasks accordingly.
-    /// 5. Process the batch:
+    /// 5. Process the batches, each on its own thread:
     ///    - perform the actions of each batched task
     ///    - update the information of each batched task following the end
-    ///      of their processing.
+    ///      of their processing, one batch after the other.
     /// 6. Reset the in-memory list of processed tasks.
     ///
     /// Returns the number of processed tasks.
@@ -180,7 +230,7 @@ impl IndexScheduler {
         wtxn.commit()?;
 
         let rtxn = self.env.read_txn().map_err(Error::StoreTransaction)?;
-        let (batch, mut processing_batch) = match self
+        let (batch, processing_batch) = match self
             .create_next_batch(&rtxn, &previous_processing_batch.processing)
             .map_err(|e| Error::CreateBatch(Box::new(e)))?
         {
@@ -190,78 +240,165 @@ impl IndexScheduler {
                 return Ok(TickOutcome::WaitForSignal);
             }
         };
-        let index_uid = batch.index_uid().map(ToOwned::to_owned);
-        drop(rtxn);
 
-        // 1. store the starting date with the bitmap of processing tasks.
-        let mut ids = batch.ids();
-        let processed_tasks = ids.len();
+        let mut batches = vec![(batch, processing_batch)];
+        if self.scheduler.max_concurrent_index_batches > 1 {
+            let (first_batch, first_processing_batch) = &batches[0];
+            match self.create_concurrent_index_batches(
+                &rtxn,
+                first_batch,
+                first_processing_batch.uid,
+                self.scheduler.max_concurrent_index_batches - 1,
+            ) {
+                Ok(concurrent) => batches.extend(concurrent),
+                Err(error) => tracing::warn!(
+                    error = &error as &dyn std::error::Error,
+                    "Could not create concurrent index batches, processing one batch"
+                ),
+            }
+        }
+        drop(rtxn);
 
         // We reset the must_stop flag to be sure that we don't stop processing tasks
         self.scheduler.must_stop_processing.reset();
-        let progress = self
-            .processing_tasks
-            .write()
-            .unwrap()
-            // We can clone the processing batch here because we don't want its modification to affect the view of the processing batches
-            .start_processing(processing_batch.clone(), ids.clone());
+
+        // 1. store the starting date with the bitmap of processing tasks.
+        let mut tick_batches = Vec::with_capacity(batches.len());
+        let mut all_ids = RoaringBitmap::new();
+        {
+            let mut processing_tasks = self.processing_tasks.write().unwrap();
+            for (i, (batch, processing_batch)) in batches.into_iter().enumerate() {
+                let ids = batch.ids();
+                all_ids |= &ids;
+                // We can clone the processing batch here because we don't want its modification to affect the view of the processing batches
+                let progress = if i == 0 {
+                    processing_tasks.start_processing(processing_batch.clone(), ids.clone())
+                } else {
+                    processing_tasks
+                        .start_processing_concurrent(processing_batch.clone(), ids.clone())
+                };
+                tick_batches.push(TickBatch {
+                    index_uid: batch.index_uid().map(ToOwned::to_owned),
+                    batch: Some(batch),
+                    processing_batch,
+                    ids,
+                    progress,
+                });
+            }
+        }
+        let processed_tasks = all_ids.len();
+        if tick_batches.len() > 1 {
+            tracing::info!(
+                batches = tick_batches.len(),
+                indexes = ?tick_batches.iter().map(|b| b.index_uid.as_deref()).collect::<Vec<_>>(),
+                "Processing index batches concurrently"
+            );
+        }
 
         #[cfg(test)]
         self.breakpoint(crate::test_utils::Breakpoint::BatchCreated);
 
-        self.scheduler.waker.send(ModifiedTasks::Some { ids: ids.clone() }).unwrap();
+        self.scheduler.waker.send(ModifiedTasks::Some { ids: all_ids }).unwrap();
 
-        // 2. Process the tasks
-        let res = {
-            let cloned_index_scheduler = self.private_clone();
-            let processing_batch = &mut processing_batch;
-            let progress = progress.clone();
-            std::thread::scope(|s| {
-                let p = progress.clone();
-                let handle = std::thread::Builder::new()
-                    .name(String::from("batch-operation"))
-                    .spawn_scoped(s, move || {
-                        cloned_index_scheduler.process_batch(
-                            batch,
-                            processing_batch,
-                            p,
-                            &self.network(),
-                        )
-                    })
-                    .unwrap();
+        // 2. Process the tasks, each batch on its own thread with its own index write transaction
+        self.scheduler.running_batches.store(tick_batches.len(), Ordering::Relaxed);
+        let network = self.network();
+        let results: Vec<_> = std::thread::scope(|s| {
+            let handles: Vec<_> = tick_batches
+                .iter_mut()
+                .enumerate()
+                .map(|(i, tick_batch)| {
+                    let cloned_index_scheduler = self.private_clone();
+                    let batch = tick_batch.batch.take().expect("a batch is processed once");
+                    let processing_batch = &mut tick_batch.processing_batch;
+                    let progress = tick_batch.progress.clone();
+                    let network = &network;
+                    let name = if i == 0 {
+                        String::from("batch-operation")
+                    } else {
+                        format!("batch-operation-{i}")
+                    };
+                    std::thread::Builder::new()
+                        .name(name)
+                        .spawn_scoped(s, move || {
+                            cloned_index_scheduler.process_batch(
+                                batch,
+                                processing_batch,
+                                progress,
+                                network,
+                            )
+                        })
+                        .unwrap()
+                })
+                .collect();
+            handles.into_iter().map(|handle| handle.join()).collect()
+        });
+        self.scheduler.running_batches.store(1, Ordering::Relaxed);
 
-                match handle.join() {
-                    Ok(ret) => {
-                        if ret.is_err() {
-                            if let Ok(progress_view) =
-                                serde_json::to_string(&progress.as_progress_view())
-                            {
-                                tracing::warn!("Batch failed while doing: {progress_view}")
-                            }
-                        }
-                        ret
-                    }
-                    Err(panic) => {
+        // Reset the currently updating indexes to relinquish the index handles
+        self.index_mapper.set_currently_updating_index(None);
+
+        // 3. Write the results to the task queue, one batch after the other
+        let mut retry = false;
+        let mut stop_scheduler_forever = false;
+        for (tick_batch, result) in tick_batches.into_iter().zip(results) {
+            let res = match result {
+                Ok(ret) => {
+                    if ret.is_err() {
                         if let Ok(progress_view) =
-                            serde_json::to_string(&progress.as_progress_view())
+                            serde_json::to_string(&tick_batch.progress.as_progress_view())
                         {
                             tracing::warn!("Batch failed while doing: {progress_view}")
                         }
-                        let msg = match panic.downcast_ref::<&'static str>() {
-                            Some(s) => *s,
-                            None => match panic.downcast_ref::<String>() {
-                                Some(s) => &s[..],
-                                None => "Box<dyn Any>",
-                            },
-                        };
-                        Err(Error::ProcessBatchPanicked(msg.to_string()))
                     }
+                    ret
                 }
-            })
-        };
+                Err(panic) => {
+                    if let Ok(progress_view) =
+                        serde_json::to_string(&tick_batch.progress.as_progress_view())
+                    {
+                        tracing::warn!("Batch failed while doing: {progress_view}")
+                    }
+                    let msg = match panic.downcast_ref::<&'static str>() {
+                        Some(s) => *s,
+                        None => match panic.downcast_ref::<String>() {
+                            Some(s) => &s[..],
+                            None => "Box<dyn Any>",
+                        },
+                    };
+                    Err(Error::ProcessBatchPanicked(msg.to_string()))
+                }
+            };
 
-        // Reset the currently updating index to relinquish the index handle
-        self.index_mapper.set_currently_updating_index(None);
+            match self.write_batch_result(tick_batch, res)? {
+                BatchOutcome::Written { stop_scheduler_forever: stop } => {
+                    stop_scheduler_forever |= stop
+                }
+                BatchOutcome::Retry => retry = true,
+            }
+        }
+
+        if retry {
+            // A batch that is aborted or resized is processed again on the next tick.
+            return Ok(TickOutcome::TickAgain(0));
+        }
+
+        #[cfg(test)]
+        self.breakpoint(crate::test_utils::Breakpoint::AfterProcessing);
+        if stop_scheduler_forever {
+            Ok(TickOutcome::StopProcessingForever)
+        } else {
+            Ok(TickOutcome::TickAgain(processed_tasks))
+        }
+    }
+
+    /// Write the result of a processed batch to the task queue in its own write transaction.
+    fn write_batch_result(
+        &self,
+        tick_batch: TickBatch,
+        res: Result<(Vec<Task>, ProcessBatchInfo)>,
+    ) -> Result<BatchOutcome> {
+        let TickBatch { batch: _, mut processing_batch, mut ids, index_uid, progress } = tick_batch;
 
         #[cfg(test)]
         self.maybe_fail(crate::test_utils::FailureLocation::AcquiringWtxn)?;
@@ -344,7 +481,7 @@ impl IndexScheduler {
                 // the `started_at` date times and `processings` of the current processing tasks.
                 // This date time is used by the task cancelation to store the right `started_at`
                 // date in the task on disk.
-                return Ok(TickOutcome::TickAgain(0));
+                return Ok(BatchOutcome::Retry);
             }
             // If an index said it was full, we need to:
             // 1. identify which index is full
@@ -364,7 +501,7 @@ impl IndexScheduler {
 
                 tracing::info!("The max database size was reached. Resizing the index.");
 
-                return Ok(TickOutcome::TickAgain(0));
+                return Ok(BatchOutcome::Retry);
             }
             // In case of a failure we must get back and patch all the tasks with the error.
             Err(err) => {
@@ -443,6 +580,7 @@ impl IndexScheduler {
 
         tracing::debug!("call trace: {:?}", progress.accumulated_durations());
 
+        let batch_uid = processing_batch.uid;
         if batch_made_progress {
             self.queue.write_batch(&mut wtxn, processing_batch, &ids)?;
         }
@@ -457,7 +595,7 @@ impl IndexScheduler {
         if batch_made_progress {
             // We should stop processing AFTER everything is processed and written to disk otherwise, a batch (which only lives in RAM) may appear in the processing task
             // and then become « not found » for some time until the commit everything is written and the final commit is made.
-            self.processing_tasks.write().unwrap().stop_processing();
+            self.processing_tasks.write().unwrap().finish_batch(batch_uid);
 
             // Once the tasks are committed, we should delete all the update files associated ASAP to avoid leaking files in case of a restart
             tracing::debug!("Deleting the update files");
@@ -491,13 +629,7 @@ impl IndexScheduler {
             self.notify_webhooks(ids);
         }
 
-        #[cfg(test)]
-        self.breakpoint(crate::test_utils::Breakpoint::AfterProcessing);
-        if stop_scheduler_forever {
-            Ok(TickOutcome::StopProcessingForever)
-        } else {
-            Ok(TickOutcome::TickAgain(processed_tasks))
-        }
+        Ok(BatchOutcome::Written { stop_scheduler_forever })
     }
 }
 

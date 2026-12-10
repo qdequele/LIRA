@@ -163,6 +163,9 @@ pub struct IndexSchedulerOptions {
     /// If the autobatcher is allowed to automatically batch tasks
     /// it will only batch this defined maximum size (in bytes) of tasks at once.
     pub batched_tasks_size_limit: u64,
+    /// The maximum number of index batches (document and settings operations), each on a
+    /// different index, that are processed at the same time. 1 processes one batch at a time.
+    pub max_concurrent_index_batches: usize,
     /// The maximum size of the default payload for exporting documents, in bytes
     pub export_default_payload_size_bytes: Byte,
     /// The experimental features enabled for this instance.
@@ -242,6 +245,10 @@ pub struct IndexScheduler {
     #[cfg(test)]
     run_loop_iteration: Arc<RwLock<usize>>,
 
+    /// Makes the two messages of a breakpoint consecutive when batches run on several threads.
+    #[cfg(test)]
+    breakpoint_lock: Arc<std::sync::Mutex<()>>,
+
     /// The tokio runtime used for asynchronous tasks.
     runtime: Option<tokio::runtime::Handle>,
 
@@ -277,6 +284,8 @@ impl IndexScheduler {
             planned_failures: self.planned_failures.clone(),
             #[cfg(test)]
             run_loop_iteration: self.run_loop_iteration.clone(),
+            #[cfg(test)]
+            breakpoint_lock: self.breakpoint_lock.clone(),
             features: self.features.clone(),
             chat_settings: self.chat_settings,
             runtime: self.runtime.clone(),
@@ -329,6 +338,8 @@ impl IndexScheduler {
                 planned_failures: _,
             #[cfg(test)]
                 run_loop_iteration: _,
+            #[cfg(test)]
+                breakpoint_lock: _,
         } = self;
 
         // The main (unnamed) database's stats.
@@ -499,6 +510,8 @@ impl IndexScheduler {
             planned_failures: Default::default(),
             #[cfg(test)]
             run_loop_iteration: Arc::new(RwLock::new(0)),
+            #[cfg(test)]
+            breakpoint_lock: Default::default(),
             features,
             chat_settings,
             runtime,

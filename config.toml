@@ -144,3 +144,7 @@ experimental_reduce_indexing_memory_usage = false
 
 # Experimentally reduces the maximum number of tasks that will be processed at once, see: <https://github.com/orgs/meilisearch/discussions/713>
 # experimental_max_number_of_batched_tasks = 100
+
+# Experimentally processes batches of document and settings operations on different indexes at the same time.
+# They share the indexing threads and split `max_indexing_memory` between them. 1 processes one batch at a time.
+# experimental_max_concurrent_index_batches = 2

@@ -34,6 +34,7 @@ pub fn snapshot_index_scheduler(scheduler: &IndexScheduler) -> String {
         test_breakpoint_sdr: _,
         planned_failures: _,
         run_loop_iteration: _,
+        breakpoint_lock: _,
         embedders: _,
         chat_settings: _,
         runtime: _,
@@ -63,6 +64,12 @@ pub fn snapshot_index_scheduler(scheduler: &IndexScheduler) -> String {
     if let Some(ref batch) = processing.batch {
         snap.push('\n');
         snap.push_str(&snapshot_batch(&batch.to_batch()));
+    }
+    for concurrent in &processing.concurrent {
+        snap.push_str(&format!("\n### Concurrent processing batch {}:\n", concurrent.batch.uid));
+        snap.push_str(&snapshot_bitmap(&concurrent.tasks));
+        snap.push('\n');
+        snap.push_str(&snapshot_batch(&concurrent.batch.to_batch()));
     }
     snap.push_str("\n----------------------------------------------------------------------\n");
 

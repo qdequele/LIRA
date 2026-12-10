@@ -772,7 +772,7 @@ Option 0 ran only on the coarse ladder, whose next step after these values was a
 
 ## 13. Spilled extraction caches are sorted and written in parallel (experimental)
 
-Status: the parallel freeze was merged on 2026-12-10 ([#48](https://github.com/qdequele/LIRA/pull/48)); the launch option is not merged yet ([#50](https://github.com/qdequele/LIRA/pull/50)).
+Status: the parallel freeze was merged on 2026-12-10 ([#48](https://github.com/qdequele/LIRA/pull/48)); the launch option was merged on 2026-12-10 ([#50](https://github.com/qdequele/LIRA/pull/50)). Off by default.
 
 ### What
 
@@ -823,7 +823,7 @@ Hackernews (1,000,000 documents in ten files of 100,000, 460 MB), every field se
 
 ## 14. Word pairs computed on word numbers, behind `--experimental-word-pair-ids`
 
-Status: not merged yet. Off by default.
+Status: merged on 2026-12-10 ([#53](https://github.com/qdequele/LIRA/pull/53)). Off by default.
 
 ### What
 
@@ -859,6 +859,8 @@ Measured on 2026-12-10 on a MacBook (12 cores, 32 GiB) that was also running oth
 - Document updates and deletions were tested for equality only; their speed was not measured.
 
 ## 15. Word and facet docids reach the database in key order
+
+Status: merged on 2026-12-10 ([#52](https://github.com/qdequele/LIRA/pull/52)). Behind `--experimental-ordered-index-writes`, off by default.
 
 ### What
 
@@ -899,3 +901,42 @@ Measured on 2026-12-10 on a MacBook (Apple silicon, 12 cores, other work running
 - Each merge starts one thread per bucket, so as many threads as rayon has, next to the rayon pool. Not measured on a machine with more cores yet: a 32-core server would run 32 merge threads and one sequencing thread, whose throughput could become the limit.
 - Replacing the lock taken by `flume`'s `len` on every frame with an atomic flag was tried and dropped: no measurable change (indexing 10.76 s against 10.90 s, minimum of three runs), likely because each merge now sends its frames from one thread.
 - Not measured yet: hackernews, a server with many cores, document deletions.
+
+## 16. Index batches on different indexes at the same time (experimental)
+
+Status: merged on 2026-12-10 ([#51](https://github.com/qdequele/LIRA/pull/51)). Behind `--experimental-max-concurrent-index-batches`, off by default.
+
+### What
+
+- A new launch option, `--experimental-max-concurrent-index-batches <N>` (environment variable `MEILI_EXPERIMENTAL_MAX_CONCURRENT_INDEX_BATCHES`, configuration key `experimental_max_concurrent_index_batches`). It defaults to 1, which keeps the upstream behavior: one batch at a time.
+- With N > 1, when the scheduler builds a batch of document or settings operations on one index, it adds up to N - 1 more such batches, each on a different index. Every other kind of batch runs alone. A task never overtakes an earlier task that is not a single-index document or settings operation, nor an earlier task on its own index.
+- Each batch runs on its own thread with its own write transaction on its index. The batches share the indexing thread pool and split `--max-indexing-memory` between them. Their results are written to the task queue one after the other, once all of them have finished. A batch that fails or panics marks only its own tasks as failed.
+- `GET /batches` and `GET /tasks` show every running batch, each with its own progress. A task cancelation stops every running batch, and the batches that were not canceled are retried.
+- Only `crates/index-scheduler` and the option plumbing in `crates/meilisearch` change. The task queue format does not change.
+
+### Why
+
+The scheduler runs one batch at a time. When several indexes receive documents at once, each waits for the others, and the indexing threads sit idle during the serial steps of a batch (the database writer, the merges).
+
+### Result
+
+Measured on 2026-12-09 on a 12-core Apple M6 Mac (32 GiB) that was running other work (load average 6 to 19). Release build of commit `fa60bc8`, default settings, empty database. Method: an index receives the first 40,000 TREC-COVID documents so that the scheduler is busy, then TREC-COVID from IRBench (171,331 documents, 218 MB) is sent to two other indexes at the same time. The time is from the start of the first of the two batches to the end of the last. N=1 and N=2 runs were alternated.
+
+| | N=1 | N=2 | Change | Runs each |
+|---|---|---|---|---|
+| Default indexing threads (6) | 28.7, 30.8, 31.2, 32.5 s (median 31.0 s) | 23.9, 24.8, 27.1, 32.5 s (median 26.0 s) | -16% | 4 |
+| 12 indexing threads | 34.1 s | 22.8 s | -33% | 1 |
+
+- With N=2 the two batches start together; each takes 24 to 33 s, against 14 to 18 s alone. "extracting words" goes from 6.5 to 9 s alone to 6.5 to 13 s together, and "merging word proximity" from 2.3 to 3.3 s to 2.9 to 5.4 s.
+- Peak resident memory, sampled every 0.2 s: 3.6 to 4.1 GiB with N=1, 3.3 to 4.9 GiB with N=2; 5.0 and 5.1 GiB with 12 threads.
+- Both indexes hold 171,331 documents in every run, and the top 10 hits of 6 queries are the same on both indexes and in all runs.
+- index-scheduler: 7 new tests (two indexes together, the default of one batch per tick, a barrier task, an earlier task on the same index, a failing and a panicking batch, cancelation); the existing snapshots do not change.
+
+### Limits
+
+- A tick waits for its slowest batch: no new batch starts when one finishes early. The `finishedAt` of every batch of a tick is the end of the tick.
+- A cancelation stops every running batch, not only the one that holds the canceled tasks.
+- Settings batches that reindex do not split the memory budget. Each batch keeps its own floor of 50 MiB of writer buffer per thread, so two batches use twice that floor.
+- The ordering rule is stricter than needed: any earlier task that is not a single-index document or settings operation stops the search for more batches.
+- An index evicted from the index cache while a concurrent batch uses it was not tested.
+- One loaded laptop: runs vary by up to 9 s. Not measured on a server, with more than two indexes, or with N > 2.

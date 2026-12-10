@@ -73,6 +73,8 @@ const MEILI_EXPERIMENTAL_MAX_NUMBER_OF_BATCHED_TASKS: &str =
     "MEILI_EXPERIMENTAL_MAX_NUMBER_OF_BATCHED_TASKS";
 const MEILI_EXPERIMENTAL_LIMIT_BATCHED_TASKS_TOTAL_SIZE: &str =
     "MEILI_EXPERIMENTAL_LIMIT_BATCHED_TASKS_TOTAL_SIZE";
+const MEILI_EXPERIMENTAL_MAX_CONCURRENT_INDEX_BATCHES: &str =
+    "MEILI_EXPERIMENTAL_MAX_CONCURRENT_INDEX_BATCHES";
 const MEILI_EXPERIMENTAL_EMBEDDING_CACHE_ENTRIES: &str =
     "MEILI_EXPERIMENTAL_EMBEDDING_CACHE_ENTRIES";
 const MEILI_EXPERIMENTAL_PERSONALIZATION_API_KEY: &str =
@@ -508,6 +510,14 @@ pub struct Opt {
     #[serde(default)]
     pub experimental_limit_batched_tasks_total_size: Option<Byte>,
 
+    /// Experimentally processes batches of document and settings operations on different
+    /// indexes at the same time. The value is the maximum number of such batches that run
+    /// together; they share the indexing threads and split `--max-indexing-memory` between them.
+    /// Defaults to 1: one batch at a time.
+    #[clap(long, env = MEILI_EXPERIMENTAL_MAX_CONCURRENT_INDEX_BATCHES, default_value_t = default_max_concurrent_index_batches())]
+    #[serde(default = "default_max_concurrent_index_batches")]
+    pub experimental_max_concurrent_index_batches: NonZeroUsize,
+
     /// Enables experimental caching of search query embeddings. The value represents the maximal number of entries in the cache of each
     /// distinct embedder.
     ///
@@ -638,6 +648,7 @@ impl Opt {
             experimental_reduce_indexing_memory_usage,
             experimental_max_number_of_batched_tasks,
             experimental_limit_batched_tasks_total_size,
+            experimental_max_concurrent_index_batches,
             experimental_embedding_cache_entries,
             experimental_personalization_api_key,
             experimental_allowed_ip_networks,
@@ -741,6 +752,10 @@ impl Opt {
                 limit.to_string(),
             );
         }
+        export_to_env_if_not_present(
+            MEILI_EXPERIMENTAL_MAX_CONCURRENT_INDEX_BATCHES,
+            experimental_max_concurrent_index_batches.to_string(),
+        );
         export_to_env_if_not_present(
             MEILI_EXPERIMENTAL_EMBEDDING_CACHE_ENTRIES,
             experimental_embedding_cache_entries.to_string(),
@@ -1353,6 +1368,10 @@ fn default_http_payload_size_limit() -> Byte {
 
 fn default_limit_batched_tasks() -> usize {
     usize::MAX
+}
+
+fn default_max_concurrent_index_batches() -> NonZeroUsize {
+    NonZeroUsize::MIN
 }
 
 fn default_embedding_cache_entries() -> usize {

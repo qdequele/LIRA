@@ -207,6 +207,7 @@ struct Infos {
     experimental_reduce_indexing_memory_usage: bool,
     experimental_max_number_of_batched_tasks: usize,
     experimental_limit_batched_tasks_total_size: Option<u64>,
+    experimental_max_concurrent_index_batches: usize,
     experimental_network: bool,
     experimental_multimodal: bool,
     experimental_chat_completions: bool,
@@ -274,6 +275,7 @@ impl Infos {
             experimental_reduce_indexing_memory_usage,
             experimental_max_number_of_batched_tasks,
             experimental_limit_batched_tasks_total_size,
+            experimental_max_concurrent_index_batches,
             experimental_embedding_cache_entries,
             experimental_allowed_ip_networks,
             http_addr,
@@ -388,6 +390,8 @@ impl Infos {
             experimental_max_number_of_batched_tasks,
             experimental_limit_batched_tasks_total_size:
                 experimental_limit_batched_tasks_total_size.map(|size| size.as_u64()),
+            experimental_max_concurrent_index_batches: experimental_max_concurrent_index_batches
+                .get(),
             task_queue_webhook: task_webhook_url.is_some(),
             task_webhook_authorization_header: task_webhook_authorization_header.is_some(),
             log_level: log_level.to_string(),
