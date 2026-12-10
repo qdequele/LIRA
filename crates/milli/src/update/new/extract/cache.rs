@@ -22,27 +22,19 @@
 //! t2       -> [t1c2, t2c2, t3c2]
 //! t3       -> [t1c3, t2c3, t3c3]
 //!
-//! When we encountered a miss in the other caches we must still try
-//! to find it in the spilled entries. This is the reason why we use
-//! a grenad sorter/reader so that we can seek "efficiently" for a key.
-//!
 //! ## More Detailled Algorithm
 //!
 //! Each sub-cache has an in-memory HashMap and some spilled
-//! lexicographically ordered entries on disk (grenad). We first iterate
-//! over the spilled entries of all the caches at once by using a merge
-//! join algorithm. This algorithm will merge the entries by using its
-//! merge function.
+//! lexicographically ordered entries on disk (grenad). A bucket is
+//! merged into a single stream in ascending key order, so that the
+//! database receives its keys in order and can append them.
 //!
-//! Everytime a merged entry is emited by the merge join algorithm we also
-//! fetch the value from the other in-memory caches (HashMaps) to finish
-//! the merge. Everytime we retrieve an entry from the in-memory caches
-//! we mark them with a tombstone for later.
-//!
-//! Once we are done with the spilled entries we iterate over the in-memory
-//! HashMaps. We iterate over the first one, retrieve the content from the
-//! other onces and mark them with a tombstone again. We also make sure
-//! to ignore the dead (tombstoned) ones.
+//! The spilled entries of every source are merged with a heap. The
+//! keys of the HashMaps are not sorted all at once: they are split into
+//! ranges of key values, chosen from a sample of the keys, and the keys
+//! of one range of every map are sorted and pushed into the same heap
+//! before that range is emitted. Equal keys from different sources are
+//! merged together before being handed to the caller.
 //!
 //! ## Memory Control
 //!
@@ -431,13 +423,7 @@ fn spill_entry_to_sorter(
 pub struct FrozenCache<'a, 'extractor> {
     bucket_id: usize,
     source_id: usize,
-    cache: FrozenMap<
-        'a,
-        'extractor,
-        &'extractor [u8],
-        DelAddBbbul<'extractor, BitPacker4x>,
-        FxBuildHasher,
-    >,
+    cache: CacheMap<'a, 'extractor>,
     spilled: Vec<grenad::Reader<BufReader<File>>>,
 }
 
@@ -477,7 +463,12 @@ pub fn transpose_and_freeze_caches<'a, 'extractor>(
 }
 
 /// Merges the caches that must be all associated to the same bucket
-/// but make sure to sort the different buckets before performing the merges.
+/// and calls `f` once per key, in ascending key order.
+///
+/// The spilled entries of every source and the in-memory map of every source
+/// are merged together, so the whole bucket comes out as one sorted stream.
+/// The keys of the maps are sorted range by range, so that only the keys of
+/// one range of every map are held in sorted vectors at a time.
 ///
 /// # Panics
 ///
@@ -495,7 +486,198 @@ where
         for reader in spilled {
             let mut cursor = reader.into_cursor()?;
             if cursor.move_on_next()?.is_some() {
-                heap.push(Entry { cursor, source_id });
+                heap.push(Entry { source: Source::Spilled(cursor), source_id });
+            }
+        }
+    }
+
+    let upper_bounds = map_key_ranges(&maps);
+    let mut lower_bound: Option<&[u8]> = None;
+    for upper_bound in upper_bounds.iter().map(Some).chain(iter::once(None)) {
+        let in_range = |key: &[u8]| {
+            lower_bound.is_none_or(|lower| key >= lower)
+                && upper_bound.is_none_or(|upper| key < upper.as_slice())
+        };
+        for (map_index, (source_id, map)) in maps.iter().enumerate() {
+            let mut keys: Vec<&[u8]> = map.keys().copied().filter(|key| in_range(key)).collect();
+            if !keys.is_empty() {
+                keys.sort_unstable();
+                let source = Source::Map { keys, position: 0, map_index };
+                heap.push(Entry { source, source_id: *source_id });
+            }
+        }
+
+        // The spilled entries stay in the heap from one range to the next,
+        // the keys of the maps in this range are all consumed by this loop.
+        while let Some(mut first_entry) = heap.pop() {
+            let Some(first_key) = first_entry.source.current_key() else { continue };
+            if !in_range(first_key) {
+                heap.push(first_entry);
+                break;
+            }
+
+            let mut output = DelAddRoaringBitmap::empty();
+            first_entry.source.merge_current_into(&mut output, &mut maps)?;
+            while let Some(mut entry) = heap.peek_mut() {
+                if entry.source.current_key() != Some(first_key) {
+                    break;
+                }
+                entry.source.merge_current_into(&mut output, &mut maps)?;
+                // Move this source forward and let the heap reorganize itself (on drop).
+                if !entry.source.move_on_next()? {
+                    PeekMut::pop(entry);
+                }
+            }
+
+            // We send the merged entry outside.
+            (f)(first_key, output)?;
+
+            // Don't forget to put the first entry back into the heap.
+            if first_entry.source.move_on_next()? {
+                heap.push(first_entry);
+            }
+        }
+
+        lower_bound = upper_bound.map(Vec::as_slice);
+    }
+
+    debug_assert!(heap.is_empty());
+    Ok(())
+}
+
+/// How many keys of the maps of a bucket are sorted at a time, at most, roughly.
+const MAP_KEYS_PER_RANGE: usize = 1 << 17;
+/// How many keys are sampled per range to choose the bounds of the ranges.
+const SAMPLES_PER_RANGE: usize = 32;
+
+/// Splits the keys of the maps into ranges of about [`MAP_KEYS_PER_RANGE`] keys and
+/// returns the exclusive upper bound of every range but the last, which is unbounded.
+///
+/// The bounds are taken from a sample of the keys. The maps iterate in hash order,
+/// so the first keys of every map are a fair sample of all of them.
+fn map_key_ranges(maps: &[(usize, CacheMap<'_, '_>)]) -> Vec<Vec<u8>> {
+    let total: usize = maps.iter().map(|(_, map)| map.len()).sum();
+    let ranges = total.div_ceil(MAP_KEYS_PER_RANGE);
+    if ranges <= 1 {
+        return Vec::new();
+    }
+    let samples_per_map = (ranges * SAMPLES_PER_RANGE).div_ceil(maps.len());
+    let mut samples: Vec<&[u8]> =
+        maps.iter().flat_map(|(_, map)| map.keys().copied().take(samples_per_map)).collect();
+    samples.sort_unstable();
+    samples.dedup();
+    let mut bounds: Vec<Vec<u8>> =
+        (1..ranges).map(|i| samples[i * samples.len() / ranges].to_vec()).collect();
+    bounds.dedup();
+    bounds
+}
+
+type CacheMap<'a, 'extractor> = FrozenMap<
+    'a,
+    'extractor,
+    &'extractor [u8],
+    DelAddBbbul<'extractor, BitPacker4x>,
+    FxBuildHasher,
+>;
+
+/// A sorted input of [`merge_caches_sorted`]: the entries one source spilled
+/// to disk, or the keys of its in-memory map, sorted beforehand.
+enum Source<'extractor> {
+    Spilled(ReaderCursor<BufReader<File>>),
+    Map { keys: Vec<&'extractor [u8]>, position: usize, map_index: usize },
+}
+
+impl<'extractor> Source<'extractor> {
+    fn current_key(&self) -> Option<&[u8]> {
+        match self {
+            Source::Spilled(cursor) => cursor.current().map(|(key, _)| key),
+            Source::Map { keys, position, .. } => keys.get(*position).copied(),
+        }
+    }
+
+    fn merge_current_into(
+        &self,
+        output: &mut DelAddRoaringBitmap,
+        maps: &mut [(usize, CacheMap<'_, 'extractor>)],
+    ) -> Result<()> {
+        match self {
+            Source::Spilled(cursor) => {
+                if let Some((_, value)) = cursor.current() {
+                    let new = DelAddRoaringBitmap::from_bytes(value)?;
+                    *output = mem::take(output).merge(new);
+                }
+            }
+            Source::Map { keys, position, map_index } => {
+                if let Some(bbbul) = maps[*map_index].1.get_mut(keys[*position]) {
+                    output.union_and_clear_bbbul(bbbul);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Moves to the next entry and returns whether there is one.
+    fn move_on_next(&mut self) -> Result<bool> {
+        match self {
+            Source::Spilled(cursor) => Ok(cursor.move_on_next()?.is_some()),
+            Source::Map { keys, position, .. } => {
+                *position += 1;
+                Ok(*position < keys.len())
+            }
+        }
+    }
+}
+
+struct Entry<'extractor> {
+    source: Source<'extractor>,
+    source_id: usize,
+}
+
+impl Ord for Entry<'_> {
+    fn cmp(&self, other: &Entry<'_>) -> Ordering {
+        let skey = self.source.current_key();
+        let okey = other.source.current_key();
+        skey.cmp(&okey).then(self.source_id.cmp(&other.source_id)).reverse()
+    }
+}
+
+impl Eq for Entry<'_> {}
+
+impl PartialEq for Entry<'_> {
+    fn eq(&self, other: &Entry<'_>) -> bool {
+        self.cmp(other) == Ordering::Equal
+    }
+}
+
+impl PartialOrd for Entry<'_> {
+    fn partial_cmp(&self, other: &Entry<'_>) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+/// Merges the caches of one bucket and calls `f` once per key, without a global order.
+///
+/// The spilled entries of every source come first, in ascending key order, and then
+/// the keys left in each in-memory map, sorted map by map. This is the merge used when
+/// ordered index writes are off (see [`crate::update::set_ordered_index_writes`]).
+///
+/// # Panics
+///
+/// - If the bucket IDs in these frozen caches are not exactly the same.
+pub fn merge_caches_by_source<F>(frozen: Vec<FrozenCache>, mut f: F) -> Result<()>
+where
+    F: for<'a> FnMut(&'a [u8], DelAddRoaringBitmap) -> Result<()>,
+{
+    let mut maps = Vec::new();
+    let mut heap = BinaryHeap::new();
+    let mut current_bucket = None;
+    for FrozenCache { source_id, bucket_id, cache, spilled } in frozen {
+        assert_eq!(*current_bucket.get_or_insert(bucket_id), bucket_id);
+        maps.push((source_id, cache));
+        for reader in spilled {
+            let mut cursor = reader.into_cursor()?;
+            if cursor.move_on_next()?.is_some() {
+                heap.push(CursorEntry { cursor, source_id });
             }
         }
     }
@@ -576,29 +758,29 @@ where
     Ok(())
 }
 
-struct Entry<R> {
+struct CursorEntry<R> {
     cursor: ReaderCursor<R>,
     source_id: usize,
 }
 
-impl<R> Ord for Entry<R> {
-    fn cmp(&self, other: &Entry<R>) -> Ordering {
+impl<R> Ord for CursorEntry<R> {
+    fn cmp(&self, other: &CursorEntry<R>) -> Ordering {
         let skey = self.cursor.current().map(|(k, _)| k);
         let okey = other.cursor.current().map(|(k, _)| k);
         skey.cmp(&okey).then(self.source_id.cmp(&other.source_id)).reverse()
     }
 }
 
-impl<R> Eq for Entry<R> {}
+impl<R> Eq for CursorEntry<R> {}
 
-impl<R> PartialEq for Entry<R> {
-    fn eq(&self, other: &Entry<R>) -> bool {
+impl<R> PartialEq for CursorEntry<R> {
+    fn eq(&self, other: &CursorEntry<R>) -> bool {
         self.cmp(other) == Ordering::Equal
     }
 }
 
-impl<R> PartialOrd for Entry<R> {
-    fn partial_cmp(&self, other: &Entry<R>) -> Option<Ordering> {
+impl<R> PartialOrd for CursorEntry<R> {
+    fn partial_cmp(&self, other: &CursorEntry<R>) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
@@ -789,5 +971,60 @@ mod tests {
         assert_eq!(in_memory[b"shared-000".as_slice()].len(), 4 * 40);
         assert_eq!(serial, in_memory);
         assert_eq!(parallel, in_memory);
+    }
+
+    /// Merges more keys than one range holds, from several sources, one of
+    /// which spills, and checks that the keys come out once each, in ascending
+    /// order, with the union of what every source recorded for them.
+    #[test]
+    fn merged_buckets_are_sorted_and_complete() {
+        const SOURCES: u32 = 3;
+        const BUCKETS: usize = 2;
+        const KEYS: u32 = 300_000;
+
+        let allocs: Vec<Bump> = (0..SOURCES).map(|_| Bump::new()).collect();
+        let mut caches: Vec<BalancedCaches> = allocs
+            .iter()
+            .enumerate()
+            // The first source spills after a few kilobytes.
+            .map(|(i, alloc)| BalancedCaches::new_in(BUCKETS, (i == 0).then_some(64 * 1024), alloc))
+            .collect();
+
+        let mut expected: BTreeMap<Vec<u8>, (RoaringBitmap, RoaringBitmap)> = BTreeMap::new();
+        for key in 0..KEYS {
+            // Spreads the keys so their byte order differs from insertion order.
+            let bytes = key.wrapping_mul(2_654_435_761).to_be_bytes().to_vec();
+            for source in 0..SOURCES {
+                if (key + source) % 2 == 0 {
+                    continue;
+                }
+                let (del, add) = expected.entry(bytes.clone()).or_default();
+                let cache = &mut caches[source as usize];
+                if key % 5 == 0 {
+                    cache.insert_del_u32(&bytes, source).unwrap();
+                    del.insert(source);
+                } else {
+                    cache.insert_add_u32(&bytes, key).unwrap();
+                    add.insert(key);
+                }
+            }
+        }
+
+        let buckets = transpose_and_freeze_caches(&mut caches, false).unwrap();
+        let mut merged = BTreeMap::new();
+        for frozen in buckets {
+            let mut previous: Option<Vec<u8>> = None;
+            merge_caches_sorted(frozen, |key, bitmap| {
+                assert!(previous.as_deref().is_none_or(|previous| previous < key));
+                previous = Some(key.to_vec());
+                let entry = (bitmap.del.unwrap_or_default(), bitmap.add.unwrap_or_default());
+                assert!(merged.insert(key.to_vec(), entry).is_none());
+                Ok(())
+            })
+            .unwrap();
+        }
+
+        assert_eq!(merged.len(), expected.len());
+        assert!(merged == expected);
     }
 }

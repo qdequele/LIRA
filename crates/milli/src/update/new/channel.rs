@@ -999,6 +999,11 @@ impl<D: DatabaseType> WordDocidsSender<'_, '_, D> {
         )
     }
 
+    /// Writes a value that is already serialized as a `CboRoaringBitmap`.
+    pub fn write_raw(&self, key: &[u8], value: &[u8]) -> crate::Result<()> {
+        self.sender.write_key_value(D::DATABASE, key, value)
+    }
+
     pub fn delete(&self, key: &[u8]) -> crate::Result<()> {
         self.sender.delete_entry(D::DATABASE, key)
     }
@@ -1053,6 +1058,14 @@ impl FacetDocidsSender<'_, '_> {
                 Ok(())
             },
         )
+    }
+
+    /// Writes a value that is already serialized for its facet database:
+    /// a `CboRoaringBitmap`, preceded by the group size for strings and numbers.
+    /// The key starts with its [`FacetKind`], like the key given to [`Self::write`].
+    pub fn write_raw(&self, key: &[u8], value: &[u8]) -> crate::Result<()> {
+        let (facet_kind, key) = FacetKind::extract_from_key(key);
+        self.sender.write_key_value(Database::from(facet_kind), key, value)
     }
 
     pub fn delete(&self, key: &[u8]) -> crate::Result<()> {

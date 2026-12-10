@@ -250,6 +250,7 @@ struct Infos {
     ssl_resumption: bool,
     ssl_tickets: bool,
     experimental_config_embedder_failure_modes: bool,
+    experimental_ordered_index_writes: bool,
 }
 
 impl Infos {
@@ -319,6 +320,7 @@ impl Infos {
             experimental_config_embedder_failure_modes,
             experimental_word_pair_ids,
             experimental_parallel_cache_freeze,
+            experimental_ordered_index_writes,
         } = indexer_options;
 
         let RuntimeTogglableFeatures {
@@ -404,6 +406,7 @@ impl Infos {
             experimental_personalization: experimental_personalization_api_key.is_some(),
             experimental_config_embedder_failure_modes: ignore_embedder_failure
                 || experimental_config_embedder_failure_modes.is_some(),
+            experimental_ordered_index_writes,
         }
     }
 }

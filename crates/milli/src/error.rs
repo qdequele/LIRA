@@ -60,6 +60,8 @@ pub enum InternalError {
     GrenadInvalidFormatVersion,
     #[error("invalid merge while processing {process}")]
     IndexingMergingKeys { process: &'static str },
+    #[error("cannot send a merged entry with a key of {key_length} bytes and a value of {value_length} bytes to the database writer: keys are limited to {} bytes and values to {} bytes", u16::MAX, u32::MAX)]
+    MergedEntryTooLong { key_length: usize, value_length: usize },
     #[error(transparent)]
     RayonThreadPool(#[from] ThreadPoolBuildError),
     #[error(transparent)]

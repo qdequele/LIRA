@@ -24,6 +24,7 @@ pub struct StaticIndexerConfig {
     pub skip_index_budget: bool,
     pub word_pair_ids: bool,
     pub parallel_cache_freeze: bool,
+    pub ordered_index_writes: bool,
     pub s3_snapshot_options: Option<S3SnapshotOptions>,
     pub embedder_failure_modes: EmbedderFailureModes,
 }
@@ -37,6 +38,7 @@ impl StaticIndexerConfig {
             max_nb_chunks: self.max_nb_chunks,
             word_pair_ids: self.word_pair_ids,
             parallel_cache_freeze: self.parallel_cache_freeze,
+            ordered_index_writes: self.ordered_index_writes,
         }
     }
 }
@@ -180,6 +182,7 @@ impl Default for StaticIndexerConfig {
             skip_index_budget: false,
             word_pair_ids: false,
             parallel_cache_freeze: false,
+            ordered_index_writes: false,
             s3_snapshot_options: None,
             embedder_failure_modes: EmbedderFailureModes::default(),
         }
