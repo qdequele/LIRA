@@ -22,6 +22,7 @@ pub struct StaticIndexerConfig {
     pub thread_pool: ThreadPoolNoAbort,
     pub max_positions_per_attributes: Option<u32>,
     pub skip_index_budget: bool,
+    pub parallel_cache_freeze: bool,
     pub s3_snapshot_options: Option<S3SnapshotOptions>,
     pub embedder_failure_modes: EmbedderFailureModes,
 }
@@ -33,6 +34,7 @@ impl StaticIndexerConfig {
             chunk_compression_level: self.chunk_compression_level,
             max_memory: self.max_memory,
             max_nb_chunks: self.max_nb_chunks,
+            parallel_cache_freeze: self.parallel_cache_freeze,
         }
     }
 }
@@ -174,6 +176,7 @@ impl Default for StaticIndexerConfig {
             chunk_compression_level: None,
             max_positions_per_attributes: None,
             skip_index_budget: false,
+            parallel_cache_freeze: false,
             s3_snapshot_options: None,
             embedder_failure_modes: EmbedderFailureModes::default(),
         }

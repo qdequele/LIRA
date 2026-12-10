@@ -69,6 +69,7 @@ pub fn merge_and_send_docids<D>(
     index: &Index,
     docids_sender: WordDocidsSender<D>,
     must_stop_processing: &MustStopProcessing,
+    parallel_cache_freeze: bool,
 ) -> Result<()>
 where
     D: DatabaseType + Sync,
@@ -81,6 +82,7 @@ where
         // bool: BitOr + Default + Send + Sync
         |_: &mut bool, _, _| Ok(()),
         must_stop_processing,
+        parallel_cache_freeze,
     )
     .map(drop)
 }
@@ -93,13 +95,14 @@ pub fn merge_scan_and_send_docids<D, CP, St>(
     docids_sender: WordDocidsSender<D>,
     scan: CP,
     must_stop_processing: &MustStopProcessing,
+    parallel_cache_freeze: bool,
 ) -> Result<St>
 where
     D: DatabaseType + Sync,
     St: Default + BitOr<Output = St> + Sync + Send,
     CP: Fn(&mut St, &[u8], &Operation) -> Result<()> + Sync + Send,
 {
-    transpose_and_freeze_caches(&mut caches)?
+    transpose_and_freeze_caches(&mut caches, parallel_cache_freeze)?
         .into_par_iter()
         .map(|frozen| -> Result<_> {
             let rtxn = index.read_txn()?;
@@ -131,12 +134,13 @@ pub fn merge_and_send_facet_docids(
     index: &Index,
     rtxn: &RoTxn,
     docids_sender: FacetDocidsSender,
+    parallel_cache_freeze: bool,
 ) -> Result<FacetFieldIdsDelta> {
     let max_string_count = (index.facet_id_string_docids.len(rtxn)? / 500) as usize;
     let max_number_count = (index.facet_id_f64_docids.len(rtxn)? / 500) as usize;
     let max_string_count = max_string_count.clamp(1000, 100_000);
     let max_number_count = max_number_count.clamp(1000, 100_000);
-    transpose_and_freeze_caches(&mut caches)?
+    transpose_and_freeze_caches(&mut caches, parallel_cache_freeze)?
         .into_par_iter()
         .map(|frozen| {
             let mut facet_field_ids_delta =
