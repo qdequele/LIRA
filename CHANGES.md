@@ -772,7 +772,7 @@ Option 0 ran only on the coarse ladder, whose next step after these values was a
 
 ## 13. Spilled extraction caches are sorted and written in parallel (experimental)
 
-Status: not merged yet ([#48](https://github.com/qdequele/LIRA/pull/48)).
+Status: the parallel freeze was merged on 2026-12-10 ([#48](https://github.com/qdequele/LIRA/pull/48)); the launch option is not merged yet ([#  - See `gh event listen --help` for other event types.](https://github.com/qdequele/LIRA/pull/  - See `gh event listen --help` for other event types.)).
 
 ### What
 
