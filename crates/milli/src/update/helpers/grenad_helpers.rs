@@ -65,6 +65,9 @@ pub struct GrenadParameters {
     pub chunk_compression_level: Option<u32>,
     pub max_memory: Option<usize>,
     pub max_nb_chunks: Option<usize>,
+    /// Number the distinct words of each document and compute its word pairs on those
+    /// numbers, instead of on reference-counted copies of the words.
+    pub word_pair_ids: bool,
     /// Sort and write the spilled entries of the extraction caches on the indexing
     /// thread pool before a merge, instead of one cache after the other.
     pub parallel_cache_freeze: bool,
@@ -80,6 +83,7 @@ impl Default for GrenadParameters {
             chunk_compression_level: None,
             max_memory: None,
             max_nb_chunks: None,
+            word_pair_ids: false,
             parallel_cache_freeze: false,
             ordered_index_writes: false,
         }

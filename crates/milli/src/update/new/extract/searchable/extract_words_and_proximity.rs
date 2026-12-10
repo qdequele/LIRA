@@ -7,7 +7,6 @@
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::mem::size_of;
-use std::rc::Rc;
 
 use bumpalo::collections::vec::Vec as BumpVec;
 use bumpalo::Bump;
@@ -16,7 +15,9 @@ use permissive_json_pointer::contained_in;
 use super::extract_word_docids::{
     FieldDbExtraction, WordDocidsBalancedCaches, WordDocidsCaches, WordPositionExtraction,
 };
-use super::extract_word_pair_proximity_docids::{build_key, process_document_tokens_with};
+use super::extract_word_pair_proximity_docids::{
+    build_key, process_document_tokens_with, PairWords, RcWords, WordIds,
+};
 use super::match_searchable_field;
 use super::tokenize_document::{tokenizer_builder, DocumentTokenizer};
 use crate::proximity::MAX_DISTANCE;
@@ -47,6 +48,7 @@ struct WordsAndProximityExtractorData<'a, 'extractor> {
     max_memory_by_thread: Option<usize>,
     buckets: usize,
     searchable_attributes: Option<Vec<&'a str>>,
+    word_pair_ids: bool,
 }
 
 impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'extractor> {
@@ -83,6 +85,7 @@ impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'e
                 context,
                 &self.tokenizer,
                 self.searchable_attributes.as_deref(),
+                self.word_pair_ids,
                 change?,
             )?;
         }
@@ -128,6 +131,7 @@ impl WordsAndProximityExtractor {
             max_memory_by_thread: indexing_context.grenad_parameters.max_memory_by_thread(),
             buckets: rayon::current_num_threads(),
             searchable_attributes: indexing_context.index.user_defined_searchable_fields(&rtxn)?,
+            word_pair_ids: indexing_context.grenad_parameters.word_pair_ids,
         };
         let datastore = ThreadLocal::new();
         {
@@ -166,6 +170,34 @@ fn extract_document_change(
     context: &DocumentContext<RefCell<Option<WordsAndProximityBalancedCaches<'_>>>>,
     document_tokenizer: &DocumentTokenizer,
     searchable_attributes: Option<&[&str]>,
+    word_pair_ids: bool,
+    document_change: DocumentChange,
+) -> Result<()> {
+    if word_pair_ids {
+        let mut pair_words = WordIds::new_in(&context.doc_alloc);
+        extract_document_change_with(
+            context,
+            document_tokenizer,
+            searchable_attributes,
+            &mut pair_words,
+            document_change,
+        )
+    } else {
+        extract_document_change_with(
+            context,
+            document_tokenizer,
+            searchable_attributes,
+            &mut RcWords,
+            document_change,
+        )
+    }
+}
+
+fn extract_document_change_with<W: PairWords>(
+    context: &DocumentContext<RefCell<Option<WordsAndProximityBalancedCaches<'_>>>>,
+    document_tokenizer: &DocumentTokenizer,
+    searchable_attributes: Option<&[&str]>,
+    pair_words: &mut W,
     document_change: DocumentChange,
 ) -> Result<()> {
     let index = context.index;
@@ -193,7 +225,7 @@ fn extract_document_change(
     let mut del_word_pair_proximity = bumpalo::collections::Vec::new_in(doc_alloc);
     let mut add_word_pair_proximity = bumpalo::collections::Vec::new_in(doc_alloc);
     // is a vecdequeue, and will be smol, so can stay on the heap for now
-    let mut word_positions: VecDeque<(Rc<str>, u16)> =
+    let mut word_positions: VecDeque<(W::Word, u16)> =
         VecDeque::with_capacity(MAX_DISTANCE as usize);
 
     let docid = document_change.docid();
@@ -204,6 +236,7 @@ fn extract_document_change(
             process_document_tokens_with(
                 $document,
                 document_tokenizer,
+                &mut *pair_words,
                 &mut word_positions,
                 &mut |field_name| {
                     new_fields_ids_map
@@ -265,18 +298,114 @@ fn extract_document_change(
     del_word_pair_proximity.sort_unstable();
     del_word_pair_proximity.dedup_by(|(k1, _), (k2, _)| k1 == k2);
     for ((w1, w2), prox) in del_word_pair_proximity.iter() {
-        let key = build_key(*prox, w1, w2, &mut key_buffer);
+        let key = build_key(*prox, pair_words.text(w1), pair_words.text(w2), &mut key_buffer);
         proximity.insert_del_u32(key, docid)?;
     }
 
     add_word_pair_proximity.sort_unstable();
     add_word_pair_proximity.dedup_by(|(k1, _), (k2, _)| k1 == k2);
     for ((w1, w2), prox) in add_word_pair_proximity.iter() {
-        let key = build_key(*prox, w1, w2, &mut key_buffer);
+        let key = build_key(*prox, pair_words.text(w1), pair_words.text(w2), &mut key_buffer);
         proximity.insert_add_u32(key, docid)?;
     }
 
     let buffer_size = size_of::<FieldId>();
     let mut buffer = BumpVec::with_capacity_in(buffer_size, doc_alloc);
     words.flush_fid_word_count(&mut buffer)
+}
+
+#[cfg(test)]
+mod tests {
+    use zerodb_typed::types::Bytes;
+
+    use crate::index::tests::TempIndex;
+    use crate::Index;
+
+    /// Some texts with repeated words, so that pairs repeat within and across documents.
+    fn text(seed: usize, len: usize) -> String {
+        const WORDS: &[&str] = &[
+            "the",
+            "virus",
+            "spike",
+            "protein",
+            "binds",
+            "to",
+            "ACE2",
+            "receptor",
+            "cells",
+            "coronavirus",
+            "SARS-CoV-2",
+            "infection",
+            "lung",
+            "the",
+            "of",
+            "and",
+            "café",
+            "naïve",
+            "études",
+            "東京",
+            "test",
+            "virus",
+            "protein",
+        ];
+        (0..len)
+            .map(|i| WORDS[(seed * 7 + i * i * 3 + i) % WORDS.len()])
+            .collect::<Vec<_>>()
+            .join(if seed.is_multiple_of(3) { " " } else { ". " })
+    }
+
+    fn documents(range: std::ops::Range<usize>, version: usize) -> Vec<serde_json::Value> {
+        range
+            .map(|i| {
+                serde_json::json!({
+                    "id": i,
+                    "title": text(i + version, 6),
+                    "abstract": text(i * 3 + version, 40 + i % 30),
+                    "nested": { "body": text(i + 11 * version, 25), "tags": [text(i, 2), text(i + 1, 3)] },
+                })
+            })
+            .collect()
+    }
+
+    fn word_databases(index: &Index) -> Vec<Vec<(Vec<u8>, Vec<u8>)>> {
+        let rtxn = index.read_txn().unwrap();
+        let dump = |db: zerodb_typed::Database<Bytes, Bytes>| {
+            db.iter(&rtxn)
+                .unwrap()
+                .map(|e| e.map(|(k, v)| (k.to_vec(), v.to_vec())).unwrap())
+                .collect::<Vec<_>>()
+        };
+        vec![
+            dump(index.word_docids.remap_types()),
+            dump(index.exact_word_docids.remap_types()),
+            dump(index.word_pair_proximity_docids.remap_types()),
+            dump(index.word_position_docids.remap_types()),
+            dump(index.word_fid_docids.remap_types()),
+            dump(index.field_id_word_count_docids.remap_types()),
+        ]
+    }
+
+    /// The word pairs numbered per document give the same databases as the pairs of copied words,
+    /// for insertions, updates and deletions.
+    #[test]
+    fn word_pair_ids_extract_the_same_entries() {
+        let indexes: Vec<_> = [false, true]
+            .into_iter()
+            .map(|word_pair_ids| {
+                let mut index = TempIndex::new();
+                index.indexer_config.word_pair_ids = word_pair_ids;
+                let first = documents(0..300, 0);
+                index.add_documents(documents!(first)).unwrap();
+                let second = documents(150..450, 1);
+                index.add_documents(documents!(second)).unwrap();
+                index.delete_documents((0..300).step_by(7).map(|i| i.to_string()).collect());
+                index
+            })
+            .collect();
+
+        let off = word_databases(&indexes[0]);
+        let on = word_databases(&indexes[1]);
+        assert!(off[2].len() > 1000, "too few word pairs: {}", off[2].len());
+        assert_eq!(off, on);
+    }
 }

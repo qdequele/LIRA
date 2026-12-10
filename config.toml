@@ -130,6 +130,10 @@ experimental_enable_metrics = false
 # Experimental RAM reduction during indexing, do not use in production, see: <https://github.com/meilisearch/product/discussions/652>
 experimental_reduce_indexing_memory_usage = false
 
+# Experimental word pair numbering. During a document import, each distinct word of a
+# document gets a number, and the word pairs of the proximity database are computed and
+# sorted on those numbers instead of on copies of the words.
+# experimental_word_pair_ids = false
 # Experimental parallel cache freeze: before a merge, the entries that the indexing threads spilled
 # to disk are sorted and written on all the indexing threads, instead of on one.
 # experimental_parallel_cache_freeze = false
