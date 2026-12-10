@@ -64,6 +64,7 @@ const MEILI_EXPERIMENTAL_SEARCH_QUEUE_SIZE: &str = "MEILI_EXPERIMENTAL_SEARCH_QU
 const MEILI_EXPERIMENTAL_DROP_SEARCH_AFTER: &str = "MEILI_EXPERIMENTAL_DROP_SEARCH_AFTER";
 const MEILI_EXPERIMENTAL_NB_SEARCHES_PER_CORE: &str = "MEILI_EXPERIMENTAL_NB_SEARCHES_PER_CORE";
 const MEILI_EXPERIMENTAL_SEARCH_THREADS: &str = "MEILI_EXPERIMENTAL_SEARCH_THREADS";
+const MEILI_EXPERIMENTAL_WORD_PAIR_IDS: &str = "MEILI_EXPERIMENTAL_WORD_PAIR_IDS";
 const MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE: &str = "MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE";
 const MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE: &str =
     "MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE";
@@ -865,6 +866,12 @@ pub struct IndexerOpts {
     #[serde(default)]
     pub experimental_config_embedder_failure_modes: Option<String>,
 
+    /// Experimental word pair numbering. During a document import, each distinct word of a
+    /// document gets a number, and the word pairs of the proximity database are computed and
+    /// sorted on those numbers instead of on copies of the words.
+    #[clap(long, env = MEILI_EXPERIMENTAL_WORD_PAIR_IDS)]
+    #[serde(default)]
+    pub experimental_word_pair_ids: bool,
     /// Experimental parallel cache freeze. Before a merge, the entries that the indexing threads
     /// spilled to disk are sorted and written on all the indexing threads, instead of on one.
     /// It shortens document imports that use many indexing threads.
@@ -881,6 +888,7 @@ impl IndexerOpts {
             max_indexing_threads,
             skip_index_budget: _,
             experimental_config_embedder_failure_modes,
+            experimental_word_pair_ids,
             experimental_parallel_cache_freeze,
         } = self;
         if let Some(max_indexing_memory) = max_indexing_memory.0 {
@@ -904,6 +912,10 @@ impl IndexerOpts {
             );
         }
         export_to_env_if_not_present(
+            MEILI_EXPERIMENTAL_WORD_PAIR_IDS,
+            experimental_word_pair_ids.to_string(),
+        );
+        export_to_env_if_not_present(
             MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE,
             experimental_parallel_cache_freeze.to_string(),
         );
@@ -919,6 +931,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             max_indexing_threads,
             skip_index_budget,
             experimental_config_embedder_failure_modes,
+            experimental_word_pair_ids,
             experimental_parallel_cache_freeze,
         } = other;
 
@@ -937,6 +950,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             max_threads: max_indexing_threads.0,
             max_positions_per_attributes: None,
             skip_index_budget: *skip_index_budget,
+            word_pair_ids: *experimental_word_pair_ids,
             parallel_cache_freeze: *experimental_parallel_cache_freeze,
             chunk_compression_type: Default::default(),
             chunk_compression_level: Default::default(),

@@ -2,7 +2,10 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use bumpalo::collections::Vec as BumpVec;
 use bumpalo::Bump;
+use hashbrown::HashMap;
+use rustc_hash::FxBuildHasher;
 
 use super::tokenize_document::DocumentTokenizer;
 use crate::fields_ids_map::metadata::Metadata;
@@ -289,9 +292,74 @@ pub(super) fn build_key<'a>(
     key_buffer.as_slice()
 }
 
-fn word_positions_into_word_pair_proximity(
-    word_positions: &mut VecDeque<(Rc<str>, u16)>,
-    word_pair_proximity: &mut impl FnMut((Rc<str>, Rc<str>), u8),
+/// How the words of a document are held while its word pairs are computed.
+pub(super) trait PairWords {
+    type Word: Clone + Ord;
+
+    /// Returns the handle of a word of the document.
+    fn word(&mut self, word: &str) -> Self::Word;
+
+    /// Returns the text of a word handle.
+    fn text<'s>(&'s self, word: &'s Self::Word) -> &'s str;
+}
+
+/// Holds each occurrence of a word as its own reference-counted copy.
+pub(super) struct RcWords;
+
+impl PairWords for RcWords {
+    type Word = Rc<str>;
+
+    fn word(&mut self, word: &str) -> Rc<str> {
+        Rc::from(word)
+    }
+
+    fn text<'s>(&'s self, word: &'s Rc<str>) -> &'s str {
+        word
+    }
+}
+
+/// Numbers the distinct words of a document in the order they first appear.
+///
+/// A word is copied into the document allocator once, the first time it appears,
+/// and the pairs are then made, sorted and deduplicated on numbers.
+pub(super) struct WordIds<'b> {
+    alloc: &'b Bump,
+    ids: HashMap<&'b str, u32, FxBuildHasher, &'b Bump>,
+    words: BumpVec<'b, &'b str>,
+}
+
+impl<'b> WordIds<'b> {
+    pub(super) fn new_in(alloc: &'b Bump) -> Self {
+        WordIds {
+            alloc,
+            ids: HashMap::with_hasher_in(FxBuildHasher, alloc),
+            words: BumpVec::new_in(alloc),
+        }
+    }
+}
+
+impl PairWords for WordIds<'_> {
+    type Word = u32;
+
+    fn word(&mut self, word: &str) -> u32 {
+        if let Some(&id) = self.ids.get(word) {
+            return id;
+        }
+        let word = self.alloc.alloc_str(word);
+        let id = self.words.len() as u32;
+        self.words.push(word);
+        self.ids.insert(word, id);
+        id
+    }
+
+    fn text<'s>(&'s self, word: &'s u32) -> &'s str {
+        self.words[*word as usize]
+    }
+}
+
+fn word_positions_into_word_pair_proximity<W: Clone>(
+    word_positions: &mut VecDeque<(W, u16)>,
+    word_pair_proximity: &mut impl FnMut((W, W), u8),
 ) {
     let (head_word, head_position) = word_positions.pop_front().unwrap();
     for (word, position) in word_positions.iter() {
@@ -302,9 +370,9 @@ fn word_positions_into_word_pair_proximity(
     }
 }
 
-fn drain_word_positions(
-    word_positions: &mut VecDeque<(Rc<str>, u16)>,
-    word_pair_proximity: &mut impl FnMut((Rc<str>, Rc<str>), u8),
+fn drain_word_positions<W: Clone>(
+    word_positions: &mut VecDeque<(W, u16)>,
+    word_pair_proximity: &mut impl FnMut((W, W), u8),
 ) {
     while !word_positions.is_empty() {
         word_positions_into_word_pair_proximity(word_positions, word_pair_proximity);
@@ -321,6 +389,7 @@ fn process_document_tokens<'doc>(
     process_document_tokens_with(
         document,
         document_tokenizer,
+        &mut RcWords,
         word_positions,
         field_id_and_metadata,
         &mut |_fname, _fid, _pos, _word| Ok(()),
@@ -330,13 +399,14 @@ fn process_document_tokens<'doc>(
 
 /// Tokenizes the document once, calls `on_token` with each token (field name, field id,
 /// position, word), and `word_pair_proximity` with each pair of close words.
-pub(super) fn process_document_tokens_with<'doc>(
+pub(super) fn process_document_tokens_with<'doc, W: PairWords>(
     document: impl Document<'doc>,
     document_tokenizer: &DocumentTokenizer,
-    word_positions: &mut VecDeque<(Rc<str>, u16)>,
+    words: &mut W,
+    word_positions: &mut VecDeque<(W::Word, u16)>,
     field_id_and_metadata: &mut impl FnMut(&str) -> Result<(FieldId, Metadata)>,
     on_token: &mut impl FnMut(&str, FieldId, u16, &str) -> Result<()>,
-    word_pair_proximity: &mut impl FnMut((Rc<str>, Rc<str>), u8),
+    word_pair_proximity: &mut impl FnMut((W::Word, W::Word), u8),
 ) -> Result<()> {
     let mut field_id = None;
     let mut token_fn = |fname: &str, fid: FieldId, pos: u16, word: &str| {
@@ -354,7 +424,7 @@ pub(super) fn process_document_tokens_with<'doc>(
         }
 
         // insert the new word.
-        word_positions.push_back((Rc::from(word), pos));
+        word_positions.push_back((words.word(word), pos));
         Ok(())
     };
 
