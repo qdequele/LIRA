@@ -839,16 +839,18 @@ During an import the indexing threads wait on the single database writer at the 
 
 ### Result
 
-Measured on 2026-12-10 on a MacBook (Apple silicon, 12 cores, other work running at the same time). One release binary of this change, run with the option off and on, alternated, three runs each. TREC-COVID from IRBench (171,331 documents), default settings, one request per file. "Update" adds the even lines of the file to an index of the odd lines. Peak memory is the "peak memory footprint" of `/usr/bin/time -l` for the whole server; its maximum resident size is not used because it counts the pages of the memory-mapped database.
+Measured on 2026-12-10 on a MacBook (Apple silicon, 12 cores, other work running at the same time). One release binary of this change, rebased on entry 13, run with the option off and on (parallel cache freeze off), alternated, three runs each. TREC-COVID from IRBench (171,331 documents), default settings, one request per file. "Update" adds the even lines of the file to an index of the odd lines. Peak memory is the "peak memory footprint" of `/usr/bin/time -l` for the whole server; its maximum resident size is not used because it counts the pages of the memory-mapped database.
 
 | Case | Batch, off | Batch, on | Waiting for database writes, off | On |
 |---|---|---|---|---|
-| Whole file, empty index | 14.0–15.0 s | 11.1–13.1 s | 3.15–3.52 s | 0.50–0.63 s |
-| Odd lines, empty index | 7.8–8.2 s | 5.9–6.1 s | 1.97–2.02 s | 0.43–0.44 s |
-| Even lines, update | 9.2–10.4 s | 8.8–9.2 s | 2.64–2.73 s | 1.83–1.87 s |
+| Whole file, empty index | 15.2–16.0 s | 12.3–13.1 s | 3.17–3.42 s | 0.51–0.54 s |
+| Odd lines, empty index | 8.7–9.8 s | 6.6–7.2 s | 2.05–2.10 s | 0.43–0.54 s |
+| Even lines, update | 9.9–10.9 s | 9.2–10.6 s | 2.63–3.25 s | 1.85–2.20 s |
 
-- Peak memory footprint: 3,203–3,220 MB off and 3,082–3,096 MB on for the whole file; 2,886–2,931 MB and 2,799–2,807 MB for the two imports.
-- With the option off, the numbers match those of commit `adb50c4`, before the change, measured the same way on 2026-12-09: batch 14.2–15.5 s and waiting 3.07–3.14 s for the whole file, 7.8–8.5 s and about 2.0 s for the odd lines, 9.0–9.4 s and 2.55–2.86 s for the update.
+- Peak memory footprint: 3,185–3,203 MB off and 3,089–3,101 MB on for the whole file; 2,893–2,917 MB and 2,800–2,814 MB for the two imports.
+- The same comparison on the binary before the rebase, the day before, gave the same picture: waiting 3.15–3.52 s off and 0.50–0.63 s on for the whole file, 2.64–2.73 s and 1.83–1.87 s for the update. Both runs vary with the load of the machine; off and on were always alternated.
+- The four combinations of this option and the parallel cache freeze (entry 13), each importing the odd lines into an empty index once: every batch succeeds, the index holds 85,666 documents, and the answers to the 100 queries are identical.
+- With the option off, the numbers are in the range of commit `adb50c4`, before the change, measured the same way on 2026-12-09: batch 14.2–15.5 s and waiting 3.07–3.14 s for the whole file, 7.8–8.5 s and about 2.0 s for the odd lines, 9.0–9.4 s and 2.55–2.86 s for the update.
 - The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical with the option off and on, for the whole file and after the update.
 - The puts each database receives are the same: an order-independent fingerprint of every (database, key, value) put is identical before and after, for the whole file and for both halves. The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical.
 - A new unit test merges 300,000 keys from three sources, one of which spills, over two key ranges, and checks that they come out once each, in order, with the merged values.
