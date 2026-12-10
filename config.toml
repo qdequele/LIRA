@@ -134,6 +134,9 @@ experimental_reduce_indexing_memory_usage = false
 # document gets a number, and the word pairs of the proximity database are computed and
 # sorted on those numbers instead of on copies of the words.
 # experimental_word_pair_ids = false
+# Experimental parallel cache freeze: before a merge, the entries that the indexing threads spilled
+# to disk are sorted and written on all the indexing threads, instead of on one.
+# experimental_parallel_cache_freeze = false
 
 # Experimentally reduces the maximum number of tasks that will be processed at once, see: <https://github.com/orgs/meilisearch/discussions/713>
 # experimental_max_number_of_batched_tasks = 100
