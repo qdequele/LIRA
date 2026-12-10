@@ -441,20 +441,31 @@ pub struct FrozenCache<'a, 'extractor> {
     spilled: Vec<grenad::Reader<BufReader<File>>>,
 }
 
+/// Freezes the caches of every extraction thread and groups them by bucket.
+///
+/// Sorting and writing the spilled entries is most of the work of a freeze. With
+/// `parallel`, the sorters of all the caches are finished on the current thread pool;
+/// without it, one after the other on the calling thread. The sorters own their
+/// data, unlike the maps that live in the allocator of their extraction thread.
 pub fn transpose_and_freeze_caches<'a, 'extractor>(
     caches: &'a mut [BalancedCaches<'extractor>],
+    parallel: bool,
 ) -> Result<Vec<Vec<FrozenCache<'a, 'extractor>>>> {
     let width = caches.first().map(BalancedCaches::buckets).unwrap_or(0);
     let mut bucket_caches: Vec<_> = iter::repeat_with(Vec::new).take(width).collect();
 
-    // Sorting and writing the spilled entries is most of the work of a freeze.
-    // The sorters own their data, unlike the maps that live in the allocator
-    // of their extraction thread, so all of them are finished in parallel.
     let sorters: Vec<_> = caches.iter_mut().map(BalancedCaches::take_spilled_entries).collect();
-    let spilled: Vec<Vec<_>> = sorters
-        .into_par_iter()
-        .map(|sorters| sorters.into_par_iter().map(finish_spilled_entries).collect())
-        .collect::<Result<_>>()?;
+    let spilled: Vec<Vec<_>> = if parallel {
+        sorters
+            .into_par_iter()
+            .map(|sorters| sorters.into_par_iter().map(finish_spilled_entries).collect())
+            .collect::<Result<_>>()?
+    } else {
+        sorters
+            .into_iter()
+            .map(|sorters| sorters.into_iter().map(finish_spilled_entries).collect())
+            .collect::<Result<_>>()?
+    };
 
     for ((thread_index, thread_cache), spilled) in caches.iter_mut().enumerate().zip(spilled) {
         for frozen in thread_cache.freeze(thread_index, spilled) {
@@ -728,5 +739,55 @@ impl DelAddRoaringBitmap {
             *documents_ids |= add;
             *modified_docids |= add;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+
+    /// Fills one cache per thread, lets them spill, and merges them with both kinds of freeze.
+    fn merged_entries(parallel: bool, max_memory: Option<usize>) -> BTreeMap<Vec<u8>, Vec<u32>> {
+        let buckets = 3;
+        let allocs: Vec<Bump> = iter::repeat_with(Bump::new).take(4).collect();
+        let mut caches: Vec<_> =
+            allocs.iter().map(|alloc| BalancedCaches::new_in(buckets, max_memory, alloc)).collect();
+
+        for (thread, cache) in caches.iter_mut().enumerate() {
+            for docid in 0..2_000u32 {
+                // Some keys are shared by every thread, others belong to one thread.
+                let shared = format!("shared-{:03}", docid % 50);
+                let own = format!("thread-{thread}-{:03}", docid % 70);
+                cache.insert_add_u32(shared.as_bytes(), docid * 4 + thread as u32).unwrap();
+                cache.insert_add_u32(own.as_bytes(), docid).unwrap();
+            }
+        }
+
+        let mut entries = BTreeMap::new();
+        for frozen in transpose_and_freeze_caches(&mut caches, parallel).unwrap() {
+            merge_caches_sorted(frozen, |key, DelAddRoaringBitmap { del, add }| {
+                assert!(del.is_none_or(|del| del.is_empty()));
+                let docids = add.unwrap().into_iter().collect();
+                assert!(entries.insert(key.to_vec(), docids).is_none(), "a key comes out once");
+                Ok(())
+            })
+            .unwrap();
+        }
+        entries
+    }
+
+    #[test]
+    fn parallel_freeze_merges_the_same_entries() {
+        // With no memory at all, every entry is spilled from the first insertion.
+        let in_memory = merged_entries(false, None);
+        let serial = merged_entries(false, Some(0));
+        let parallel = merged_entries(true, Some(0));
+
+        assert_eq!(in_memory.len(), 50 + 4 * 70);
+        assert_eq!(in_memory[b"shared-000".as_slice()].len(), 4 * 40);
+        assert_eq!(serial, in_memory);
+        assert_eq!(parallel, in_memory);
     }
 }
