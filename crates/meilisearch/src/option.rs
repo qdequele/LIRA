@@ -934,7 +934,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             skip_index_budget,
             experimental_config_embedder_failure_modes,
             experimental_parallel_cache_freeze,
-            experimental_ordered_index_writes: _,
+            experimental_ordered_index_writes,
         } = other;
 
         let thread_pool = ThreadPoolNoAbortBuilder::new_for_indexing()
@@ -953,6 +953,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             max_positions_per_attributes: None,
             skip_index_budget: *skip_index_budget,
             parallel_cache_freeze: *experimental_parallel_cache_freeze,
+            ordered_index_writes: *experimental_ordered_index_writes,
             chunk_compression_type: Default::default(),
             chunk_compression_level: Default::default(),
             documents_chunk_size: Default::default(),

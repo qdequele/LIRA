@@ -314,8 +314,6 @@ pub fn setup_meilisearch(
         )
     };
 
-    milli::update::set_ordered_index_writes(opt.indexer_options.experimental_ordered_index_writes);
-
     let index_scheduler_opt = IndexSchedulerOptions {
         version_file_path: opt.db_path.join(VERSION_FILE_NAME),
         auth_path: opt.db_path.join("auth"),

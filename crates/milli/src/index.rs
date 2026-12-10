@@ -501,9 +501,6 @@ impl Index {
             term_derivation_cache: Arc::default(),
         };
 
-        if crate::update::ordered_index_writes() {
-            this.enable_sequential_writes();
-        }
         Index::set_creation_dates(&this.env, this.main, created_at, updated_at)?;
 
         Ok(this)
@@ -514,8 +511,13 @@ impl Index {
     ///
     /// A put of a key greater than every key of the database then goes straight to the
     /// rightmost leaf instead of descending from the root. The setting changes speed only,
-    /// not the content, and is not stored in the file: it is set again at each opening.
-    fn enable_sequential_writes(&self) {
+    /// not the content, and is not stored in the file.
+    ///
+    /// The indexer calls it before it merges, when ordered index writes are on. A write
+    /// transaction reads the setting of a database the first time it writes to it, so the
+    /// call applies to the current transaction for every database it has not written yet,
+    /// and to every later transaction. It is idempotent.
+    pub(crate) fn enable_sequential_writes(&self) {
         let databases = [
             self.word_docids.as_native(),
             self.exact_word_docids.as_native(),

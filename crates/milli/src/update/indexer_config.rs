@@ -1,6 +1,5 @@
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use either::Either;
@@ -24,6 +23,7 @@ pub struct StaticIndexerConfig {
     pub max_positions_per_attributes: Option<u32>,
     pub skip_index_budget: bool,
     pub parallel_cache_freeze: bool,
+    pub ordered_index_writes: bool,
     pub s3_snapshot_options: Option<S3SnapshotOptions>,
     pub embedder_failure_modes: EmbedderFailureModes,
 }
@@ -36,6 +36,7 @@ impl StaticIndexerConfig {
             max_memory: self.max_memory,
             max_nb_chunks: self.max_nb_chunks,
             parallel_cache_freeze: self.parallel_cache_freeze,
+            ordered_index_writes: self.ordered_index_writes,
         }
     }
 }
@@ -178,27 +179,9 @@ impl Default for StaticIndexerConfig {
             max_positions_per_attributes: None,
             skip_index_budget: false,
             parallel_cache_freeze: false,
+            ordered_index_writes: false,
             s3_snapshot_options: None,
             embedder_failure_modes: EmbedderFailureModes::default(),
         }
     }
-}
-
-static ORDERED_INDEX_WRITES: AtomicBool = AtomicBool::new(false);
-
-/// Chooses, for the whole process, how the word and facet postings reach the database.
-///
-/// When on, the merge sends each database its keys in ascending order and the indexes
-/// opened afterwards turn on ZeroDB's sequential writes for these databases. When off
-/// (the default), the merge sends each bucket as it comes and sequential writes stay off.
-/// Set it once at startup, before any index is opened: the sequential-writes setting is
-/// taken when an index is opened.
-pub fn set_ordered_index_writes(on: bool) {
-    ORDERED_INDEX_WRITES.store(on, Ordering::Relaxed);
-}
-
-/// Whether the word and facet postings are written in ascending key order
-/// (see [`set_ordered_index_writes`]).
-pub fn ordered_index_writes() -> bool {
-    ORDERED_INDEX_WRITES.load(Ordering::Relaxed)
 }

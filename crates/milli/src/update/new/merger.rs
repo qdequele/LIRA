@@ -14,7 +14,6 @@ use super::extract::{
     DelAddRoaringBitmap, FacetKind, FrozenCache, GeoExtractorData,
 };
 use crate::update::facet::new_incremental::FacetFieldIdChange;
-use crate::update::ordered_index_writes;
 use crate::{
     CboRoaringBitmapCodec, FieldId, GeoPoint, Index, InternalError, MustStopProcessing, Result,
 };
@@ -71,6 +70,7 @@ pub fn merge_and_send_docids<D>(
     docids_sender: WordDocidsSender<D>,
     must_stop_processing: &MustStopProcessing,
     parallel_cache_freeze: bool,
+    ordered_index_writes: bool,
 ) -> Result<()>
 where
     D: DatabaseType + Sync,
@@ -84,11 +84,13 @@ where
         |_: &mut bool, _, _| Ok(()),
         must_stop_processing,
         parallel_cache_freeze,
+        ordered_index_writes,
     )
     .map(drop)
 }
 
 #[tracing::instrument(level = "trace", skip_all, target = "indexing::merge")]
+#[allow(clippy::too_many_arguments)]
 pub fn merge_scan_and_send_docids<D, CP, St>(
     mut caches: Vec<BalancedCaches<'_>>,
     database: Database<Bytes, Bytes>,
@@ -97,6 +99,7 @@ pub fn merge_scan_and_send_docids<D, CP, St>(
     scan: CP,
     must_stop_processing: &MustStopProcessing,
     parallel_cache_freeze: bool,
+    ordered_index_writes: bool,
 ) -> Result<St>
 where
     D: DatabaseType + Sync,
@@ -104,7 +107,7 @@ where
     CP: Fn(&mut St, &[u8], &Operation) -> Result<()> + Sync + Send,
 {
     let buckets = transpose_and_freeze_caches(&mut caches, parallel_cache_freeze)?;
-    if !ordered_index_writes() {
+    if !ordered_index_writes {
         return buckets
             .into_par_iter()
             .map(|frozen| -> Result<_> {
@@ -130,6 +133,8 @@ where
             .try_reduce(Default::default, |lhs, rhs| Ok(lhs | rhs));
     }
 
+    // The keys reach the database in ascending order: let ZeroDB append them.
+    index.enable_sequential_writes();
     let states = merge_buckets_in_key_order(
         buckets,
         |frozen, out| -> Result<St> {
@@ -169,13 +174,14 @@ pub fn merge_and_send_facet_docids(
     rtxn: &RoTxn,
     docids_sender: FacetDocidsSender,
     parallel_cache_freeze: bool,
+    ordered_index_writes: bool,
 ) -> Result<FacetFieldIdsDelta> {
     let max_string_count = (index.facet_id_string_docids.len(rtxn)? / 500) as usize;
     let max_number_count = (index.facet_id_f64_docids.len(rtxn)? / 500) as usize;
     let max_string_count = max_string_count.clamp(1000, 100_000);
     let max_number_count = max_number_count.clamp(1000, 100_000);
     let buckets = transpose_and_freeze_caches(&mut caches, parallel_cache_freeze)?;
-    if !ordered_index_writes() {
+    if !ordered_index_writes {
         return buckets
             .into_par_iter()
             .map(|frozen| {
@@ -206,6 +212,8 @@ pub fn merge_and_send_facet_docids(
             );
     }
 
+    // The keys reach the database in ascending order: let ZeroDB append them.
+    index.enable_sequential_writes();
     let deltas = merge_buckets_in_key_order(
         buckets,
         |frozen, out| -> Result<FacetFieldIdsDelta> {
@@ -712,8 +720,96 @@ fn merge_cbo_bitmaps(
 mod test {
     use roaring::RoaringBitmap;
 
+    use std::collections::BTreeMap;
+
+    use zerodb_typed::types::Bytes;
+
     use super::{ChunkReader, ChunkWriter, CHUNKS_IN_FLIGHT};
-    use crate::{Error, InternalError};
+    use crate::documents::mmap_from_objects;
+    use crate::index::tests::TempIndex;
+    use crate::{Error, FilterableAttributesRule, InternalError, ThreadPoolNoAbortBuilder};
+
+    /// Indexes the same documents twice, with ordered index writes off and on, on
+    /// several threads so that the merges have several buckets, and returns every
+    /// entry of the databases that the merges write.
+    fn indexed_entries(
+        ordered_index_writes: bool,
+    ) -> BTreeMap<&'static str, Vec<(Vec<u8>, Vec<u8>)>> {
+        let mut index = TempIndex::new();
+        index.indexer_config.thread_pool =
+            ThreadPoolNoAbortBuilder::new_for_indexing().num_threads(4).build().unwrap();
+        index.indexer_config.max_threads = Some(4);
+        index.indexer_config.ordered_index_writes = ordered_index_writes;
+        index
+            .update_settings(|settings| {
+                settings.set_filterable_fields(vec![
+                    FilterableAttributesRule::Field("tag".to_string()),
+                    FilterableAttributesRule::Field("rank".to_string()),
+                ]);
+            })
+            .unwrap();
+
+        let words = |i: u32| -> String {
+            (0..12).map(|j| format!("w{}", (i * 7 + j * 13) % 997)).collect::<Vec<_>>().join(" ")
+        };
+        let batch = |ids: std::ops::Range<u32>, salt: u32| {
+            mmap_from_objects(ids.map(|i| {
+                let document = serde_json::json!({
+                    "id": i,
+                    "text": words(i + salt),
+                    "tag": format!("t{}", (i + salt) % 37),
+                    "rank": (i * 3 + salt) % 101,
+                });
+                document.as_object().unwrap().clone()
+            }))
+        };
+        // An import into an empty index, then an update that replaces half of the
+        // documents and adds new ones, so that keys land inside the trees.
+        index.add_documents(batch(0..3_000, 0)).unwrap();
+        index.add_documents(batch(1_500..4_500, 5)).unwrap();
+
+        let rtxn = index.read_txn().unwrap();
+        let databases = [
+            ("word_docids", index.word_docids.remap_types::<Bytes, Bytes>()),
+            ("exact_word_docids", index.exact_word_docids.remap_types::<Bytes, Bytes>()),
+            (
+                "word_pair_proximity_docids",
+                index.word_pair_proximity_docids.remap_types::<Bytes, Bytes>(),
+            ),
+            ("word_position_docids", index.word_position_docids.remap_types::<Bytes, Bytes>()),
+            ("word_fid_docids", index.word_fid_docids.remap_types::<Bytes, Bytes>()),
+            (
+                "field_id_word_count_docids",
+                index.field_id_word_count_docids.remap_types::<Bytes, Bytes>(),
+            ),
+            ("facet_id_f64_docids", index.facet_id_f64_docids.remap_types::<Bytes, Bytes>()),
+            ("facet_id_string_docids", index.facet_id_string_docids.remap_types::<Bytes, Bytes>()),
+            ("facet_id_exists_docids", index.facet_id_exists_docids.remap_types::<Bytes, Bytes>()),
+        ];
+        databases
+            .into_iter()
+            .map(|(name, database)| {
+                let entries = database
+                    .iter(&rtxn)
+                    .unwrap()
+                    .map(|entry| entry.map(|(k, v)| (k.to_vec(), v.to_vec())))
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                (name, entries)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn ordered_index_writes_store_the_same_entries() {
+        let unordered = indexed_entries(false);
+        let ordered = indexed_entries(true);
+        assert!(unordered["word_docids"].len() > 900);
+        assert!(!unordered["facet_id_string_docids"].is_empty());
+        for (name, entries) in &unordered {
+            assert!(entries == &ordered[name], "{name} differs");
+        }
+    }
 
     /// A key whose length does not fit the two bytes of the entry header is refused
     /// with an error that names its length, and leaves the chunk readable.
