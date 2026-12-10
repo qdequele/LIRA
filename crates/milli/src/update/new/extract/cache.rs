@@ -76,6 +76,7 @@ use bumparaw_collections::{Bbbul, FrozenBbbul};
 use grenad::ReaderCursor;
 use hashbrown::hash_map::RawEntryMut;
 use hashbrown::HashMap;
+use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use roaring::RoaringBitmap;
 use rustc_hash::FxBuildHasher;
 
@@ -178,37 +179,55 @@ impl<'extractor> BalancedCaches<'extractor> {
         Ok(())
     }
 
-    pub fn freeze(&mut self, source_id: usize) -> Result<Vec<FrozenCache<'_, 'extractor>>> {
+    /// Takes the sorters holding the spilled entries, one per bucket.
+    ///
+    /// Returns nothing when the cache never spilled.
+    fn take_spilled_entries(&mut self) -> Vec<grenad::Sorter<MergeDeladdCboRoaringBitmaps>> {
         match &mut self.caches {
-            InnerCaches::Normal(NormalCaches { caches }) => caches
-                .iter_mut()
-                .enumerate()
-                .map(|(bucket_id, map)| {
-                    Ok(FrozenCache {
-                        source_id,
-                        bucket_id,
-                        cache: FrozenMap::new(map),
-                        spilled: Vec::new(),
-                    })
-                })
-                .collect(),
-            InnerCaches::Spilling(SpillingCaches { caches, spilled_entries, .. }) => caches
-                .iter_mut()
-                .zip(mem::take(spilled_entries))
-                .enumerate()
-                .map(|(bucket_id, (map, sorter))| {
-                    let spilled = sorter
-                        .into_reader_cursors()?
-                        .into_iter()
-                        .map(ReaderCursor::into_inner)
-                        .map(BufReader::new)
-                        .map(|bufreader| grenad::Reader::new(bufreader).map_err(Into::into))
-                        .collect::<Result<_>>()?;
-                    Ok(FrozenCache { source_id, bucket_id, cache: FrozenMap::new(map), spilled })
-                })
-                .collect(),
+            InnerCaches::Normal(_) => Vec::new(),
+            InnerCaches::Spilling(SpillingCaches { spilled_entries, .. }) => {
+                mem::take(spilled_entries)
+            }
         }
     }
+
+    /// Freezes the in-memory maps and pairs each bucket with its spilled entries,
+    /// as returned by [`finish_spilled_entries`] for the sorters of this cache.
+    fn freeze(
+        &mut self,
+        source_id: usize,
+        spilled: Vec<Vec<grenad::Reader<BufReader<File>>>>,
+    ) -> Vec<FrozenCache<'_, 'extractor>> {
+        let maps = match &mut self.caches {
+            InnerCaches::Normal(NormalCaches { caches }) => caches,
+            InnerCaches::Spilling(SpillingCaches { caches, .. }) => caches,
+        };
+
+        let mut spilled = spilled.into_iter();
+        maps.iter_mut()
+            .enumerate()
+            .map(|(bucket_id, map)| FrozenCache {
+                source_id,
+                bucket_id,
+                cache: FrozenMap::new(map),
+                spilled: spilled.next().unwrap_or_default(),
+            })
+            .collect()
+    }
+}
+
+/// Sorts the entries a sorter still holds in memory, writes them to disk
+/// and returns a reader for each of its chunks.
+fn finish_spilled_entries(
+    sorter: grenad::Sorter<MergeDeladdCboRoaringBitmaps>,
+) -> Result<Vec<grenad::Reader<BufReader<File>>>> {
+    sorter
+        .into_reader_cursors()?
+        .into_iter()
+        .map(ReaderCursor::into_inner)
+        .map(BufReader::new)
+        .map(|bufreader| grenad::Reader::new(bufreader).map_err(Into::into))
+        .collect()
 }
 
 /// SAFETY: No Thread-Local inside
@@ -428,8 +447,17 @@ pub fn transpose_and_freeze_caches<'a, 'extractor>(
     let width = caches.first().map(BalancedCaches::buckets).unwrap_or(0);
     let mut bucket_caches: Vec<_> = iter::repeat_with(Vec::new).take(width).collect();
 
-    for (thread_index, thread_cache) in caches.iter_mut().enumerate() {
-        for frozen in thread_cache.freeze(thread_index)? {
+    // Sorting and writing the spilled entries is most of the work of a freeze.
+    // The sorters own their data, unlike the maps that live in the allocator
+    // of their extraction thread, so all of them are finished in parallel.
+    let sorters: Vec<_> = caches.iter_mut().map(BalancedCaches::take_spilled_entries).collect();
+    let spilled: Vec<Vec<_>> = sorters
+        .into_par_iter()
+        .map(|sorters| sorters.into_par_iter().map(finish_spilled_entries).collect())
+        .collect::<Result<_>>()?;
+
+    for ((thread_index, thread_cache), spilled) in caches.iter_mut().enumerate().zip(spilled) {
+        for frozen in thread_cache.freeze(thread_index, spilled) {
             bucket_caches[frozen.bucket_id].push(frozen);
         }
     }
