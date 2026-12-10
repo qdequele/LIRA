@@ -930,6 +930,24 @@ Measured on 2026-12-09 on a 12-core Apple M6 Mac (32 GiB) that was running other
 - With N=2 the two batches start together; each takes 24 to 33 s, against 14 to 18 s alone. "extracting words" goes from 6.5 to 9 s alone to 6.5 to 13 s together, and "merging word proximity" from 2.3 to 3.3 s to 2.9 to 5.4 s.
 - Peak resident memory, sampled every 0.2 s: 3.6 to 4.1 GiB with N=1, 3.3 to 4.9 GiB with N=2; 5.0 and 5.1 GiB with 12 threads.
 - Both indexes hold 171,331 documents in every run, and the top 10 hits of 6 queries are the same on both indexes and in all runs.
+Time to searchable with 20 indexes, measured on 2026-12-10 on an AWS `c8gd.8xlarge` (Graviton4, 32 vCPU, 64 GiB, local NVMe, Ubuntu 24.04) that ran nothing else. Release build of commit `888938d`, which does not have entry 15 (it was merged later), default settings (16 indexing threads). TREC-COVID is split into 20 shares, one per index. Each request ends with a marker document; its time to searchable runs from the moment the client starts sending it to the first `GET /indexes/<uid>/documents/<marker>` that answers 200, polled every 20 ms. Three rounds; each round runs every case with N = 1, 4 and 20 in a rotated order. The table gives the median of the three runs.
+
+| Case | N | Median request | 99th percentile | Slowest request | Indexed |
+|---|---|---|---|---|---|
+| Burst: 8,566 documents to each index at once | 1 | 16.5 s | 29.6 s | 29.6 s | 5,720 docs/s |
+| | 4 | 10.9 s | 17.3 s | 17.3 s | 9,760 docs/s |
+| | 20 | 11.2 s | 17.4 s | 17.4 s | 9,708 docs/s |
+| Light stream: 500 documents to each index every 2 s for 120 s (5,000 docs/s) | 1 | 14.1 s | 37.2 s | 39.0 s | 4,097 docs/s |
+| | 4 | 2.1 s | 6.0 s | 7.1 s | 4,838 docs/s |
+| | 20 | 1.1 s | 2.7 s | 3.3 s | 4,941 docs/s |
+| Heavy stream: 2,000 documents to each index every 2 s for 120 s (20,000 docs/s) | 1 | 54.3 s | 131.3 s | 135.4 s | 10,593 docs/s |
+| | 4 | 23.7 s | 52.0 s | 56.2 s | 15,428 docs/s |
+| | 20 | 37.3 s | 89.7 s | 99.9 s | 13,313 docs/s |
+
+- With N=1 the light stream is already more than one batch at a time can index (4,097 of 5,000 docs/s), so a backlog builds for the whole run. With N=20 every request is searchable within 3.3 s.
+- No setting keeps up with the heavy stream. N=4 indexes the most and is faster than N=20: with 20 batches together, a batch takes 23 s at the median against 5 s with N=4, and a new batch waits for the slowest one of its tick.
+- The server uses 7 to 11 of the 32 cores on average, whatever N is. Peak resident memory: 3.5 to 8.5 GiB with N=1, 6.1 to 14.9 GiB with N=4, 6.9 to 19.3 GiB with N=20.
+- Runs repeat within 1.6 s for the medians, except the heavy stream (within 4 s), and every index holds the expected number of documents in all 27 runs.
 - index-scheduler: 7 new tests (two indexes together, the default of one batch per tick, a barrier task, an earlier task on the same index, a failing and a panicking batch, cancelation); the existing snapshots do not change.
 
 ### Limits
@@ -939,4 +957,5 @@ Measured on 2026-12-09 on a 12-core Apple M6 Mac (32 GiB) that was running other
 - Settings batches that reindex do not split the memory budget. Each batch keeps its own floor of 50 MiB of writer buffer per thread, so two batches use twice that floor.
 - The ordering rule is stricter than needed: any earlier task that is not a single-index document or settings operation stops the search for more batches.
 - An index evicted from the index cache while a concurrent batch uses it was not tested.
-- One loaded laptop: runs vary by up to 9 s. Not measured on a server, with more than two indexes, or with N > 2.
+- The two-index runs come from one loaded laptop, where runs vary by up to 9 s. The 20-index runs use default settings only: not measured with more indexing threads, with a larger `--max-indexing-memory`, or with document updates.
+- With many indexes and a heavy load, more concurrent batches do not help past a point: N=20 indexes less than N=4. A tick that starts a new batch as soon as one finishes, and a limit on how many batches share the indexing threads, are the next things to try.
