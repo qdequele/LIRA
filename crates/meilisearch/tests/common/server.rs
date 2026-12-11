@@ -553,6 +553,7 @@ pub fn default_settings(dir: impl AsRef<Path>) -> Opt {
             experimental_word_pair_ids: false,
             experimental_parallel_cache_freeze: false,
             experimental_ordered_index_writes: false,
+            experimental_adaptive_indexing_threads: false,
         },
         experimental_enable_metrics: false,
         experimental_allowed_ip_networks: vec![cidr::AnyIpCidr::Any],

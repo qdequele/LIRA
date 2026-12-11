@@ -164,12 +164,14 @@ async fn run_http(
             })
             .unwrap_or_else(PersonalizationService::disabled),
     );
-    let search_queue = SearchQueue::new(
+    let search_queue = SearchQueue::with_search_load(
         opt.experimental_search_queue_size,
         available_parallelism()
             .unwrap_or(NonZeroUsize::new(2).unwrap())
             .checked_mul(opt.experimental_nb_searches_per_core)
             .unwrap_or(NonZeroUsize::MAX),
+        // With --experimental-adaptive-indexing-threads, the indexer reads the search load.
+        index_scheduler.indexer_config().search_load().cloned(),
     )
     .with_time_to_abort(Duration::from_secs(
         usize::from(opt.experimental_drop_search_after) as u64
