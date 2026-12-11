@@ -353,7 +353,7 @@ mod tests {
         assert_eq!(third.current_num_threads(), 2);
         assert!(!std::ptr::eq(&*first, &*third));
         // The first pool still works for the batches that hold it.
-        assert_eq!(first.install(|| rayon::current_num_threads()).unwrap(), 4);
+        assert_eq!(first.install(rayon::current_num_threads).unwrap(), 4);
 
         let batch_config = indexer_config.with_thread_pool(&third);
         assert!(std::ptr::eq(batch_config.thread_pool(), &*third));

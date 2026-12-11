@@ -44,6 +44,7 @@ impl IndexScheduler {
         skip(self, index_wtxn, index, progress, embedder_stats),
         target = "indexing::scheduler"
     )]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_index_operation<'i>(
         &self,
         index_wtxn: &mut RwTxn<'i>,
@@ -677,6 +678,7 @@ impl IndexScheduler {
         Ok(congestion)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_dsr_update<'i>(
         &self,
         index_wtxn: &mut RwTxn<'i>,
