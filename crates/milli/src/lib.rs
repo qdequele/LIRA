@@ -31,6 +31,7 @@ pub mod prompt;
 pub mod proximity;
 pub mod score_details;
 pub mod search;
+mod search_load;
 pub mod sharding;
 pub mod stemming;
 mod thread_pool_no_abort;
@@ -64,6 +65,7 @@ pub use search::new::{
     execute_search, filtered_universe, DefaultSearchLogger, SearchContext, SearchLogger,
     VisualSearchLogger,
 };
+pub use search_load::SearchLoad;
 use serde::de::DeserializeSeed as _;
 use serde_json::Value;
 pub use thread_pool_no_abort::{CaughtPanic, ThreadPoolNoAbort, ThreadPoolNoAbortBuilder};

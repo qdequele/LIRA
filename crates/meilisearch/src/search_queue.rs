@@ -24,6 +24,7 @@ use std::time::Duration;
 
 use meilisearch_types::milli::progress::Progress;
 use meilisearch_types::milli::search::steps::TotalProcessingTimeStep;
+use meilisearch_types::milli::SearchLoad;
 use rand::rngs::StdRng;
 use rand::RngExt as _;
 use tokio::sync::{mpsc, oneshot};
@@ -70,6 +71,16 @@ impl Drop for Permit {
 
 impl SearchQueue {
     pub fn new(capacity: usize, paralellism: NonZeroUsize) -> Self {
+        Self::with_search_load(capacity, paralellism, None)
+    }
+
+    /// Like [`Self::new`], and records in `search_load`, when given, the number of search
+    /// requests in the instance (running and waiting) every time it changes.
+    pub fn with_search_load(
+        capacity: usize,
+        paralellism: NonZeroUsize,
+        search_load: Option<Arc<SearchLoad>>,
+    ) -> Self {
         // Search requests are going to wait until we're available anyway,
         // so let's not allocate any RAM and keep a capacity of 1.
         let (sender, receiver) = mpsc::channel(1);
@@ -88,6 +99,7 @@ impl SearchQueue {
             receiver,
             Arc::clone(&instance.searches_running),
             Arc::clone(&instance.searches_waiting_to_be_processed),
+            search_load,
         ));
 
         instance
@@ -119,6 +131,7 @@ impl SearchQueue {
         mut receive_new_searches: mpsc::Receiver<oneshot::Sender<Permit>>,
         metric_searches_running: Arc<AtomicUsize>,
         metric_searches_waiting: Arc<AtomicUsize>,
+        search_load: Option<Arc<SearchLoad>>,
     ) {
         let mut queue: Vec<oneshot::Sender<Permit>> = Default::default();
         let mut rng: StdRng = rand::make_rng();
@@ -152,6 +165,10 @@ impl SearchQueue {
                         searches_running += 1;
                         // if the search requests die, it's not a hard error on our side
                         let _ = search_request.send(Permit { sender: sender.clone() });
+                        // The `continue` skips the end of the loop, where the load is recorded.
+                        if let Some(search_load) = &search_load {
+                            search_load.record(searches_running + queue.len());
+                        }
                         continue;
                     } else if capacity == 0 {
                         // in the very specific case where we have a capacity of zero,
@@ -171,6 +188,9 @@ impl SearchQueue {
 
             metric_searches_running.store(searches_running, Ordering::Relaxed);
             metric_searches_waiting.store(queue.len(), Ordering::Relaxed);
+            if let Some(search_load) = &search_load {
+                search_load.record(searches_running + queue.len());
+            }
         }
     }
 
@@ -208,5 +228,48 @@ impl SearchQueue {
         } else {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    use meilisearch_types::milli::progress::Progress;
+    use meilisearch_types::milli::SearchLoad;
+
+    use super::SearchQueue;
+
+    #[actix_rt::test]
+    async fn search_queue_records_the_search_load() {
+        let progress = Progress::quiet();
+        let search_load = Arc::new(SearchLoad::new());
+        let queue = SearchQueue::with_search_load(
+            4,
+            NonZeroUsize::new(2).unwrap(),
+            Some(search_load.clone()),
+        );
+        assert_eq!(search_load.peak(), 0);
+
+        let permit1 =
+            tokio::time::timeout(Duration::from_secs(1), queue.try_get_search_permit(&progress))
+                .await
+                .unwrap()
+                .unwrap();
+        let permit2 =
+            tokio::time::timeout(Duration::from_secs(1), queue.try_get_search_permit(&progress))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(search_load.peak(), 2);
+
+        permit1.drop().await;
+        permit2.drop().await;
+        // The queue records the end of the searches when it handles the messages.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        // The peak of the last 60 seconds is still two.
+        assert_eq!(search_load.peak(), 2);
     }
 }

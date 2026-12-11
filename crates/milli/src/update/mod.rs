@@ -6,7 +6,8 @@ pub use self::document_types::*;
 pub use self::facet::bulk::FacetsUpdateBulk;
 pub use self::helpers::*;
 pub use self::indexer_config::{
-    default_thread_pool_and_threads, IndexerConfig, RuntimeTogglableFeatures, S3SnapshotOptions,
+    adaptive_thread_count, default_thread_pool_and_threads, AdaptiveIndexingThreads,
+    BatchThreadPool, IndexerConfig, RuntimeTogglableFeatures, S3SnapshotOptions,
     StaticIndexerConfig,
 };
 pub use self::new::indexer::request_threads;

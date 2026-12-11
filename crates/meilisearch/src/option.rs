@@ -14,8 +14,10 @@ use byte_unit::{Byte, ParseError, UnitType};
 use clap::Parser;
 use itertools::Itertools as _;
 use meilisearch_types::features::InstanceTogglableFeatures;
-use meilisearch_types::milli::update::{S3SnapshotOptions, StaticIndexerConfig};
-use meilisearch_types::milli::{EmbedderFailureModes, ThreadPoolNoAbortBuilder};
+use meilisearch_types::milli::update::{
+    AdaptiveIndexingThreads, S3SnapshotOptions, StaticIndexerConfig,
+};
+use meilisearch_types::milli::{EmbedderFailureModes, SearchLoad, ThreadPoolNoAbortBuilder};
 use rustls::server::{ServerSessionMemoryCache, WebPkiClientVerifier};
 use rustls::RootCertStore;
 use rustls_pemfile::{certs, ec_private_keys, rsa_private_keys};
@@ -67,6 +69,8 @@ const MEILI_EXPERIMENTAL_SEARCH_THREADS: &str = "MEILI_EXPERIMENTAL_SEARCH_THREA
 const MEILI_EXPERIMENTAL_WORD_PAIR_IDS: &str = "MEILI_EXPERIMENTAL_WORD_PAIR_IDS";
 const MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE: &str = "MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE";
 const MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES: &str = "MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES";
+const MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS: &str =
+    "MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS";
 const MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE: &str =
     "MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE";
 const MEILI_EXPERIMENTAL_MAX_NUMBER_OF_BATCHED_TASKS: &str =
@@ -902,6 +906,15 @@ pub struct IndexerOpts {
     #[clap(long, env = MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES)]
     #[serde(default)]
     pub experimental_ordered_index_writes: bool,
+
+    /// Experimental: each indexing batch chooses its number of indexing threads from the
+    /// search load of the last 60 seconds. With no search, a batch uses every core, or
+    /// `--max-indexing-threads` when it is set; with searches, it leaves two threads per
+    /// search request and one more for the database writer, down to a quarter of them. Off
+    /// by default, to compare it with the fixed number of threads on the same binary.
+    #[clap(long, env = MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS)]
+    #[serde(default)]
+    pub experimental_adaptive_indexing_threads: bool,
 }
 
 impl IndexerOpts {
@@ -915,6 +928,7 @@ impl IndexerOpts {
             experimental_word_pair_ids,
             experimental_parallel_cache_freeze,
             experimental_ordered_index_writes,
+            experimental_adaptive_indexing_threads,
         } = self;
         if let Some(max_indexing_memory) = max_indexing_memory.0 {
             export_to_env_if_not_present(
@@ -948,6 +962,10 @@ impl IndexerOpts {
             MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES,
             experimental_ordered_index_writes.to_string(),
         );
+        export_to_env_if_not_present(
+            MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS,
+            experimental_adaptive_indexing_threads.to_string(),
+        );
     }
 }
 
@@ -963,6 +981,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             experimental_word_pair_ids,
             experimental_parallel_cache_freeze,
             experimental_ordered_index_writes,
+            experimental_adaptive_indexing_threads,
         } = other;
 
         let thread_pool = ThreadPoolNoAbortBuilder::new_for_indexing()
@@ -989,6 +1008,12 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             max_nb_chunks: Default::default(),
             s3_snapshot_options: None,
             embedder_failure_modes: experimental_config_embedder_failure_modes,
+            adaptive_indexing_threads: experimental_adaptive_indexing_threads.then(|| {
+                AdaptiveIndexingThreads::new(
+                    max_indexing_threads.unwrap_or_else(num_cpus::get),
+                    Arc::new(SearchLoad::new()),
+                )
+            }),
         })
     }
 }

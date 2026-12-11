@@ -170,9 +170,10 @@ impl Service {
                 as Box<dyn tracing_subscriber::Layer<SubscriberForSecondLayer> + Send + Sync>)
                 .with_filter(tracing_subscriber::filter::Targets::new()),
         );
-        let search_queue = SearchQueue::new(
+        let search_queue = SearchQueue::with_search_load(
             self.options.experimental_search_queue_size,
             NonZeroUsize::new(1).unwrap(),
+            self.index_scheduler.indexer_config().search_load().cloned(),
         );
         let personalization_service = self
             .options
