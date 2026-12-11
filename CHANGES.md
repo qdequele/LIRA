@@ -788,7 +788,7 @@ A profile of a document import on a 32-core server showed one thread working alo
 
 ### Result
 
-Measured on 2026-12-09 on an AWS `c8gd.8xlarge` (Graviton4, 32 vCPU, 64 GiB, local NVMe, Ubuntu 24.04) that ran nothing else. Release builds of commit `b67f7aa` with and without the change, alternated: two binaries, measured before the launch option existed. "After" is what the option turns on. Not measured yet with one binary and the option off and on. Times go from the first request to the end of the last task, on an empty database.
+Measured on 2026-12-09 on an AWS `c8gd.8xlarge` (Graviton4, 32 vCPU, 64 GiB, local NVMe, Ubuntu 24.04) that ran nothing else. Release builds of commit `b67f7aa` with and without the change, alternated: two binaries, measured before the launch option existed. "After" is what the option turns on. The comparison with one binary and the option off and on is below. Times go from the first request to the end of the last task, on an empty database.
 
 TREC-COVID from IRBench (171,331 documents, 218 MB), one request, default settings:
 
@@ -812,6 +812,18 @@ Hackernews (1,000,000 documents in ten files of 100,000, 460 MB), every field se
 - The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical on an index built by each build, in the three runs with 16 threads.
 - A unit test fills the caches of four threads, makes every entry spill, and checks that the merge gives the same entries with the serial freeze, with the parallel one, and with no spill.
 - milli's tests pass. Clippy passes on both editions.
+
+Measured again on 2026-12-11 on the same instance type (AWS `c8gd.8xlarge`, nothing else running), with one release binary of `main` at `a1cbb76` and the option off and on. Three rounds, with the configurations alternated in each round; default indexing threads (16); empty database; same datasets and settings as above; times from the first request to the end of the last task. Entries 14, 15 and 16 were measured in the same rounds. Each cell gives the three runs and their median.
+
+| | No option | Parallel cache freeze | Change |
+|---|---|---|---|
+| TREC-COVID, one request | 23.3, 23.6, 24.8 s (23.6 s) | 15.1, 15.3, 16.2 s (15.3 s) | -35% |
+| Hackernews, ten requests enqueued together | 51.6, 54.1, 54.8 s (54.1 s) | 37.9, 38.1, 38.4 s (38.1 s) | -30% |
+
+- Median step times: "merging word proximity" goes from 10.3 s to 3.4 s on TREC-COVID and from 17.0 s to 6.1 s on hackernews, "merging word caches" from 1.8 s to 0.8 s and from 9.6 s to 4.4 s. The other steps do not move.
+- Peak resident memory is unchanged: 7.4 GB and 7.3 GB on TREC-COVID, 9.4 GB on hackernews.
+- No task failed. The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical with the option off and on, in the three rounds.
+- With the options of entries 14 and 15 also on: 13.7, 14.1, 14.5 s (median 14.1 s, -40%) on TREC-COVID and 43.0, 45.3, 46.6 s (median 45.3 s, -16%) on hackernews. On hackernews this is slower than the cache freeze alone; entry 15 explains why.
 
 ### Limits
 
@@ -852,9 +864,21 @@ Measured on 2026-12-10 on a MacBook (12 cores, 32 GiB) that was also running oth
 - All 171,331 documents are indexed. The answers to the 100 TREC-COVID queries (50 hits, ranking score details) are identical with the option off and on, at both memory settings.
 - A unit test indexes, updates and deletes documents with the option off and on, and compares the six word databases entry by entry.
 
+Measured on 2026-12-11 on an AWS `c8gd.8xlarge` (32 vCPU, 16 indexing threads), one binary of `main` at `a1cbb76`, option off and on, three alternated rounds; method in entry 13. Each cell gives the three runs and their median.
+
+| | Option off | Option on | Change of the median |
+|---|---|---|---|
+| TREC-COVID, batch | 23.3, 23.6, 24.8 s (23.6 s) | 22.9, 23.1, 24.4 s (23.1 s) | -2% |
+| TREC-COVID, "extracting words" | 3.68, 3.78, 4.14 s | 3.30, 3.35, 3.53 s | -11% |
+| Hackernews, ten requests, batches | 51.6, 54.1, 54.8 s (54.1 s) | 50.6, 51.2, 55.5 s (51.2 s) | -5% |
+| Hackernews, "extracting words" | 8.31, 8.37, 8.74 s | 7.52, 7.64, 8.62 s | -9% |
+
+- "Extracting words" is shorter, with ranges that do not overlap on TREC-COVID and that overlap on hackernews. The batch times overlap on both datasets: with 16 threads the extraction is 3.8 s of a 23.6 s batch, so the gain does not show on the whole batch.
+- Peak resident memory does not move (7.4 GB, 9.4 GB). No task failed, and the answers to the 100 TREC-COVID queries are identical with the option off and on.
+
 ### Limits
 
-- One machine, Arm, 6 threads, with other work running on it. Not measured on a server with more threads.
+- The laptop measurement is one machine, Arm, 6 threads, with other work running on it. On the 32-vCPU server the batch does not get measurably shorter.
 - Only document imports with proximity precision `byWord` use this path. Settings changes keep the old path.
 - Document updates and deletions were tested for equality only; their speed was not measured.
 
@@ -895,12 +919,28 @@ Measured on 2026-12-10 on a MacBook (Apple silicon, 12 cores, other work running
 - A new unit test merges 300,000 keys from three sources, one of which spills, over two key ranges, and checks that they come out once each, in order, with the merged values.
 - milli tests, clippy on both editions and the OpenAPI summary check pass. The existing tests run with the option off; the new unit test covers the sorted merge.
 
+Measured on 2026-12-11 on an AWS `c8gd.8xlarge` (32 vCPU, 16 indexing threads), one binary of `main` at `a1cbb76`, option off and on, three alternated rounds; method in entry 13. Each cell gives the three runs and their median.
+
+| | Option off | Option on | Change of the median |
+|---|---|---|---|
+| TREC-COVID, batch | 23.3, 23.6, 24.8 s (23.6 s) | 22.3, 22.9, 23.1 s (22.9 s) | -3% |
+| TREC-COVID, "waiting for database writes" | 5.6, 6.0, 6.2 s | 1.4, 1.4, 1.4 s | -77% |
+| TREC-COVID, "merging word proximity" | 9.8, 10.3, 10.5 s | 13.5, 14.1, 14.3 s | +37% |
+| Hackernews, ten requests, batches | 51.6, 54.1, 54.8 s (54.1 s) | 58.2, 58.4, 63.0 s (58.4 s) | +8% |
+| Hackernews, "waiting for database writes" | 11.9, 12.0, 12.7 s | 3.1, 3.1, 3.1 s | -74% |
+| Hackernews, "merging word proximity" | 15.2, 17.0, 17.3 s | 29.5, 29.5, 33.6 s | +74% |
+
+- **On this server the option does not shorten the import, and it lengthens it on hackernews.** The wait for the database writer drops as on the laptop, but the merge of the word proximity takes longer by as much or more. "Merging word caches" also grows on hackernews (9.6 s to 11.3 s).
+- With the parallel cache freeze and the word pair ids also on, the same happens: "merging word proximity" is 6.4 s on TREC-COVID and 20.2 s on hackernews, against 3.4 s and 6.1 s with the cache freeze alone, and the hackernews import takes 45.3 s against 38.1 s.
+- The size of the database directory after the import changes: 1,215 MB against 1,505 MB on TREC-COVID, 4,429 MB against 4,138 MB on hackernews. The cause was not looked for.
+- Peak resident memory does not move (7.4 GB, 9.4 GB). No task failed, and the answers to the 100 TREC-COVID queries are identical with the option off and on.
+
 ### Limits
 
 - The update case gains little. Its keys land inside the tree, between existing keys, where the rightmost-leaf finger does not apply, and each put still descends from the root: about 70% of the replayed put time is that descent. A prototype of a finger that serves any leaf, in ZeroDB (draft ADR-0053, not merged, needs approval), brings "waiting for database writes" in the update case from 1.81 s to 1.13–1.21 s and the batch from 8.7–8.9 s to 7.4–7.8 s, with the same answers, measured the same way through a local `[patch]` against ZeroDB `462d66f`. LIRA does not use it.
-- Each merge starts one thread per bucket, so as many threads as rayon has, next to the rayon pool. Not measured on a machine with more cores yet: a 32-core server would run 32 merge threads and one sequencing thread, whose throughput could become the limit.
+- Each merge starts one thread per bucket, so as many threads as rayon has, next to the rayon pool, and one thread interleaves their output. On the 32-vCPU server the merges take longer with the option than without (see the result). Which part is slow, the single interleaving thread or the sorted merge of each bucket, was not profiled.
 - Replacing the lock taken by `flume`'s `len` on every frame with an atomic flag was tried and dropped: no measurable change (indexing 10.76 s against 10.90 s, minimum of three runs), likely because each merge now sends its frames from one thread.
-- Not measured yet: hackernews, a server with many cores, document deletions.
+- Not measured yet: document updates and deletions on a server, and a profile of the merge with the option on.
 
 ## 16. Index batches on different indexes at the same time (experimental)
 
@@ -932,6 +972,18 @@ Measured on 2026-12-09 on a 12-core Apple M6 Mac (32 GiB) that was running other
 - Both indexes hold 171,331 documents in every run, and the top 10 hits of 6 queries are the same on both indexes and in all runs.
 - index-scheduler: 7 new tests (two indexes together, the default of one batch per tick, a barrier task, an earlier task on the same index, a failing and a panicking batch, cancelation); the existing snapshots do not change.
 
+Measured on 2026-12-11 on an AWS `c8gd.8xlarge` (32 vCPU, 64 GiB, 16 indexing threads) that ran nothing else, one binary of `main` at `a1cbb76`, three alternated rounds; method in entry 13. TREC-COVID (171,331 documents) is sent to four empty indexes at the same time; the time goes from the first request to the end of the last task. "Three options" are the parallel cache freeze, the word pair ids and the ordered index writes (entries 13 to 15). Each cell gives the three runs and their median.
+
+| | Time | Change of the median | Peak resident memory |
+|---|---|---|---|
+| N=1, no option | 91.0, 92.7, 99.8 s (92.7 s) | | 10.3 GB |
+| N=4 | 68.9, 69.2, 75.3 s (69.2 s) | -25% | 14.2 GB |
+| N=1, three options | 55.3, 56.3, 56.7 s (56.3 s) | -39% | 7.7 GB |
+| N=4, three options | 35.9, 36.8, 47.1 s (36.8 s) | -60% | 15.8 GB |
+
+- No task failed, and every index holds its documents. Search answers were not compared in these runs.
+- The second round of "N=4, three options" took 47.1 s against 35.9 and 36.8 s for the others; the cause was not looked for.
+
 ### Limits
 
 - A tick waits for its slowest batch: no new batch starts when one finishes early. The `finishedAt` of every batch of a tick is the end of the tick.
@@ -939,4 +991,4 @@ Measured on 2026-12-09 on a 12-core Apple M6 Mac (32 GiB) that was running other
 - Settings batches that reindex do not split the memory budget. Each batch keeps its own floor of 50 MiB of writer buffer per thread, so two batches use twice that floor.
 - The ordering rule is stricter than needed: any earlier task that is not a single-index document or settings operation stops the search for more batches.
 - An index evicted from the index cache while a concurrent batch uses it was not tested.
-- One loaded laptop: runs vary by up to 9 s. Not measured on a server, with more than two indexes, or with N > 2.
+- The laptop runs vary by up to 9 s. The server measurement is one dataset, four indexes of the same size and N=4 only.
