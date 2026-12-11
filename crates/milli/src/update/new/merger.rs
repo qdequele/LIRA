@@ -245,7 +245,7 @@ pub fn merge_and_send_facet_docids(
             Ok(facet_field_ids_delta)
         },
         |key, value| {
-            // Like `FacetDocidsSender::write_raw` and `delete`, the facet kind picks the database.
+            // Like `FacetDocidsSender::delete`, the facet kind picks the database.
             let (facet_kind, key) = FacetKind::extract_from_key(key);
             let database = super::channel::Database::from(facet_kind);
             match value {
