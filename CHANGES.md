@@ -1001,7 +1001,7 @@ Status: not merged. Behind `--experimental-adaptive-indexing-threads`, off by de
 
 - A new launch option, `--experimental-adaptive-indexing-threads` (environment variable `MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS`, configuration key `experimental_adaptive_indexing_threads`). With the option off, the search queue records nothing and every batch uses the indexing thread pool built at startup, as in Meilisearch v1.60.0.
 - With the option on, the search queue records the number of search requests in the instance (running and waiting) every time it changes, in a `SearchLoad` (`crates/milli/src/search_load.rs`). It keeps the peak of each of the last 60 seconds; a level holds until the next change.
-- At its start, each indexing batch (documents, settings, document edition and deletion, dynamic search rules, removal of shards) takes `threads = clamp(cap - 2 * peak - 1, max(1, cap / 4), cap)` threads, where `cap` is `--max-indexing-threads` when it is set and the number of logical cores otherwise, and `peak` is the search peak of the last 60 seconds: two threads per search request in the window, and one for the database writer. With no search in the window, the batch takes `cap` threads. The first rule left one thread per search request, and on 32 cores with 8 search clients it chose 23 threads, which cut search throughput by 20%, as much as a fixed 32 threads, while 16 threads left it unchanged.
+- At its start, each indexing batch (documents, settings, document edition and deletion, dynamic search rules, removal of shards) takes `threads = clamp(cap - 2 * peak - 1, max(1, cap / 4), cap)` threads, where `cap` is `--max-indexing-threads` when it is set and the number of logical cores otherwise, and `peak` is the search peak of the last 60 seconds: two threads per search request in the window, and one for the database writer. With no search in the window, the batch takes `cap` threads. A first rule, `cap - peak - 1`, left one thread per search request: measured on 2026-12-11 with the method of the Result section and 8 search clients, it chose 23 threads, and searches lost 20% of their throughput (3,211 searches/s against 4,020 with 16 threads; p99 8.7 against 7.2 ms).
 - A rayon pool cannot be resized, so the batch gets a pool of that size. The last pool built is kept: a batch that chooses the same size reuses it, so batches processed at the same time (`--experimental-max-concurrent-index-batches`) share one pool. A replaced pool stops when the last batch that uses it ends. The whole batch, its settings update included, runs on the pool it took at its start. A debug log, target `indexing::threads`, gives the threads and the search peak of each batch.
 - The pool built at startup (half the cores by default) is still built with the option on: the dump import, the upgrade of the dynamic search rules and the settings applied outside a batch use it.
 - Files changed: `crates/milli/src/search_load.rs`, `crates/milli/src/update/indexer_config.rs`, `crates/index-scheduler/src/scheduler/process_batch.rs`, `process_index_operation.rs`, `process_upgrade.rs`, `enterprise_edition/network.rs`, `crates/meilisearch/src/search_queue.rs`, `main.rs`, and the option in `option.rs` and the analytics.
@@ -1012,12 +1012,39 @@ The indexing thread pool has half the cores by default, so that searches find fr
 
 ### Result
 
-Not measured yet.
+Measured on 2026-12-11 on an AWS `c8gd.8xlarge` (32 vCPU, 64 GiB). Each run imports the 1,000,000 hackernews documents (ten requests of 100,000) into one index while closed-loop clients search a second index, TREC-COVID (171,331 documents), with its 100 queries. `--experimental-parallel-cache-freeze` and `--experimental-word-pair-ids` are on in every run. The import time runs from the first document request to the end of the last task; the search figures cover the requests sent during the import. Medians of three alternated runs. t16 is the default (16 threads on 32 vCPU), t32 is `--max-indexing-threads 32`. The indexing threads were counted every half second. Every import indexed the 1,000,000 documents and no search request failed. Without an import, 8 clients get 4,260 searches/s, p50 1.5 ms and p99 7.1 ms.
+
+| Search load | Configuration | Indexing threads | Import | Searches/s | Search p99 / p99.9 | Peak RSS |
+|---|---|---|---|---|---|---|
+| None | t16 | 16 | 38.3 s | | | 10.5 GB |
+| None | t32 | 32 | 36.0 s | | | 12.9 GB |
+| None | adaptive | 32 | 35.9 s | | | 12.9 GB |
+| 2 clients | t16 | 16 | 38.1 s | 1,089 | 7.1 / 7.4 ms | 10.6 GB |
+| 2 clients | t32 | 32 | 36.2 s | 899 | 8.2 / 14.6 ms | 13.2 GB |
+| 2 clients | adaptive | 27 | 35.5 s | 1,031 | 7.2 / 7.9 ms | 12.3 GB |
+| 8 clients | t16 | 16 | 38.5 s | 4,076 | 7.2 / 7.6 ms | 10.7 GB |
+| 8 clients | t32 | 32 | 37.2 s | 3,216 | 9.9 / 16.6 ms | 13.3 GB |
+| 8 clients | adaptive | 15 | 39.1 s | 4,099 | 7.2 / 7.6 ms | 10.2 GB |
+
+A burst of 32 clients for 15 s, starting 5 s into the import after a minute without searches (search p99 and maximum during the import):
+
+| Configuration | Indexing threads | Import | Searches/s | Search p99 / max | Peak RSS |
+|---|---|---|---|---|---|
+| t16 | 16 | 38.4 s | 3,416 | 22 / 37 ms | 10.8 GB |
+| t32 | 32 | 37.1 s | 2,657 | 37 / 203 ms | 13.4 GB |
+| adaptive | 32 | 37.2 s | 2,751 | 36 / 191 ms | 13.4 GB |
+
+The rows without searches and the burst were measured with the first rule; with no search in the last minute, both rules give `cap`, so they apply to the current rule.
+
+- Without searches, the import is 6% shorter than with the default, for 2.4 GB more peak memory.
+- With 2 search clients, the import is 7% shorter than with the default, and searches lose 5% of their throughput (17% with 32 threads); their p99 does not move.
+- With 8 search clients, searches lose nothing, and the import is 1.6% longer than with the default: 15 threads instead of 16.
+- During a burst that starts in a batch, the batch already holds every core: adaptive behaves like t32.
+- In each 2-client adaptive run, one half-second sample at the start of the import counted 44 to 49 threads: the pool of the setup indexing was stopping while the new pool started. Every other sample counted 27.
 
 ### Limits
 
 - The decision is taken at the start of a batch: a burst of searches that arrives during a batch competes with it for the cores until the batch ends.
-- Peak memory with more indexing threads was not measured. The writer buffers and the extractors take memory per thread.
 - The signal counts requests, not their CPU cost: a cheap search and an expensive one count the same, and a request waiting in the queue counts as one.
 - The window (60 s), the margin (two threads per search request and one for the database writer) and the floor (a quarter of `cap`) are fixed.
 - The pool built at startup stays alive with the option on, with its idle threads.
