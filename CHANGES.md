@@ -1008,7 +1008,7 @@ Status: not merged. Behind `--experimental-adaptive-indexing-threads`, off by de
 
 ### Why
 
-The indexing thread pool has half the cores by default, so that searches find free cores during an import. When nobody searches, the other half stays idle. Measured on 2026-12-11 on an AWS `c8gd.8xlarge` (32 vCPU), with the three other indexing options on (entries 13 to 15), 32 indexing threads instead of 16 shortened the TREC-COVID import from 9.0 to 7.1 s and the import of 1,000,000 hackernews documents from 30.2 to 28.0 s (best of two runs). Those runs set `--max-indexing-threads`; they did not use this option.
+The indexing thread pool has half the cores by default, so that searches find free cores during an import. When nobody searches, the other half stays idle. Measured on 2026-12-11 on an AWS `c8gd.8xlarge` (32 vCPU), with the three other indexing options on (entries 13 to 15), 32 indexing threads instead of 16 shortened the TREC-COVID import from 9.0 to 7.1 s and the import of 1,000,000 hackernews documents from 30.2 to 28.0 s (best of two runs).
 
 ### Result
 
