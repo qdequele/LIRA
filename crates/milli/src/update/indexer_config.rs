@@ -225,12 +225,18 @@ impl Default for StaticIndexerConfig {
 /// `search_peak`, the peak number of search requests in the instance at once over the last
 /// minute.
 ///
-/// With no search, the batch uses `cap` threads. Otherwise it leaves one thread per search
-/// request and one more, without going under a quarter of `cap` (at least one thread).
+/// With no search, the batch uses `cap` threads. Otherwise it leaves two threads per search
+/// request and one more for the database writer, without going under a quarter of `cap` (at
+/// least one thread). One thread per search request was too few: searches need about one core
+/// each, and the server's other threads need cores too.
 pub fn adaptive_thread_count(cap: usize, search_peak: usize) -> usize {
     let cap = cap.max(1);
     let floor = (cap / 4).max(1);
-    let wanted = if search_peak == 0 { cap } else { cap.saturating_sub(search_peak + 1) };
+    let wanted = if search_peak == 0 {
+        cap
+    } else {
+        cap.saturating_sub(search_peak.saturating_mul(2).saturating_add(1))
+    };
     wanted.clamp(floor, cap)
 }
 
@@ -313,8 +319,10 @@ mod tests {
     #[test]
     fn adaptive_thread_count_from_search_peak() {
         assert_eq!(adaptive_thread_count(32, 0), 32);
-        assert_eq!(adaptive_thread_count(32, 1), 30);
-        assert_eq!(adaptive_thread_count(32, 3), 28);
+        assert_eq!(adaptive_thread_count(32, 1), 29);
+        assert_eq!(adaptive_thread_count(32, 2), 27);
+        assert_eq!(adaptive_thread_count(32, 3), 25);
+        assert_eq!(adaptive_thread_count(32, 8), 15);
         assert_eq!(adaptive_thread_count(32, 100), 8);
         assert_eq!(adaptive_thread_count(1, 0), 1);
         assert_eq!(adaptive_thread_count(1, 5), 1);
@@ -347,10 +355,10 @@ mod tests {
         let second = indexer_config.batch_thread_pool().unwrap();
         assert!(std::ptr::eq(&*first, &*second));
 
-        // A search arrives: 4 - 1 - 1 = 2 threads, in a new pool.
+        // A search arrives: 4 - 2 * 1 - 1 = 1 thread, in a new pool.
         search_load.record(1);
         let third = indexer_config.batch_thread_pool().unwrap();
-        assert_eq!(third.current_num_threads(), 2);
+        assert_eq!(third.current_num_threads(), 1);
         assert!(!std::ptr::eq(&*first, &*third));
         // The first pool still works for the batches that hold it.
         assert_eq!(first.install(rayon::current_num_threads).unwrap(), 4);

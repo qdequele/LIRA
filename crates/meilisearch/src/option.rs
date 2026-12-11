@@ -909,9 +909,9 @@ pub struct IndexerOpts {
 
     /// Experimental: each indexing batch chooses its number of indexing threads from the
     /// search load of the last 60 seconds. With no search, a batch uses every core, or
-    /// `--max-indexing-threads` when it is set; with searches, it leaves one thread per
-    /// search request and one more, down to a quarter of them. Off by default, to compare it
-    /// with the fixed number of threads on the same binary.
+    /// `--max-indexing-threads` when it is set; with searches, it leaves two threads per
+    /// search request and one more for the database writer, down to a quarter of them. Off
+    /// by default, to compare it with the fixed number of threads on the same binary.
     #[clap(long, env = MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS)]
     #[serde(default)]
     pub experimental_adaptive_indexing_threads: bool,
