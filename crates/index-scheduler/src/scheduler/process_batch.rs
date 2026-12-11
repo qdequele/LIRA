@@ -183,6 +183,11 @@ impl IndexScheduler {
                 self.scheduler.waker.send(ModifiedTasks::Some { ids }).unwrap();
 
                 let pre_commit_dabases_sizes = index.database_sizes(&index_wtxn)?;
+                // One pool for the whole batch.
+                let thread_pool = self
+                    .indexer_config()
+                    .batch_thread_pool()
+                    .map_err(|e| Error::from_milli(e, Some(index_name.clone())))?;
                 let (tasks, congestion) = self.apply_index_operation(
                     &mut index_wtxn,
                     &index,
@@ -190,6 +195,7 @@ impl IndexScheduler {
                     &progress,
                     current_batch.embedder_stats.clone(),
                     network,
+                    &thread_pool,
                 )?;
 
                 {
@@ -562,6 +568,11 @@ impl IndexScheduler {
                 let index_uid = DsrIndex;
                 let index;
                 let must_stop_processing = self.scheduler.must_stop_processing.clone();
+                // One pool for the whole batch.
+                let thread_pool = self
+                    .indexer_config()
+                    .batch_thread_pool()
+                    .map_err(|e| Error::from_milli(e, Some(DsrIndex::dsr_uid().to_string())))?;
 
                 let settings_congestion = if must_create_index {
                     // create the index if it doesn't already exist
@@ -576,6 +587,7 @@ impl IndexScheduler {
                         &progress,
                         &must_stop_processing,
                         current_batch.embedder_stats.clone(),
+                        &thread_pool,
                     )?;
 
                     // commit the settings change before applying the document change
@@ -602,7 +614,7 @@ impl IndexScheduler {
                         &mut index_wtxn,
                         &db_fields_ids_map,
                         &progress,
-                        self.indexer_config(),
+                        self.indexer_config().with_thread_pool(&thread_pool),
                         &must_stop_processing,
                         self.ip_policy(),
                     )
@@ -637,6 +649,7 @@ impl IndexScheduler {
                     current_batch.embedder_stats.clone(),
                     tasks,
                     &progress,
+                    &thread_pool,
                 )?;
 
                 {

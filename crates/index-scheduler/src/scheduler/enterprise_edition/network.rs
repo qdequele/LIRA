@@ -395,6 +395,11 @@ impl IndexScheduler {
     ) -> crate::Result<u64> {
         let mut deleted_documents = 0;
         let mut indexer_alloc = Bump::new();
+        // One pool for the whole batch.
+        let thread_pool = self
+            .indexer_config()
+            .batch_thread_pool()
+            .map_err(|e| crate::Error::from_milli(e, None))?;
 
         let scheduler_rtxn = self.env.read_txn()?;
 
@@ -449,6 +454,7 @@ impl IndexScheduler {
                     &indexer_alloc,
                     progress,
                     must_stop_processing,
+                    &thread_pool,
                 )
                 .map_err(err)?;
 
@@ -545,6 +551,7 @@ impl IndexScheduler {
         indexer_alloc: &Bump,
         progress: &Progress,
         must_stop_processing: &milli::MustStopProcessing,
+        thread_pool: &milli::ThreadPoolNoAbort,
     ) -> crate::Result<(), milli::Error> {
         let index_rtxn = index.read_txn()?;
         let fields_ids_map = index.fields_ids_map(&index_rtxn)?;
@@ -558,7 +565,7 @@ impl IndexScheduler {
         let mut indexer = indexer::DocumentDeletion::new();
         indexer.delete_documents_by_docids(documents_to_delete);
         let document_changes = indexer.into_changes(indexer_alloc, primary_key);
-        let indexer_config = self.indexer_config();
+        let indexer_config = self.indexer_config().with_thread_pool(thread_pool);
         let pool = indexer_config.thread_pool();
 
         indexer::index(
