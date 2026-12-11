@@ -41,7 +41,7 @@ impl IndexScheduler {
     /// The list of processed tasks.
     #[tracing::instrument(
         level = "trace",
-        skip(self, index_wtxn, index, progress, embedder_stats),
+        skip(self, index_wtxn, index, progress, embedder_stats, thread_pool),
         target = "indexing::scheduler"
     )]
     #[allow(clippy::too_many_arguments)]
