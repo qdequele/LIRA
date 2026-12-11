@@ -143,7 +143,7 @@ experimental_reduce_indexing_memory_usage = false
 # experimental_ordered_index_writes = false
 
 # Experimental (LIRA): each indexing batch chooses its number of indexing threads from the search
-# load of the last 60 seconds, up to `max_indexing_threads` or all the cores. See CHANGES.md.
+# load of the last 60 seconds, up to `max_indexing_threads` or all the cores. See CHANGES.md, entry 17.
 # experimental_adaptive_indexing_threads = false
 
 # Experimentally reduces the maximum number of tasks that will be processed at once, see: <https://github.com/orgs/meilisearch/discussions/713>

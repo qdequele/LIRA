@@ -992,3 +992,32 @@ Measured on 2026-12-11 on an AWS `c8gd.8xlarge` (32 vCPU, 64 GiB, 16 indexing th
 - The ordering rule is stricter than needed: any earlier task that is not a single-index document or settings operation stops the search for more batches.
 - An index evicted from the index cache while a concurrent batch uses it was not tested.
 - The laptop runs vary by up to 9 s. The server measurement is one dataset, four indexes of the same size and N=4 only.
+
+## 17. Indexing threads chosen from the search load (experimental)
+
+Status: not merged. Behind `--experimental-adaptive-indexing-threads`, off by default.
+
+### What
+
+- A new launch option, `--experimental-adaptive-indexing-threads` (environment variable `MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS`, configuration key `experimental_adaptive_indexing_threads`). With the option off, the search queue records nothing and every batch uses the indexing thread pool built at startup, as in Meilisearch v1.60.0.
+- With the option on, the search queue records the number of search requests in the instance (running and waiting) every time it changes, in a `SearchLoad` (`crates/milli/src/search_load.rs`). It keeps the peak of each of the last 60 seconds; a level holds until the next change.
+- At its start, each indexing batch (documents, settings, document edition and deletion, dynamic search rules, removal of shards) takes `threads = clamp(cap - peak - 1, cap / 4, cap)` threads, where `cap` is `--max-indexing-threads` when it is set and the number of logical cores otherwise, and `peak` is the search peak of the last 60 seconds. With no search in the window, the batch takes `cap` threads. The floor is at least one thread.
+- A rayon pool cannot be resized, so the batch gets a pool of that size. The last pool built is kept: a batch that chooses the same size reuses it, so batches processed at the same time (`--experimental-max-concurrent-index-batches`) share one pool. A replaced pool stops when the last batch that uses it ends. The whole batch, its settings update included, runs on the pool it took at its start. A debug log, target `indexing::threads`, gives the threads and the search peak of each batch.
+- The pool built at startup (half the cores by default) is still built with the option on: the dump import, the upgrade of the dynamic search rules and the settings applied outside a batch use it.
+- Files changed: `crates/milli/src/search_load.rs`, `crates/milli/src/update/indexer_config.rs`, `crates/index-scheduler/src/scheduler/process_batch.rs`, `process_index_operation.rs`, `process_upgrade.rs`, `enterprise_edition/network.rs`, `crates/meilisearch/src/search_queue.rs`, `main.rs`, and the option in `option.rs` and the analytics.
+
+### Why
+
+The indexing thread pool has half the cores by default, so that searches find free cores during an import. When nobody searches, the other half stays idle. Measured on 2026-12-11 on an AWS `c8gd.8xlarge` (32 vCPU), with the three other indexing options on (entries 13 to 15), 32 indexing threads instead of 16 shortened the TREC-COVID import from 9.0 to 7.1 s and the import of 1,000,000 hackernews documents from 30.2 to 28.0 s (best of two runs). Those runs set `--max-indexing-threads`; they did not use this option.
+
+### Result
+
+Not measured yet.
+
+### Limits
+
+- The decision is taken at the start of a batch: a burst of searches that arrives during a batch competes with it for the cores until the batch ends.
+- Peak memory with more indexing threads was not measured. The writer buffers and the extractors take memory per thread.
+- The signal counts requests, not their CPU cost: a cheap search and an expensive one count the same, and a request waiting in the queue counts as one.
+- The window (60 s), the margin (one thread) and the floor (a quarter of `cap`) are fixed.
+- The pool built at startup stays alive with the option on, with its idle threads.
