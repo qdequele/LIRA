@@ -1176,3 +1176,64 @@ Measured on 2026-12-13 on an AWS `c8gd.8xlarge` in `eu-west-1` (32 vCPU, Gravito
 - With ordered writes alone, entry 15's measurements had the rightmost-leaf finger on; they now have no finger. The two pins were not compared on the same machine and load.
 - The finger also covers the databases whose keys ordered writes do not sort (documents, external document ids, the per-document facet values). Where their puts arrive in no order, ZeroDB's back-off bounds its cost; this was not measured apart.
 - A database that the batch's transaction touched before the writer started keeps the finger off for that batch.
+
+## 20. Fields filtered only for equality keep only what equality needs, behind two options
+
+Status: open (PR to come). Off by default.
+
+### What
+
+A field whose filterable rule is `filter: {equality: true, comparison: false}`, with no facet search, not sortable, not in an `:asc`/`:desc` ranking rule, not the distinct attribute and not a geo field, is filtered with `=`, `!=`, `IN`, `NOT`, `EXISTS`, `IS NULL` and `IS EMPTY` only. These filters read level 0 of `facet_id_f64_docids` / `facet_id_string_docids` and the `exists`, `null` and `empty` bitmaps, nothing else. Two experimental launch options, one per structure:
+
+- `--experimental-equality-only-number-levels` (`MEILI_EXPERIMENTAL_EQUALITY_ONLY_NUMBER_LEVELS`, `experimental_equality_only_number_levels`): such a number field gets no facet levels above level 0, as string fields already do in Meilisearch. Levels left by an earlier indexing are removed at its next indexing. A field that comes to need levels (made comparable or sortable) with only level 0 in the database gets its levels built in bulk; Meilisearch did not rebuild them on that settings change for strings, and with this option it does for numbers and strings.
+- `--experimental-equality-only-facet-values` (`MEILI_EXPERIMENTAL_EQUALITY_ONLY_FACET_VALUES`, `experimental_equality_only_facet_values`): such a field keeps no per-document facet values (`field_id_docid_facet_f64s` and `field_id_docid_facet_strings`). The mode is decided when an indexing batch starts on an index with no document, and stored in the index (`equality-only-facet-values` in the main database): an index keeps the mode it was filled with when the option changes, so its databases stay consistent. A settings change that makes a field need its values back (distinct attribute, sort, comparison, facet search) extracts them again; one that removes the need deletes them.
+- The readers of the per-document values were checked. Deletions and updates do not read them (the indexer extracts the old values from the stored document). Sort, geo and facet search (which reads the original strings) only run on fields that keep them. Two readers remain, and both read the facet bitmaps and the documents for these fields instead of refusing the request, so the API does not change:
+  - **Facet distribution** (`facets`): these fields always take the path that walks the facet bitmaps, which Meilisearch already takes above 3,000 candidates. The original spelling of a string (the bitmaps hold it lowercased and NFKD-normalized) is read from one document that holds the value, instead of from `field_id_docid_facet_strings`. Refusing the distribution for these fields would have been an API change, and returning the normalized strings would have lost the spelling.
+  - **Search-time `distinct`** on such a field, which Meilisearch allows on any filterable field: the values of the document are read from the document and their level-0 bitmaps excluded.
+- The `exists` bitmap is kept: `EXISTS` is allowed as soon as a field is filterable, with no feature of its own to turn off, and `!=` / `NOT` do not read it (they subtract from all documents). It weighs 0.08 MB on WANDS.
+- Files: `crates/milli/src/update/new/extract/faceted/extract_facets.rs`, `update/new/indexer/mod.rs` and `post_processing/mod.rs`, `update/settings.rs`, `fields_ids_map/metadata.rs` (`require_facet_docid_values`), `index.rs`, `search/facet/facet_distribution.rs` and `mod.rs` (`facet_values_from_document`), `search/new/distinct.rs`, the options in `meilisearch/src/option.rs`, the analytics, the test server and `config.toml`. Tests in `search/facet/equality_only_tests.rs`. No migration: an index without the stored key is in Meilisearch's mode.
+
+### Why
+
+On a catalog filtered by attributes, the per-document facet values are the largest database of the index, though equality filters never read them. On WANDS with six equality-only fields, `field_id_docid_facet_strings` was 325 MB of a 643 MB index: one entry per (field, document, value), with the original string as the value.
+
+### Result
+
+Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores, 32 GiB) that other sessions were loading (load average 13 to 28): local and indicative only. One release binary of this branch. WANDS from IRBench (42,994 products, 104 MB of NDJSON), one request into an empty index, `searchableAttributes: [name, description]`, `product_class`, `category`, `features`, `rating_count`, `average_rating`, `review_count` filterable with `{equality: true, comparison: false}` and no facet search, `maxTotalHits` 50,000. Database sizes from `zerodb-tools stat` (pages × 4 KiB).
+
+| Database | Options off | Number levels | Facet values | Both |
+|---|---|---|---|---|
+| Whole index | 643.15 MB | 635.09 MB | 311.14 MB | 310.22 MB |
+| `field_id_docid_facet_strings` | 325.28 MB (2,629,883 entries) | 319.18 MB | 0 | 0 |
+| `field_id_docid_facet_f64s` | 6.12 MB (100,626 entries) | 6.28 MB | 0 | 0 |
+| `facet_id_f64_docids` | 1.09 MB (6,902 entries) | 0.52 MB (5,180) | 1.09 MB | 0.53 MB (5,180) |
+| `facet_id_string_docids` | 18.07 MB | 18.12 MB | 18.28 MB | 18.18 MB |
+| `facet_id_exists_docids` | 0.08 MB | 0.08 MB | 0.08 MB | 0.08 MB |
+
+- **The index is 52% smaller with `--experimental-equality-only-facet-values`** (643 → 311 MB). The number levels save 0.57 MB of the number facet database (−52% of it), which is small on WANDS: its three number fields have few distinct values. The other databases are within ±1.5% from run to run.
+- **Import, 5 alternated rounds per configuration** (batch steps from `/batches`, medians): "extracting facets" 0.667 s off, 0.706 s with the number levels, 0.322 s with the facet values, 0.381 s with both; "finalizing" (the commit) 0.481, 0.396, 0.233, 0.277 s; "waiting for database writes" 0.537, 0.474, 0.411, 0.421 s. Facet post-processing stays under 30 ms in every configuration. The whole batch (medians 3.51, 4.00, 3.35, 3.00 s; minimums 3.12, 3.27, 2.61, 2.57 s) varied too much with the load to conclude, as did the "extracting words" step, which no option touches (0.74 to 1.01 s).
+- **Search latency**, client side over keep-alive HTTP, 50 or 100 requests after 5 warm-ups, four rounds per configuration (one in a row, three alternated); each cell is the lowest of the four medians, in ms.
+
+| Request | Off | Number levels | Facet values | Both |
+|---|---|---|---|---|
+| 16 filters (`=`, `!=`, `IN`, `NOT`, `AND`, `EXISTS` on strings and numbers, `q` empty and `bed`), range of the cells | 0.87–2.87 | 0.89–3.80 | 0.87–2.86 | 0.91–3.01 |
+| Facet distribution of 4 fields, all documents | 0.37 | 0.32 | 0.64 | 0.63 |
+| Same, `q=bed` | 0.73 | 0.53 | 0.88 | 0.87 |
+| Same, `q=chair` | 0.58 | 0.48 | 0.74 | 0.75 |
+| Same, `filter: product_class = "Beds"` (1,261 candidates) | 2.37 | 2.08 | 0.69 | 0.75 |
+| Facet distribution sorted by count, all documents / `q=bed` / filter / `q=chair` | 0.63 / 0.81 / 0.94 / 0.67 | 0.73 / 0.93 / 1.07 / 0.76 | 0.87 / 1.10 / 0.99 / 1.00 | 0.89 / 1.09 / 0.85 / 1.01 |
+| Search-time `distinct` on `product_class`, `q=chair` / `q=rug` | 1.29 / 0.92 | 1.24 / 0.91 | 1.50 / 1.08 | 1.54 / 1.13 |
+| Search-time `distinct` on `average_rating`, `q=chair` / `q=rug` | 0.99 / 0.73 | 1.04 / 0.75 | 2.25 / 0.99 | 2.33 / 1.03 |
+
+- Filters are as fast with the options as without: the cells of each filter are within 0.15 ms of each other across off, facet values and both. The higher cells of the number-levels column (up to +1.1 ms on string filters, which that option does not touch) come from the load.
+- With the facet values off, the facet distribution costs 0.15 to 0.3 ms more over many candidates (one document read per string value shown) and is 3× faster over few candidates (the bitmap path instead of reading each candidate's values). A search-time `distinct` on such a field costs up to 1.3 ms more on 100 hits: it reads each document.
+- **Same answers.** In every round, the 16 filters return the same documents and totals in all four configurations, and so do the `distinct` searches. Facet distributions with `maxValuesPerFacet` raised to 100,000, in both orders, give the same counts for every value of the six fields. The order differs on the number fields only: sorted by count, ties are broken in another order without levels; sorted by name over 3,000 candidates or fewer, the numbers come in numeric order (the bitmap path, as above 3,000 candidates in Meilisearch) instead of string order ("1018" before "2"). With the default `maxValuesPerFacet` of 100, this changes which 100 of `review_count`'s 2,311 values are shown in two of the eight distribution requests.
+- Three unit tests compare an index with the options off and on: filters (`=`, `!=`, `IN`, `NOT`, `EXISTS`, `IS NULL`, `IS EMPTY`, on strings, numbers, booleans and nested fields), distributions in three orders over none, few and all candidates, and search-time distinct, after an import, after updates and deletions, and after settings changes that make fields comparable or distinct and back; they snapshot the per-document values and levels of each field. A fourth checks that an index keeps its mode when the option changes. milli tests, the `search::`, `settings::` and `documents::` integration tests, fmt and clippy on both editions pass.
+
+### Limits
+
+- The facet values option applies to an index only when a batch starts with no document in it. An existing index must be emptied or rebuilt to switch, and an index filled with the option keeps it after the option is turned off.
+- A facet distribution or a search-time `distinct` on such a field reads documents; on an index where these are frequent, the cost above applies to each request. Nothing refuses them or warns.
+- The order of number values in a facet distribution can differ from Meilisearch's, as described above.
+- A field with `facetSearch: true` keeps its per-document values: the facet search reads the original spelling of each string from `field_id_docid_facet_strings`.
+- Only WANDS was measured, on a loaded laptop, with one import. Not measured yet: a dataset with many distinct numbers (where the levels matter), updates and deletions, the settings changes, and the time of a server-side import.
