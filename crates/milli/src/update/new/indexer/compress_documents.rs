@@ -16,10 +16,11 @@ use super::document_changes::{extract, DocumentChanges, Extractor, IndexingConte
 use crate::documents_compression::{
     train_dictionary, DocumentCompressor, MIN_DOCUMENTS_FOR_DICTIONARY, SAMPLE_DOCUMENTS,
 };
-use crate::update::new::document::{Document as _, DocumentContext};
+use crate::update::new::document::{write_to_obkv, DocumentContext};
 use crate::update::new::ref_cell_ext::RefCellExt as _;
 use crate::update::new::steps::IndexingStep;
 use crate::update::new::thread_local::{FullySend, ThreadLocal};
+use crate::update::new::vector_document::VectorDocumentFromVersions;
 use crate::update::new::DocumentChange;
 use crate::{DocumentId, Index, InternalError, Result, ThreadPoolNoAbort};
 
@@ -172,8 +173,8 @@ fn convert_documents(
     Ok(())
 }
 
-/// Samples the documents a batch inserts or updates, for a dictionary: the JSON values of
-/// their top-level fields, which make most of the bytes of a stored document.
+/// Samples the documents a batch inserts or updates, for a dictionary: each one as the obkv
+/// the documents extractor stores, without its vectors.
 pub(super) fn sample_document_changes<'pl, DC>(
     document_changes: &DC,
     indexing_context: IndexingContext,
@@ -221,27 +222,45 @@ impl<'extractor> Extractor<'extractor> for SampleExtractor {
         context: &'doc DocumentContext<'doc, 'extractor, '_, '_, Self::Data>,
     ) -> Result<()> {
         let mut samples = context.data.0.borrow_mut_or_yield();
-        let mut sample = Vec::new();
+        let mut document_buffer = bumpalo::collections::Vec::new_in(&context.doc_alloc);
+        let no_vectors: Option<&VectorDocumentFromVersions<'_>> = None;
+        let embedder_actions = Default::default();
         for change in changes {
             // Stop before reading the next document from the payload.
             if self.sampled.load(Ordering::Relaxed) >= self.wanted {
                 break;
             }
-            sample.clear();
+            // Take the borrow inside the loop, as the documents extractor does.
+            let mut fields_ids_map = context.new_fields_ids_map.borrow_mut_or_yield();
+            // The obkv the documents extractor would store, without the vectors.
             match change? {
                 DocumentChange::Deletion(_) => continue,
                 DocumentChange::Update(update) => {
-                    for entry in update.only_changed_fields().iter_top_level_fields() {
-                        sample.extend_from_slice(entry?.1.get().as_bytes());
-                    }
+                    let merged =
+                        update.merged(&context.rtxn, context.index, &context.db_fields_ids_map)?;
+                    let sample = write_to_obkv(
+                        &merged,
+                        no_vectors,
+                        &embedder_actions,
+                        true,
+                        &mut fields_ids_map,
+                        &mut document_buffer,
+                    )?;
+                    samples.push(sample.as_bytes());
                 }
                 DocumentChange::Insertion(insertion) => {
-                    for entry in insertion.inserted().iter_top_level_fields() {
-                        sample.extend_from_slice(entry?.1.get().as_bytes());
-                    }
+                    let inserted = insertion.inserted();
+                    let sample = write_to_obkv(
+                        &inserted,
+                        no_vectors,
+                        &embedder_actions,
+                        true,
+                        &mut fields_ids_map,
+                        &mut document_buffer,
+                    )?;
+                    samples.push(sample.as_bytes());
                 }
             }
-            samples.push(&sample);
             self.sampled.fetch_add(1, Ordering::Relaxed);
         }
         Ok(())
