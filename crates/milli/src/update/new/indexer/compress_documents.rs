@@ -4,11 +4,13 @@
 //! See [`crate::documents_compression`] for the format.
 
 use std::cell::RefCell;
+use std::io::{BufReader, BufWriter, Read as _, Seek as _, Write as _};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use bumpalo::Bump;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
-use zerodb_typed::RwTxn;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{PutFlags, RwTxn};
 
 use super::document_changes::{extract, DocumentChanges, Extractor, IndexingContext};
 use crate::documents_compression::{
@@ -116,6 +118,10 @@ pub(super) fn prepare_documents_compression(
 }
 
 /// Rewrites every document of the index with `convert`, which runs on the pool.
+///
+/// The converted entries go to a temporary file, then the database is cleared and filled
+/// again in document id order. Putting the new entries over the old ones would leave the
+/// leaves as many as before and partly empty, as the entries shrink or grow in place.
 fn convert_documents(
     wtxn: &mut RwTxn<'_>,
     index: &Index,
@@ -123,6 +129,8 @@ fn convert_documents(
     convert: impl Fn(&[u8]) -> Result<Vec<u8>> + Sync,
 ) -> Result<()> {
     let documents_ids: Vec<DocumentId> = index.documents_ids(wtxn)?.into_iter().collect();
+    let mut converted_file = BufWriter::new(tempfile::tempfile()?);
+    let mut converted_count = 0;
     for chunk in documents_ids.chunks(CONVERSION_CHUNK) {
         let mut entries = Vec::with_capacity(chunk.len());
         for &docid in chunk {
@@ -138,10 +146,28 @@ fn convert_documents(
                     .collect()
             })
             .map_err(InternalError::from)?;
-        let documents = index.documents.remap_data_type::<zerodb_typed::types::Bytes>();
         for (docid, entry) in converted? {
-            documents.put(wtxn, &docid, &entry)?;
+            converted_file.write_all(&docid.to_be_bytes())?;
+            converted_file.write_all(&(entry.len() as u32).to_be_bytes())?;
+            converted_file.write_all(&entry)?;
+            converted_count += 1;
         }
+    }
+
+    let mut converted_file =
+        BufReader::new(converted_file.into_inner().map_err(|e| e.into_error())?);
+    converted_file.rewind()?;
+    let documents = index.documents.remap_data_type::<Bytes>();
+    documents.clear(wtxn)?;
+    let mut header = [0; 8];
+    let mut entry = Vec::new();
+    for _ in 0..converted_count {
+        converted_file.read_exact(&mut header)?;
+        let docid = DocumentId::from_be_bytes(header[..4].try_into().unwrap());
+        let len = u32::from_be_bytes(header[4..].try_into().unwrap()) as usize;
+        entry.resize(len, 0);
+        converted_file.read_exact(&mut entry)?;
+        documents.put_with_flags(wtxn, PutFlags::APPEND, &docid, &entry)?;
     }
     Ok(())
 }
