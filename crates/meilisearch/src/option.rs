@@ -73,6 +73,10 @@ const MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES: &str = "MEILI_EXPERIMENTAL_ORDERE
 const MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER: &str = "MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER";
 const MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS: &str =
     "MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS";
+const MEILI_EXPERIMENTAL_EQUALITY_ONLY_NUMBER_LEVELS: &str =
+    "MEILI_EXPERIMENTAL_EQUALITY_ONLY_NUMBER_LEVELS";
+const MEILI_EXPERIMENTAL_EQUALITY_ONLY_FACET_VALUES: &str =
+    "MEILI_EXPERIMENTAL_EQUALITY_ONLY_FACET_VALUES";
 const MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE: &str =
     "MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE";
 const MEILI_EXPERIMENTAL_MAX_NUMBER_OF_BATCHED_TASKS: &str =
@@ -931,6 +935,25 @@ pub struct IndexerOpts {
     #[clap(long, env = MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS)]
     #[serde(default)]
     pub experimental_adaptive_indexing_threads: bool,
+
+    /// Experimental: a number field that is faceted only for equality filters (`=`, `!=`,
+    /// `IN`), with no comparison, no sort and no `:asc`/`:desc` ranking rule, gets no facet
+    /// levels above level 0, as string fields already do. These filters only read level 0.
+    /// Off by default, to compare it with the levels on the same binary.
+    #[clap(long, env = MEILI_EXPERIMENTAL_EQUALITY_ONLY_NUMBER_LEVELS)]
+    #[serde(default)]
+    pub experimental_equality_only_number_levels: bool,
+
+    /// Experimental: a field that is faceted only for equality filters (no comparison, no
+    /// sort, no `:asc`/`:desc` ranking rule, not the distinct attribute, no facet search,
+    /// not a geo field) keeps no per-document facet values (`field_id_docid_facet_f64s` and
+    /// `field_id_docid_facet_strings`). Facet distributions and search-time `distinct` on
+    /// such a field read the facet bitmaps and the documents instead. It applies to the
+    /// indexes that have no document when an indexing batch starts; an index keeps the mode
+    /// it was filled with. Off by default, to compare it on the same binary.
+    #[clap(long, env = MEILI_EXPERIMENTAL_EQUALITY_ONLY_FACET_VALUES)]
+    #[serde(default)]
+    pub experimental_equality_only_facet_values: bool,
 }
 
 impl IndexerOpts {
@@ -947,6 +970,8 @@ impl IndexerOpts {
             experimental_ordered_index_writes,
             experimental_writer_leaf_finger,
             experimental_adaptive_indexing_threads,
+            experimental_equality_only_number_levels,
+            experimental_equality_only_facet_values,
         } = self;
         if let Some(max_indexing_memory) = max_indexing_memory.0 {
             export_to_env_if_not_present(
@@ -992,6 +1017,14 @@ impl IndexerOpts {
             MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS,
             experimental_adaptive_indexing_threads.to_string(),
         );
+        export_to_env_if_not_present(
+            MEILI_EXPERIMENTAL_EQUALITY_ONLY_NUMBER_LEVELS,
+            experimental_equality_only_number_levels.to_string(),
+        );
+        export_to_env_if_not_present(
+            MEILI_EXPERIMENTAL_EQUALITY_ONLY_FACET_VALUES,
+            experimental_equality_only_facet_values.to_string(),
+        );
     }
 }
 
@@ -1010,6 +1043,8 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             experimental_ordered_index_writes,
             experimental_writer_leaf_finger,
             experimental_adaptive_indexing_threads,
+            experimental_equality_only_number_levels,
+            experimental_equality_only_facet_values,
         } = other;
 
         let thread_pool = ThreadPoolNoAbortBuilder::new_for_indexing()
@@ -1032,6 +1067,8 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             parallel_cache_freeze: *experimental_parallel_cache_freeze,
             ordered_index_writes: *experimental_ordered_index_writes,
             writer_leaf_finger: *experimental_writer_leaf_finger,
+            equality_only_number_levels: *experimental_equality_only_number_levels,
+            equality_only_facet_values: *experimental_equality_only_facet_values,
             chunk_compression_type: Default::default(),
             chunk_compression_level: Default::default(),
             documents_chunk_size: Default::default(),

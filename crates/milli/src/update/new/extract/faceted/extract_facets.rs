@@ -72,6 +72,7 @@ impl<'extractor> Extractor<'extractor> for FacetedExtractorData<'_, '_> {
                 self.asc_desc_fields,
                 self.distinct_field,
                 self.is_geo_enabled,
+                self.grenad_parameters.equality_only_facet_values,
                 change,
                 self.sender,
             )?
@@ -91,6 +92,7 @@ impl FacetedDocidsExtractor {
         asc_desc_fields: &HashSet<String>,
         distinct_field: &Option<String>,
         is_geo_enabled: bool,
+        equality_only_facet_values: bool,
         document_change: DocumentChange,
         sender: &FieldIdDocidFacetSender,
     ) -> Result<()> {
@@ -116,6 +118,7 @@ impl FacetedDocidsExtractor {
                         fid,
                         meta,
                         filterable_attributes,
+                        equality_only_facet_values,
                         depth,
                         value,
                     )
@@ -133,6 +136,7 @@ impl FacetedDocidsExtractor {
                         fid,
                         meta,
                         filterable_attributes,
+                        equality_only_facet_values,
                         depth,
                         value,
                     )
@@ -297,6 +301,7 @@ impl FacetedDocidsExtractor {
         fid: FieldId,
         meta: Metadata,
         filterable_attributes: &[FilterableAttributesRule],
+        equality_only_facet_values: bool,
         depth: perm_json_p::Depth,
         value: &Value,
     ) -> Result<()> {
@@ -306,6 +311,10 @@ impl FacetedDocidsExtractor {
         }
 
         let features = meta.filterable_attributes_features(filterable_attributes);
+        // In the equality-only mode, the fields that only need the facet bitmaps
+        // get no per-document facet values.
+        let keep_docid_values =
+            !equality_only_facet_values || meta.require_facet_docid_values(filterable_attributes);
 
         let mut buffer = BVec::new_in(doc_alloc);
         // Exists
@@ -326,7 +335,9 @@ impl FacetedDocidsExtractor {
                 {
                     let mut number = BVec::with_capacity_in(16, doc_alloc);
                     number.extend_from_slice(&ordered);
-                    facet_fn(del_add_facet_value, fid, number, FacetKind::Number);
+                    if keep_docid_values {
+                        facet_fn(del_add_facet_value, fid, number, FacetKind::Number);
+                    }
 
                     buffer.clear();
                     buffer.push(FacetKind::Number as u8);
@@ -343,7 +354,9 @@ impl FacetedDocidsExtractor {
             Value::String(s) if !s.is_empty() => {
                 let mut string = BVec::new_in(doc_alloc);
                 string.extend_from_slice(s.as_bytes());
-                facet_fn(del_add_facet_value, fid, string, FacetKind::String);
+                if keep_docid_values {
+                    facet_fn(del_add_facet_value, fid, string, FacetKind::String);
+                }
 
                 let normalized = crate::normalize_facet(s);
                 let truncated = truncate_str(&normalized);
@@ -359,7 +372,9 @@ impl FacetedDocidsExtractor {
                 let b = if *b { "true" } else { "false" };
                 let mut string = BVec::new_in(doc_alloc);
                 string.extend_from_slice(b.as_bytes());
-                facet_fn(del_add_facet_value, fid, string, FacetKind::String);
+                if keep_docid_values {
+                    facet_fn(del_add_facet_value, fid, string, FacetKind::String);
+                }
 
                 buffer.clear();
                 buffer.push(FacetKind::String as u8);
@@ -506,7 +521,7 @@ impl<'doc> DelAddFacetValue<'doc> {
 }
 
 /// Truncates a string to the biggest valid LMDB key size.
-fn truncate_str(s: &str) -> &str {
+pub(crate) fn truncate_str(s: &str) -> &str {
     let index = s
         .char_indices()
         .map(|(idx, _)| idx)
@@ -584,6 +599,12 @@ impl FacetedDocidsExtractor {
             max_memory_by_thread: indexing_context.grenad_parameters.max_memory_by_thread(),
             buckets: rayon::current_num_threads(),
             settings_delta,
+            equality_only_number_levels: indexing_context
+                .grenad_parameters
+                .equality_only_number_levels,
+            equality_only_facet_values: indexing_context
+                .grenad_parameters
+                .equality_only_facet_values,
         };
         settings_change_extract(
             documents,
@@ -602,6 +623,8 @@ impl FacetedDocidsExtractor {
         context: &DocumentContext<RefCell<BalancedCaches>>,
         settings_delta: &SD,
         fid_docid_facet_sender: &FieldIdDocidFacetSender,
+        equality_only_number_levels: bool,
+        equality_only_facet_values: bool,
     ) -> Result<()>
     where
         SD: SettingsDelta,
@@ -622,6 +645,7 @@ impl FacetedDocidsExtractor {
                 fid,
                 meta,
                 new_filterable_attributes_rules,
+                equality_only_facet_values,
                 depth,
                 value,
             )
@@ -642,15 +666,33 @@ impl FacetedDocidsExtractor {
             current_document,
             // TODO extract into another function
             |field_name| {
-                let old_faceted = match old_fields_ids_map.id_with_metadata(field_name) {
+                let old_metadata = old_fields_ids_map.id_with_metadata(field_name);
+                let old_faceted = match old_metadata {
                     Some((_, metadata)) => metadata.is_faceted(old_filterable_rules),
                     None => PatternMatch::NoMatch,
                 };
 
-                let new_faceted = match new_fields_ids_map.id_with_metadata(field_name) {
+                let new_metadata = new_fields_ids_map.id_with_metadata(field_name);
+                let new_faceted = match new_metadata {
                     Some((_, metadata)) => metadata.is_faceted(new_filterable_rules),
                     None => PatternMatch::NoMatch,
                 };
+
+                // A field that stays faceted is extracted again when it now needs
+                // the facet levels or the per-document values that it did not have.
+                if let (Some((_, old)), Some((_, new)), PatternMatch::Match, PatternMatch::Match) =
+                    (old_metadata, new_metadata, old_faceted, new_faceted)
+                {
+                    let needs_levels = equality_only_number_levels
+                        && !old.require_facet_level_database(old_filterable_rules)
+                        && new.require_facet_level_database(new_filterable_rules);
+                    let needs_values = equality_only_facet_values
+                        && !old.require_facet_docid_values(old_filterable_rules)
+                        && new.require_facet_docid_values(new_filterable_rules);
+                    if needs_levels || needs_values {
+                        return PatternMatch::Match;
+                    }
+                }
 
                 match (old_faceted, new_faceted) {
                     // If the field became faceted, return Match
@@ -698,6 +740,8 @@ struct FacetsSettingsExtractorsData<'a, 'b, SD> {
     max_memory_by_thread: Option<usize>,
     buckets: usize,
     settings_delta: &'a SD,
+    equality_only_number_levels: bool,
+    equality_only_facet_values: bool,
 }
 
 impl<'extractor, SD: SettingsDelta + Sync> SettingsChangeExtractor<'extractor>
@@ -725,6 +769,8 @@ impl<'extractor, SD: SettingsDelta + Sync> SettingsChangeExtractor<'extractor>
                 context,
                 self.settings_delta,
                 self.fid_docid_facet_sender,
+                self.equality_only_number_levels,
+                self.equality_only_facet_values,
             )?;
         }
         Ok(())

@@ -88,6 +88,10 @@ pub fn index<'pl, 'indexer, 'index, DC>(
 where
     DC: DocumentChanges<'pl>,
 {
+    let mut grenad_parameters = grenad_parameters;
+    grenad_parameters.equality_only_facet_values = index
+        .resolve_equality_only_facet_values(wtxn, grenad_parameters.equality_only_facet_values)?;
+
     let mut bbbuffers = Vec::new();
     let finished_extraction = AtomicBool::new(false);
 
@@ -274,12 +278,17 @@ pub fn reindex<'indexer, 'index, SD>(
 where
     SD: SettingsDelta + Sync,
 {
+    let mut grenad_parameters = grenad_parameters;
+    grenad_parameters.equality_only_facet_values = index
+        .resolve_equality_only_facet_values(wtxn, grenad_parameters.equality_only_facet_values)?;
+
     delete_old_embedders_and_fragments(wtxn, index, settings_delta)?;
     delete_old_fid_based_databases(wtxn, index, settings_delta, must_stop_processing, progress)?;
     delete_old_fid_from_facet_databases(
         wtxn,
         index,
         settings_delta,
+        grenad_parameters.equality_only_facet_values,
         must_stop_processing,
         progress,
     )?;
@@ -763,6 +772,7 @@ pub fn delete_old_fid_from_facet_databases<SD>(
     wtxn: &mut RwTxn<'_>,
     index: &Index,
     settings_delta: &SD,
+    equality_only_facet_values: bool,
     must_stop_processing: &MustStopProcessing,
     progress: &Progress,
 ) -> Result<()>
@@ -772,6 +782,7 @@ where
     let mut remove_from_everywhere = BTreeSet::new();
     let mut remove_from_facet_search = BTreeSet::new();
     let mut remove_comparison_levels_only = BTreeSet::new();
+    let mut remove_docid_values_only = BTreeSet::new();
 
     let old_fields_ids_map = settings_delta.old_fields_ids_map();
     let old_filterable_rules = settings_delta.old_filterable_rules();
@@ -822,6 +833,14 @@ where
         if is_old_comparison && !is_new_comparison {
             // Remove the comparison levels from the facets.
             remove_comparison_levels_only.insert(id);
+        }
+
+        // In the equality-only mode, check if the field still needs its per-document values
+        if equality_only_facet_values
+            && old_metadata.require_facet_docid_values(old_filterable_rules)
+            && !new_metadata.require_facet_docid_values(new_filterable_rules)
+        {
+            remove_docid_values_only.insert(id);
         }
     }
 
@@ -893,6 +912,31 @@ where
             }
 
             for id in remove_from_facet_search.iter().copied() {
+                let mut iter = database.prefix_iter_mut(wtxn, &id.to_be_bytes())?;
+                while iter.next().transpose()?.is_some() {
+                    iter.del_current()?;
+                }
+            }
+
+            db_progress.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    // Deletes the per-document facet values of these field IDs.
+    if !remove_docid_values_only.is_empty() {
+        let databases: [Database<Bytes, DecodeIgnore>; _] =
+            [field_id_docid_facet_f64s.remap_types(), field_id_docid_facet_strings.remap_types()];
+
+        progress.update_progress(IndexingStep::DeletingFromFacetsOnly);
+        let (db_progress, db_progress_obj) = AtomicDatabaseStep::new(databases.len() as u32);
+        progress.update_progress(db_progress_obj);
+
+        for database in databases {
+            if must_stop_processing.get() {
+                return Err(Error::InternalError(InternalError::AbortedIndexation));
+            }
+
+            for id in remove_docid_values_only.iter().copied() {
                 let mut iter = database.prefix_iter_mut(wtxn, &id.to_be_bytes())?;
                 while iter.next().transpose()?.is_some() {
                     iter.del_current()?;

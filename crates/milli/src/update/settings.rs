@@ -2001,6 +2001,18 @@ impl InnerIndexSettingsDiff {
                     if old_facet_level_database != new_facet_level_database {
                         return true;
                     }
+
+                    // In the equality-only mode, check if the field needs its per-document
+                    // facet values in the old and new settings.
+                    if self.old.equality_only_facet_values || self.new.equality_only_facet_values {
+                        let old_docid_values = old_metadata
+                            .require_facet_docid_values(&self.old.filterable_attributes_rules);
+                        let new_docid_values = new_metadata
+                            .require_facet_docid_values(&self.new.filterable_attributes_rules);
+                        if old_docid_values != new_docid_values {
+                            return true;
+                        }
+                    }
                 }
             }
         }
@@ -2063,6 +2075,9 @@ pub struct InnerIndexSettings {
     pub geojson_fid: Option<FieldId>,
     pub prefix_search: PrefixSearch,
     pub facet_search: bool,
+    /// The fields faceted only for equality filters have no per-document facet values
+    /// (see `Index::equality_only_facet_values`).
+    pub equality_only_facet_values: bool,
 }
 
 impl InnerIndexSettings {
@@ -2107,6 +2122,7 @@ impl InnerIndexSettings {
             .collect::<zerodb_typed::Result<_>>()?;
         let prefix_search = index.prefix_search(rtxn)?.unwrap_or_default();
         let facet_search = index.facet_search(rtxn)?;
+        let equality_only_facet_values = index.equality_only_facet_values(rtxn)?;
         let geo_fields_ids = match fields_ids_map.id(RESERVED_GEO_FIELD_NAME) {
             Some(_) if index.is_geo_enabled(rtxn)? => {
                 // if `_geo` is faceted then we get the `lat` and `lng`
@@ -2156,6 +2172,7 @@ impl InnerIndexSettings {
             geojson_fid,
             prefix_search,
             facet_search,
+            equality_only_facet_values,
             disabled_typos_terms,
         })
     }
