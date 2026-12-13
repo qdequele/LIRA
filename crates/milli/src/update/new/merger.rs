@@ -135,6 +135,7 @@ where
 
     // The keys reach the database in ascending order: let ZeroDB append them.
     index.enable_sequential_writes();
+    let mut batch = docids_sender.batch();
     let states = merge_buckets_in_key_order(
         buckets,
         |frozen, out| -> Result<St> {
@@ -158,10 +159,11 @@ where
             Ok(output)
         },
         |key, value| match value {
-            Some(value) => docids_sender.write_raw(key, value),
-            None => docids_sender.delete(key),
+            Some(value) => batch.put(D::DATABASE, key, value),
+            None => batch.delete(D::DATABASE, key),
         },
     )?;
+    batch.flush()?;
 
     Ok(states.into_iter().fold(St::default(), |lhs, rhs| lhs | rhs))
 }
@@ -214,6 +216,7 @@ pub fn merge_and_send_facet_docids(
 
     // The keys reach the database in ascending order: let ZeroDB append them.
     index.enable_sequential_writes();
+    let mut batch = docids_sender.batch();
     let deltas = merge_buckets_in_key_order(
         buckets,
         |frozen, out| -> Result<FacetFieldIdsDelta> {
@@ -241,11 +244,17 @@ pub fn merge_and_send_facet_docids(
             })?;
             Ok(facet_field_ids_delta)
         },
-        |key, value| match value {
-            Some(value) => docids_sender.write_raw(key, value),
-            None => docids_sender.delete(key),
+        |key, value| {
+            // Like `FacetDocidsSender::delete`, the facet kind picks the database.
+            let (facet_kind, key) = FacetKind::extract_from_key(key);
+            let database = super::channel::Database::from(facet_kind);
+            match value {
+                Some(value) => batch.put(database, key, value),
+                None => batch.delete(database, key),
+            }
         },
     )?;
+    batch.flush()?;
 
     Ok(deltas.into_iter().fold(
         FacetFieldIdsDelta::new(max_string_count, max_number_count),
