@@ -255,6 +255,8 @@ struct Infos {
     experimental_ordered_index_writes: bool,
     experimental_writer_leaf_finger: bool,
     experimental_adaptive_indexing_threads: bool,
+    experimental_equality_only_number_levels: bool,
+    experimental_equality_only_facet_values: bool,
 }
 
 impl Infos {
@@ -329,6 +331,8 @@ impl Infos {
             experimental_ordered_index_writes,
             experimental_writer_leaf_finger,
             experimental_adaptive_indexing_threads,
+            experimental_equality_only_number_levels,
+            experimental_equality_only_facet_values,
         } = indexer_options;
 
         let RuntimeTogglableFeatures {
@@ -420,6 +424,8 @@ impl Infos {
             experimental_ordered_index_writes,
             experimental_writer_leaf_finger,
             experimental_adaptive_indexing_threads,
+            experimental_equality_only_number_levels,
+            experimental_equality_only_facet_values,
         }
     }
 }

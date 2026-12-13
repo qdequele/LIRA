@@ -25,6 +25,7 @@ use crate::progress::Progress;
 use crate::search::facet::facet_distribution_iter::{
     count_iterate_over_facet_distribution, lexicographically_iterate_over_facet_distribution,
 };
+use crate::search::facet::facet_values_from_document;
 use crate::search::steps::FacetDistributionStep;
 use crate::search::SearchThreads;
 use crate::{
@@ -64,6 +65,16 @@ impl Display for OrderBy {
             OrderBy::SampledCount => f.write_str("sampled by count"),
         }
     }
+}
+
+/// A field of a facet distribution.
+#[derive(Clone, Copy)]
+struct FacetField<'a> {
+    id: FieldId,
+    name: &'a str,
+    /// Whether the field has its per-document facet values
+    /// (`field_id_docid_facet_f64s` and `field_id_docid_facet_strings`).
+    has_docid_values: bool,
 }
 
 pub enum OrderByWithSample<'s> {
@@ -388,17 +399,19 @@ impl<'a> FacetDistribution<'a> {
 
     fn facet_strings_distribution_from_facet_levels(
         &self,
-        field_id: FieldId,
+        field: FacetField<'_>,
         candidates: &RoaringBitmap,
         lexicographical_order: bool,
         distribution: &mut IndexMap<String, u64>,
-    ) -> zerodb_typed::Result<()> {
+    ) -> Result<()> {
+        let FacetField { id: field_id, name: field_name, has_docid_values } = field;
         let search_function = if lexicographical_order {
             lexicographically_iterate_over_facet_distribution
         } else {
             count_iterate_over_facet_distribution
         };
 
+        let mut document_error = None;
         search_function(
             self.rtxn,
             self.index.facet_id_string_docids.remap_key_type::<FacetGroupKeyCodec<BytesRefCodec>>(),
@@ -408,11 +421,36 @@ impl<'a> FacetDistribution<'a> {
                 let facet_key = StrRefCodec::bytes_decode(facet_key).unwrap();
 
                 let key: (FieldId, _, &str) = (field_id, any_docid, facet_key);
-                let optional_original_string =
-                    self.index.field_id_docid_facet_strings.get(self.rtxn, &key)?;
+                let optional_original_string = if has_docid_values {
+                    self.index.field_id_docid_facet_strings.get(self.rtxn, &key)?
+                } else {
+                    None
+                };
 
                 let original_string = match optional_original_string {
                     Some(original_string) => original_string.to_owned(),
+                    // The field has no per-document facet values: the original
+                    // string is read from the document.
+                    None if !has_docid_values => {
+                        let values = match facet_values_from_document(
+                            self.index,
+                            self.rtxn,
+                            self.fields_ids_map,
+                            field_name,
+                            any_docid,
+                        ) {
+                            Ok(values) => values,
+                            Err(error) => {
+                                document_error = Some(error);
+                                return Ok(ControlFlow::Break(()));
+                            }
+                        };
+                        values
+                            .strings
+                            .into_iter()
+                            .find(|(key, _)| key == facet_key)
+                            .map_or_else(|| facet_key.to_string(), |(_, original)| original)
+                    }
                     None => {
                         tracing::error!(
                             "Missing original facet string. Using the normalized facet {} instead",
@@ -429,19 +467,25 @@ impl<'a> FacetDistribution<'a> {
                     Ok(ControlFlow::Continue(()))
                 }
             },
-        )
+        )?;
+
+        match document_error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
     }
 
     fn facet_values(
         &self,
-        field_id: FieldId,
+        field: FacetField<'_>,
         order_by: OrderByWithSample,
-    ) -> zerodb_typed::Result<IndexMap<String, u64>> {
+    ) -> Result<IndexMap<String, u64>> {
         use FacetType::{Number, String};
 
+        let field_id = field.id;
         let mut distribution = IndexMap::new();
         match (order_by, &self.candidates) {
-            (OrderByWithSample::SampledCount { sample }, cnd) => {
+            (OrderByWithSample::SampledCount { sample }, cnd) if field.has_docid_values => {
                 let candidates;
                 let candidates = match cnd {
                     Some(cnd) => cnd,
@@ -467,7 +511,8 @@ impl<'a> FacetDistribution<'a> {
                 )?;
             }
             (OrderByWithSample::Lexicographic, Some(candidates))
-                if candidates.len() <= LINEAR_SCAN_CANDIDATES_THRESHOLD =>
+                if field.has_docid_values
+                    && candidates.len() <= LINEAR_SCAN_CANDIDATES_THRESHOLD =>
             {
                 // Classic search, candidates were specified, we must return facet values only related
                 // to those candidates. We also enter here for facet strings for performance reasons.
@@ -484,7 +529,9 @@ impl<'a> FacetDistribution<'a> {
                     &mut distribution,
                 )?;
             }
-            (order_by @ (OrderByWithSample::Lexicographic | OrderByWithSample::Count), cnd) => {
+            // A field without per-document facet values reads its values from the facet
+            // bitmaps, and counts all of its candidates instead of a sample.
+            (order_by, cnd) => {
                 let candidates;
                 let candidates = match &cnd {
                     Some(candidates) => candidates,
@@ -503,7 +550,7 @@ impl<'a> FacetDistribution<'a> {
                     &mut distribution,
                 )?;
                 self.facet_strings_distribution_from_facet_levels(
-                    field_id,
+                    field,
                     candidates,
                     lexicographical_order,
                     &mut distribution,
@@ -622,13 +669,28 @@ impl<'a> FacetDistribution<'a> {
             None
         };
 
+        // In the equality-only mode, the fields faceted only for equality filters have no
+        // per-document facet values.
+        let fields_metadata = if self.index.equality_only_facet_values(self.rtxn)? {
+            Some(self.index.fields_ids_map_with_metadata(self.rtxn)?)
+        } else {
+            None
+        };
+
         let values_of = |(fid, name, order_by): (FieldId, &str, OrderBy)| -> Result<(String, IndexMap<String, u64>)> {
             let order_by = match (order_by, sample_candidates.as_ref()) {
                 (OrderBy::Lexicographic, _) => OrderByWithSample::Lexicographic,
                 (OrderBy::Count, _) | (OrderBy::SampledCount, None) => OrderByWithSample::Count,
                 (OrderBy::SampledCount, Some(sample)) => OrderByWithSample::SampledCount { sample },
             };
-            let values = self.facet_values(fid, order_by)?;
+            let has_docid_values = match &fields_metadata {
+                None => true,
+                Some(fields_metadata) => fields_metadata
+                    .metadata(fid)
+                    .is_none_or(|meta| meta.require_facet_docid_values(&filterable_attributes_rules)),
+            };
+            let field = FacetField { id: fid, name, has_docid_values };
+            let values = self.facet_values(field, order_by)?;
             Ok((name.to_string(), values))
         };
 

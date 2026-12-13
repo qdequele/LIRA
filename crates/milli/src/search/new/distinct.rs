@@ -9,6 +9,7 @@ use crate::codec::facet::{
     FacetGroupKey, FacetGroupKeyCodec, FacetGroupValueCodec, FieldDocIdFacetCodec,
 };
 use crate::codec::BytesRefCodec;
+use crate::search::facet::facet_values_from_document;
 use crate::{FieldId, FieldsIdsMap, Index, Result, SearchContext};
 
 pub struct DistinctOutput {
@@ -47,8 +48,10 @@ pub fn distinct_single_docid(
     docid: u32,
     excluded: &mut RoaringBitmap,
 ) -> Result<()> {
+    let mut found_values = false;
     for item in facet_string_values(docid, field_id, index, txn)? {
         let ((_, _, facet_value), _) = item?;
+        found_values = true;
         if let Some(facet_docids) = facet_value_docids(
             index.facet_id_string_docids.remap_types(),
             txn,
@@ -60,10 +63,31 @@ pub fn distinct_single_docid(
     }
     for item in facet_number_values(docid, field_id, index, txn)? {
         let ((_, _, facet_value), _) = item?;
+        found_values = true;
         if let Some(facet_docids) =
             facet_value_docids(index.facet_id_f64_docids.remap_types(), txn, field_id, facet_value)?
         {
             *excluded |= facet_docids;
+        }
+    }
+
+    // In the equality-only mode, a field faceted only for equality filters has no
+    // per-document facet values: its values are read from the document.
+    if !found_values && index.equality_only_facet_values(txn)? {
+        let fields_ids_map = index.fields_ids_map(txn)?;
+        let Some(field_name) = fields_ids_map.name(field_id) else { return Ok(()) };
+        let values = facet_values_from_document(index, txn, &fields_ids_map, field_name, docid)?;
+        for (key, _original) in values.strings {
+            let key = FacetGroupKey { field_id, level: 0, left_bound: key.as_str() };
+            if let Some(group) = index.facet_id_string_docids.get(txn, &key)? {
+                *excluded |= group.bitmap;
+            }
+        }
+        for number in values.numbers {
+            let key = FacetGroupKey { field_id, level: 0, left_bound: number };
+            if let Some(group) = index.facet_id_f64_docids.get(txn, &key)? {
+                *excluded |= group.bitmap;
+            }
         }
     }
     Ok(())
