@@ -1,3 +1,4 @@
+use crate::documents_compression::DocumentCompressor;
 use std::cell::RefCell;
 use std::io::{self, BufWriter};
 use std::iter::Cycle;
@@ -1263,14 +1264,24 @@ impl DocidWordPositionsSender<'_, '_> {
 pub struct DocumentsSender<'a, 'b>(&'a ExtractorBbqueueSender<'b>);
 
 impl DocumentsSender<'_, '_> {
-    /// TODO do that efficiently
-    pub fn uncompressed(
+    /// Writes a document, compressed with `compressor` when the index compresses its
+    /// documents. `buffer` holds the compressed document and is reused between calls.
+    pub fn write(
         &self,
         docid: DocumentId,
         external_id: String,
         document: &KvReaderFieldId,
+        compressor: Option<&DocumentCompressor>,
+        buffer: &mut Vec<u8>,
     ) -> crate::Result<()> {
-        self.0.write_key_value(Database::Documents, &docid.to_be_bytes(), document.as_bytes())?;
+        let entry = match compressor {
+            Some(compressor) => {
+                compressor.compress_into(document.as_bytes(), buffer)?;
+                buffer.as_slice()
+            }
+            None => document.as_bytes(),
+        };
+        self.0.write_key_value(Database::Documents, &docid.to_be_bytes(), entry)?;
         self.0.write_key_value(
             Database::ExternalDocumentsIds,
             external_id.as_bytes(),

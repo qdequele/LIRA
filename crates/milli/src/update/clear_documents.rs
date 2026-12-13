@@ -54,6 +54,7 @@ impl<'t, 'i> ClearDocuments<'t, 'i> {
             documents,
             shard_docids: _,
             term_derivation_cache: _,
+            document_dictionaries: _,
         } = self.index;
 
         let empty_roaring = RoaringBitmap::default();
@@ -103,6 +104,8 @@ impl<'t, 'i> ClearDocuments<'t, 'i> {
         cellulite.clear(self.wtxn)?;
 
         documents.clear(self.wtxn)?;
+        // The next documents train a dictionary of their own, if the index compresses them.
+        self.index.delete_document_compression_dictionary(self.wtxn)?;
 
         // Update the stats of the documents database after clearing all documents.
         let stats = DatabaseStats::new(self.index.documents.remap_data_type(), self.wtxn)?;

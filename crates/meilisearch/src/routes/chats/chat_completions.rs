@@ -456,8 +456,8 @@ async fn process_search_request(
         for &document_id in &search_result.documents_ids {
             let obkv = index.document(rtxn, document_id)?;
             let document = match displayed_fields {
-                Some(ref fields) => obkv_to_json(fields, &fields_ids_map, obkv)?,
-                None => all_obkv_to_json(obkv, &fields_ids_map)?,
+                Some(ref fields) => obkv_to_json(fields, &fields_ids_map, &obkv)?,
+                None => all_obkv_to_json(&obkv, &fields_ids_map)?,
             };
             documents.push(document);
         }

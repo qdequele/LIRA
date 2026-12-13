@@ -51,14 +51,14 @@ impl<'indexer> DocumentsIndentifiers<'indexer> {
         let current = context.index.document(&context.rtxn, *docid)?;
 
         let external_document_id = self.primary_key.extract_docid_from_db(
-            current,
+            &current,
             &context.db_fields_ids_map,
             &context.doc_alloc,
         )?;
 
         let external_document_id = external_document_id.to_bump(&context.doc_alloc);
 
-        Ok(Some(DocumentIdentifiers::create(*docid, external_document_id)))
+        Ok(Some(DocumentIdentifiers::create(*docid, external_document_id, &context.doc_alloc)))
     }
 
     fn len(&self) -> usize {

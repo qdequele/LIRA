@@ -102,8 +102,12 @@ impl<'a> DynamicSearchRulesView<'a> {
         self,
         rule_id: RuleId,
     ) -> Result<Option<(Precedence, RuleActions, String)>> {
-        let Some(rule) =
-            DocumentFromDb::new(rule_id, self.rtxn, self.index, self.db_fields_ids_map)?
+        let Some(rule) = DocumentFromDb::new_uncompressed(
+            rule_id,
+            self.rtxn,
+            self.index,
+            self.db_fields_ids_map,
+        )?
         else {
             tracing::warn!("rule with internal id `{rule_id}` could not be found in docs db");
             return Ok(None);

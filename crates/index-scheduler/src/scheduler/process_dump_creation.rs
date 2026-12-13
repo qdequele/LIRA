@@ -183,7 +183,7 @@ impl IndexScheduler {
 
                     let (id, doc) = ret.map_err(from_milli)?;
 
-                    let mut document = milli::obkv_to_json(&all_fields, &fields_ids_map, doc)
+                    let mut document = milli::obkv_to_json(&all_fields, &fields_ids_map, &doc)
                         .map_err(from_milli)?;
 
                     'inject_vectors: {

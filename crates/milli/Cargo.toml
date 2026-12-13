@@ -41,6 +41,9 @@ levenshtein_automata = { version = "0.2.1", features = ["fst_automaton"] }
 memchr = "2.8.3"
 memmap2 = "0.9.12"
 obkv = "0.3.0"
+# Compression of the documents database (`--experimental-documents-compression`).
+# Already in the dependency tree through include-flate.
+zstd = "0.14.5"
 ordered-float = "5.5.1"
 permissive-json-pointer = { path = "../permissive-json-pointer" }
 rayon = "1.12.0"

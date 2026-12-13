@@ -26,6 +26,7 @@ use crate::codec::{BEU16StrCodec, FstSetCodec, StrBEU16Codec, StrRefCodec, Synon
 use crate::constants::{self, RESERVED_GEO_FIELD_NAME, RESERVED_VECTORS_FIELD_NAME};
 use crate::database_stats::DatabaseStats;
 use crate::documents::PrimaryKey;
+use crate::documents_compression::{DecoderDictionaries, DocumentDecompressor, StoredDocument};
 use crate::error::{InternalError, UserError};
 use crate::fields_ids_map::metadata::{FieldIdMapWithMetadata, MetadataBuilder};
 use crate::fields_ids_map::FieldsIdsMap;
@@ -101,6 +102,9 @@ pub mod main_key {
     pub const WORD_POSITION: &str = "word_position";
     pub const CHAT: &str = "chat";
     pub const VECTOR_STORE_BACKEND: &str = "vector_store_backend";
+    /// The zstd dictionary the entries of the `documents` database are compressed with.
+    /// Absent when the documents are not compressed.
+    pub const DOCUMENT_COMPRESSION_DICTIONARY_KEY: &str = "document-compression-dictionary";
     pub const EQUALITY_ONLY_FACET_VALUES: &str = "equality-only-facet-values";
 }
 
@@ -218,6 +222,9 @@ pub struct Index {
 
     /// The derivations of query words, shared by the searches of this index.
     pub(crate) term_derivation_cache: Arc<TermDerivationCache>,
+
+    /// The prepared dictionaries the documents are decompressed with.
+    pub(crate) document_dictionaries: Arc<DecoderDictionaries>,
 }
 
 pub enum CreateOrOpen {
@@ -500,6 +507,7 @@ impl Index {
             cellulite,
             documents,
             term_derivation_cache: Arc::default(),
+            document_dictionaries: Arc::default(),
         };
 
         Index::set_creation_dates(&this.env, this.main, created_at, updated_at)?;
@@ -725,6 +733,7 @@ impl Index {
             cellulite,
             documents,
             term_derivation_cache: _,
+            document_dictionaries: _,
         } = self;
 
         let total_size: usize = [
@@ -1920,12 +1929,83 @@ impl Index {
 
     /* documents */
 
+    /// Returns the zstd dictionary the documents are compressed with, if they are.
+    pub fn document_compression_dictionary<'t>(
+        &self,
+        rtxn: &'t impl TxnRead,
+    ) -> zerodb_typed::Result<Option<&'t [u8]>> {
+        self.main
+            .remap_types::<Str, Bytes>()
+            .get(rtxn, main_key::DOCUMENT_COMPRESSION_DICTIONARY_KEY)
+    }
+
+    /// Writes the zstd dictionary of the documents. The caller compresses the documents
+    /// that are already in the database in the same transaction.
+    pub(crate) fn put_document_compression_dictionary(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        dictionary: &[u8],
+    ) -> zerodb_typed::Result<()> {
+        self.main.remap_types::<Str, Bytes>().put(
+            wtxn,
+            main_key::DOCUMENT_COMPRESSION_DICTIONARY_KEY,
+            dictionary,
+        )
+    }
+
+    /// Deletes the zstd dictionary of the documents. The caller decompresses the documents
+    /// in the same transaction.
+    pub(crate) fn delete_document_compression_dictionary(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+    ) -> zerodb_typed::Result<bool> {
+        self.main
+            .remap_key_type::<Str>()
+            .delete(wtxn, main_key::DOCUMENT_COMPRESSION_DICTIONARY_KEY)
+    }
+
+    /// Returns what turns the entries of the `documents` database into obkvs, for the
+    /// view of the given transaction.
+    pub fn document_decompressor(&self, rtxn: &impl TxnRead) -> Result<DocumentDecompressor> {
+        match self.document_compression_dictionary(rtxn)? {
+            None => Ok(DocumentDecompressor::default()),
+            Some(raw) => {
+                Ok(DocumentDecompressor::new(Some(self.document_dictionaries.get_or_prepare(raw)?)))
+            }
+        }
+    }
+
+    /// Returns the entry of a document as stored, compressed or not.
+    pub(crate) fn raw_document<'t>(
+        &self,
+        rtxn: &'t impl TxnRead,
+        id: DocumentId,
+    ) -> Result<Option<&'t [u8]>> {
+        Ok(self.documents.remap_data_type::<Bytes>().get(rtxn, &id)?)
+    }
+
     /// Returns a document by using the document id.
-    pub fn document<'t>(&self, rtxn: &'t RoTxn, id: DocumentId) -> Result<&'t obkv::KvReaderU16> {
-        self.documents
-            .get(rtxn, &id)?
-            .ok_or(UserError::UnknownInternalDocumentId { document_id: id })
-            .map_err(Into::into)
+    pub fn document<'t>(
+        &self,
+        rtxn: &'t impl TxnRead,
+        id: DocumentId,
+    ) -> Result<StoredDocument<'t>> {
+        let decompressor = self.document_decompressor(rtxn)?;
+        self.document_with(rtxn, &decompressor, id)
+    }
+
+    /// Returns a document by using the document id and a decompressor obtained from the
+    /// same transaction.
+    pub fn document_with<'t>(
+        &self,
+        rtxn: &'t impl TxnRead,
+        decompressor: &DocumentDecompressor,
+        id: DocumentId,
+    ) -> Result<StoredDocument<'t>> {
+        let entry = self
+            .raw_document(rtxn, id)?
+            .ok_or(UserError::UnknownInternalDocumentId { document_id: id })?;
+        Ok(StoredDocument::new(decompressor.decompress(entry)?))
     }
 
     /// Returns an iterator over the requested documents. The next item will be an error if a document is missing.
@@ -1933,14 +2013,9 @@ impl Index {
         &'a self,
         rtxn: &'t impl TxnRead,
         ids: impl IntoIterator<Item = DocumentId> + 'a,
-    ) -> Result<impl Iterator<Item = Result<(DocumentId, &'t obkv::KvReaderU16)>> + 'a> {
-        Ok(ids.into_iter().map(move |id| {
-            let kv = self
-                .documents
-                .get(rtxn, &id)?
-                .ok_or(UserError::UnknownInternalDocumentId { document_id: id })?;
-            Ok((id, kv))
-        }))
+    ) -> Result<impl Iterator<Item = Result<(DocumentId, StoredDocument<'t>)>> + 'a> {
+        let decompressor = self.document_decompressor(rtxn)?;
+        Ok(ids.into_iter().map(move |id| Ok((id, self.document_with(rtxn, &decompressor, id)?))))
     }
 
     /// Returns a [`Vec`] of the requested documents. Returns an error if a document is missing.
@@ -1948,7 +2023,7 @@ impl Index {
         &self,
         rtxn: &'t impl TxnRead,
         ids: impl IntoIterator<Item = DocumentId>,
-    ) -> Result<Vec<(DocumentId, &'t obkv::KvReaderU16)>> {
+    ) -> Result<Vec<(DocumentId, StoredDocument<'t>)>> {
         self.iter_documents(rtxn, ids)?.collect()
     }
 
@@ -1956,7 +2031,7 @@ impl Index {
     pub fn all_documents<'a, 't: 'a>(
         &'a self,
         rtxn: &'t impl TxnRead,
-    ) -> Result<impl Iterator<Item = Result<(DocumentId, &'t obkv::KvReaderU16)>> + 'a> {
+    ) -> Result<impl Iterator<Item = Result<(DocumentId, StoredDocument<'t>)>> + 'a> {
         self.iter_documents(rtxn, self.documents_ids(rtxn)?)
     }
 
@@ -1979,7 +2054,7 @@ impl Index {
         })?;
         Ok(self.iter_documents(rtxn, ids)?.map(move |entry| -> Result<_> {
             let (_docid, obkv) = entry?;
-            match primary_key.document_id(obkv, &fields_ids_map)? {
+            match primary_key.document_id(&obkv, &fields_ids_map)? {
                 Ok(document_id) => Ok(document_id),
                 Err(_) => Err(InternalError::DocumentsError(
                     crate::documents::Error::InvalidDocumentFormat,
@@ -2521,6 +2596,7 @@ impl Index {
             cellulite,
             documents,
             term_derivation_cache: _,
+            document_dictionaries: _,
         } = self;
 
         fn compute_size(stats: DatabaseStat) -> usize {

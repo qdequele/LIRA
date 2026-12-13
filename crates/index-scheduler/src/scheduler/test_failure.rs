@@ -198,7 +198,7 @@ fn fail_in_process_batch_for_document_deletion() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents_remaining_should_only_be_bork");
 }

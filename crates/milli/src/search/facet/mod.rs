@@ -41,7 +41,9 @@ pub(crate) fn facet_values_from_document(
     docid: DocumentId,
 ) -> Result<DocumentFacetValues> {
     let mut values = DocumentFacetValues::default();
-    let Some(document) = DocumentFromDb::new(docid, rtxn, index, fields_ids_map)? else {
+    let doc_alloc = bumpalo::Bump::new();
+    let Some(document) = DocumentFromDb::new(docid, rtxn, index, fields_ids_map, &doc_alloc)?
+    else {
         return Ok(values);
     };
 

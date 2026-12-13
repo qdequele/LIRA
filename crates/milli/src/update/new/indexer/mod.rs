@@ -48,6 +48,7 @@ use crate::{
     PatternMatch, Result, ThreadPoolNoAbort,
 };
 
+mod compress_documents;
 pub(crate) mod de;
 pub mod document_changes;
 mod document_deletion;
@@ -123,6 +124,26 @@ where
         embedder_failure_modes,
     };
 
+    let document_compressor = compress_documents::prepare_documents_compression(
+        wtxn,
+        index,
+        pool,
+        grenad_parameters.documents_compression,
+        document_changes.len(),
+        |wanted| {
+            pool.install(|| {
+                compress_documents::sample_document_changes(
+                    document_changes,
+                    indexing_context,
+                    &mut extractor_allocs,
+                    wanted,
+                )
+            })
+            .map_err(InternalError::from)?
+        },
+    )?;
+    let document_compressor = document_compressor.as_ref();
+
     let index_embeddings = index.embedding_configs().embedding_configs(wtxn)?;
     let mut field_distribution = index.field_distribution(wtxn)?;
     let mut document_ids = index.documents_ids(wtxn)?;
@@ -152,6 +173,7 @@ where
                         document_ids,
                         modified_docids,
                         embedder_stats,
+                        document_compressor,
                     )
                 })
                 .unwrap()
@@ -358,6 +380,16 @@ where
         embedder_failure_modes,
     };
 
+    let document_compressor = compress_documents::prepare_documents_compression(
+        wtxn,
+        index,
+        pool,
+        grenad_parameters.documents_compression,
+        0,
+        |_| Ok(Default::default()),
+    )?;
+    let document_compressor = document_compressor.as_ref();
+
     let index_embeddings = index.embedding_configs().embedding_configs(wtxn)?;
     let mut field_distribution = index.field_distribution(wtxn)?;
 
@@ -379,6 +411,7 @@ where
                         field_distribution,
                         index_embeddings,
                         &embedder_stats,
+                        document_compressor,
                     )
                 })
                 .unwrap()

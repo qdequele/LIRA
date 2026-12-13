@@ -298,7 +298,7 @@ fn fetch_input<'doc>(
                     }
                 })?;
             // unwrap: DB is corrupted if the external id points to an internal id that is not found in the DB.
-            let doc = DocumentFromDb::new(internal_docid, rtxn, index, field_id_map)
+            let doc = DocumentFromDb::new(internal_docid, rtxn, index, field_id_map, doc_alloc)
                 .map_err(|err| FetchInputError::Milli(Box::new(err)))?
                 .unwrap();
 

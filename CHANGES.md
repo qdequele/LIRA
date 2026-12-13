@@ -1179,7 +1179,7 @@ Measured on 2026-12-13 on an AWS `c8gd.8xlarge` in `eu-west-1` (32 vCPU, Gravito
 
 ## 20. Fields filtered only for equality keep only what equality needs, behind two options
 
-Status: open in [#60](https://github.com/qdequele/LIRA/pull/60). Off by default.
+Status: merged on 2026-12-13 ([#60](https://github.com/qdequele/LIRA/pull/60)). Off by default.
 
 ### What
 
@@ -1237,3 +1237,57 @@ Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores, 32 GiB) that other
 - The order of number values in a facet distribution can differ from Meilisearch's, as described above.
 - A field with `facetSearch: true` keeps its per-document values: the facet search reads the original spelling of each string from `field_id_docid_facet_strings`.
 - Only WANDS was measured, on a loaded laptop, with one import. Not measured yet: a dataset with many distinct numbers (where the levels matter), updates and deletions, the settings changes, and the time of a server-side import.
+
+## 21. Documents compressed with a zstd dictionary, behind `--experimental-documents-compression`
+
+Status: merged on 2026-12-13 ([#61](https://github.com/qdequele/LIRA/pull/61)). Off by default.
+
+### What
+
+- With the option on, each index stores the entries of its `documents` database as zstd frames (level 3) compressed with a dictionary of at most 64 KiB, trained on up to 10,000 of its documents (at most 32 MiB). The dictionary is kept in the `main` database under `document-compression-dictionary`. An index with no dictionary stores the obkvs as Meilisearch does, and no index holds both kinds of entries, so the format of an index with the option off is unchanged and needs no migration.
+- The dictionary is trained in the write transaction of the first batch that brings the index to 1,000 documents or more, on the obkvs of the documents already stored and then of the batch's insertions and updates, built as the documents extractor builds them (`compress_documents.rs`). Below 1,000 documents the documents stay uncompressed.
+- At the start of a batch that runs the indexer (documents or a settings change that reindexes), the indexer brings the index to the format the option asks for, in the batch's transaction: on, it trains a dictionary and compresses every stored document; off, it decompresses them and deletes the dictionary. The converted entries go to a temporary file, then the database is cleared and filled again in document id order. Rewriting them in place left the leaves as many as before and partly empty: 267 MB instead of 91 MB on TREC-COVID.
+- Every reader of `documents` decompresses: `Index::document`, `documents`, `iter_documents` and `all_documents` return a `StoredDocument` (an owned or borrowed obkv); `DocumentFromDb` decompresses into the document's bump allocator, so the extractors of updates, deletions and settings changes read the old versions unchanged; search hits, the documents routes, chat, render, dumps, exports and `meilitool` go through these functions. A search request reads the dictionary once (`HitMaker`, the hydration of foreign documents). Snapshots copy the data file, with the dictionary. Decoder dictionaries are prepared once per index and dictionary id; zstd contexts are per thread.
+- The index of dynamic search rules is never compressed. Clearing the documents deletes the dictionary.
+- Launch option `--experimental-documents-compression` (environment variable `MEILI_EXPERIMENTAL_DOCUMENTS_COMPRESSION`, configuration key `experimental_documents_compression`), through `IndexerOpts`, `StaticIndexerConfig` and `GrenadParameters`.
+- milli depends on `zstd` 0.14.5, already in the tree through `include-flate`: no new crate in `Cargo.lock`.
+- Upstream Meilisearch had the same idea on an unmerged branch (`document-dictionary-compression-mk2`, around v1.12, for the legacy indexer). It was not ported: the indexer it changed no longer exists. Its ideas kept here: a sample extractor that stops early, the dictionary in `main`, the existing documents compressed when the dictionary is created.
+
+### Why
+
+The `documents` database is the second largest of an index (354 MB of 1,555 MB on TREC-COVID with default settings, 74% of the index with the minimal settings). Documents of one index share their field names and much of their vocabulary, which a dictionary captures where per-document compression cannot.
+
+### Result
+
+Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores), local and indicative only: other sessions were building and testing on the machine (load average 5.7 to 7.3). One release binary of commit `2eb97a37e`, option off and on, four rounds of each, alternated with the order swapped each round, each on a fresh database. TREC-COVID from IRBench (171,331 documents, 218 MB), default settings, one request. "Update" sends 17,134 documents (every tenth line, title changed) to the imported index. Sizes come from `zerodb-tools stat` after the update. Searches: the 100 TREC-COVID queries, after one warm-up pass, five passes on one keep-alive connection, after a server restart; the hits carry the whole documents. "Export" reads the 171,331 documents through `GET /documents`, 1,000 at a time. Each cell gives the median of the four runs and their range.
+
+| | Off | On |
+|---|---|---|
+| `documents` database | 363.9 MB (354.5–389.4) | 129.1 MB (113.1–131.5), −65% |
+| Index data file (`real_disk_size`) | 1,702.9 MB (1,694.2–1,729.5) | 1,457.4 MB (1,438.7–1,460.1), −14.4% |
+| `usedIndexSize` in `/stats` | 1,566.1 MB | 1,332.7 MB, −14.9% |
+| Import, batch duration | 15.60 s (15.55–16.28) | 15.91 s (15.86–16.85), +2% |
+| Update of 10%, batch duration | 3.20 s (3.17–3.42) | 3.21 s (3.12–3.23) |
+| Search, 20 hits, median of 500 requests | 1.26 ms (1.24–1.26) | 1.32 ms (1.27–1.38), +5% |
+| Search, 100 hits, median of 500 requests | 2.26 ms (2.19–2.35) | 2.51 ms (2.45–2.58), +11% |
+| Search, 100 hits, mean `processingTimeMs` | 2.73 ms | 3.04 ms |
+| Export of all documents | 0.68 s (0.64–0.70) | 0.92 s (0.91–0.95) |
+
+- Responses are byte-identical in all eight runs, off and on: the 1,000 search responses of each run (20 and 100 hits, `processingTimeMs` and `requestUid` set aside) and the export of every document.
+- In the import, "extracting documents" goes from 0.06 s to 0.57–0.64 s: the sampling pass and the training. The rest of the import overlaps with it; the ranges of the two imports overlap.
+- Decompression costs about 3 µs per search hit and 1.4 µs per exported document.
+- The size of the compressed database varies from run to run (113 to 132 MB), as the extraction threads sample different documents and the writer receives the documents in a different order. The uncompressed database varies too (354 to 389 MB).
+- Switching an existing index, from run "off2": with the option on, a batch of one document took 1.94 s (training, compression of 171,331 documents, rewrite) and left the `documents` database at 91.0 MB; with the option off again, 1.36 s and 283.6 MB. The export is identical before, between and after. Rewritten in id order, the leaves are full: 91 MB compressed and 284 MB uncompressed, against 129 and 364 MB after an import.
+- A dump of a compressed index, imported on a server without the option, exports the same documents byte for byte.
+- An earlier build that read the dictionary from `main` for each hit cost 17% at 100 hits (2.05 → 2.41 ms); reading it once per request brought it to 11%.
+- A milli test (`documents_compression::tests`) indexes 2,000 documents with the option off and on, then replaces 400, updates 100 partially, deletes 200, changes the searchable attributes, switches the option off and on again; after each step it checks with snapshots whether the index is compressed and finds the documents, the word and facet databases identical in both indexes. milli and index-scheduler tests, the integration `documents::`, `search::`, `dumps::`, `snapshot::` and `stats::` tests, fmt and clippy on both editions pass.
+
+### Limits
+
+- An index is converted only by its next batch that runs the indexer: a settings change that does not reindex, or no batch at all, leaves it in its previous format. Reading is correct in both formats.
+- `rawDocumentDbSize` and `avgDocumentSize` in `/stats` report the stored, compressed size.
+- The dictionary is trained once and never again: an index whose documents change shape keeps a dictionary trained on the old ones. Retraining is not implemented.
+- The conversion happens in the batch's write transaction, holding a copy of the converted documents in a temporary file; its time and disk space grow with the number of documents. Not measured on a large index.
+- Each extractor that reads the old version of an updated document decompresses it again.
+- Not measured yet: memory, a server run, larger documents, other datasets, compression levels other than 3, and the zstd training time apart from the sampling pass.
+- Outside this change: an import leaves the leaves of the `documents` database about 78% full, as the documents reach the writer in no order (364 MB against 284 MB once rewritten in id order, uncompressed).
