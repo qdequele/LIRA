@@ -1179,7 +1179,7 @@ Measured on 2026-12-13 on an AWS `c8gd.8xlarge` in `eu-west-1` (32 vCPU, Gravito
 
 ## 21. Documents compressed with a zstd dictionary, behind `--experimental-documents-compression`
 
-Status: open ([#PR](https://github.com/qdequele/LIRA/pull/PR)). Off by default.
+Status: open ([#61](https://github.com/qdequele/LIRA/pull/61)). Off by default.
 
 ### What
 
