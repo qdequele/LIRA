@@ -2301,6 +2301,7 @@ impl RetrieveVectors {
 struct HitMaker<'a> {
     index: &'a Index,
     rtxn: &'a RoTxn<'a>,
+    decompressor: milli::documents_compression::DocumentDecompressor,
     fields_ids_map: &'a FieldsIdsMap,
     displayed_ids: BTreeSet<FieldId>,
     retrieve_vectors: RetrieveVectors,
@@ -2469,6 +2470,7 @@ impl<'a> HitMaker<'a> {
         Ok(Self {
             index,
             rtxn,
+            decompressor: index.document_decompressor(rtxn)?,
             fields_ids_map,
             displayed_ids,
             extra_ids,
@@ -2487,7 +2489,7 @@ impl<'a> HitMaker<'a> {
     }
 
     pub fn make_hit(&self, id: DocumentId, score: &[ScoreDetails]) -> milli::Result<SearchHit> {
-        let obkv = self.index.document(self.rtxn, id)?;
+        let obkv = self.index.document_with(self.rtxn, &self.decompressor, id)?;
 
         // Generate a document with all the attributes to retrieve
         let mut document = make_document(&obkv, self.fields_ids_map, &self.attributes_to_retrieve)?;

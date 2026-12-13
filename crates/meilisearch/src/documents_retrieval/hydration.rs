@@ -115,6 +115,7 @@ impl<'a> HydrationFormatter<'a> {
 struct IndexDocumentMaker<'a> {
     index: &'a Index,
     rtxn: &'a RoTxn<'a>,
+    decompressor: milli::documents_compression::DocumentDecompressor,
     external_documents_ids: ExternalDocumentsIds,
     displayed_ids: BTreeSet<FieldId>,
     fields_ids_map: &'a FieldsIdsMap,
@@ -134,7 +135,15 @@ impl<'a> IndexDocumentMaker<'a> {
             |fields| fields.into_iter().collect::<BTreeSet<_>>(),
         );
 
-        Ok(Self { index, rtxn, external_documents_ids, displayed_ids, fields_ids_map })
+        let decompressor = index.document_decompressor(rtxn)?;
+        Ok(Self {
+            index,
+            rtxn,
+            decompressor,
+            external_documents_ids,
+            displayed_ids,
+            fields_ids_map,
+        })
     }
 
     /// Make the document from the foreign index using the displayed fields.
@@ -149,7 +158,7 @@ impl<'a> IndexDocumentMaker<'a> {
             return Ok(Map::new());
         };
 
-        let obkv = self.index.document(self.rtxn, id)?;
+        let obkv = self.index.document_with(self.rtxn, &self.decompressor, id)?;
         let selectors: Vec<_> = self
             .displayed_ids
             .iter()
