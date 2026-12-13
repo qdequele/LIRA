@@ -1066,7 +1066,7 @@ The rows without searches and the burst were measured with the first rule; with 
 
 ## 18. Word caches keyed on word numbers, behind `--experimental-numeric-cache-keys`
 
-Status: not merged yet (branch `qdequele/numeric-cache-keys-06d936`). Off by default.
+Status: merged on 2026-12-13 ([#57](https://github.com/qdequele/LIRA/pull/57)). Off by default.
 
 ### What
 
