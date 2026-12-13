@@ -138,9 +138,14 @@ experimental_reduce_indexing_memory_usage = false
 # to disk are sorted and written on all the indexing threads, instead of on one.
 # experimental_parallel_cache_freeze = false
 
-# Experimental (LIRA): sends the word and facet postings to the database in ascending key order
-# and turns on ZeroDB's sequential writes for these databases. See CHANGES.md, entry 14.
+# Experimental (LIRA): sends the word and facet postings to the database in ascending key order.
+# See CHANGES.md, entry 14.
 # experimental_ordered_index_writes = false
+
+# Experimental (LIRA): turns on ZeroDB's leaf finger for the databases that the indexing writer
+# fills, so that a put landing in the leaf of the previous put skips the descent from the root.
+# Meant to be used with `experimental_ordered_index_writes`. See CHANGES.md.
+# experimental_writer_leaf_finger = false
 
 # Experimental (LIRA): each indexing batch chooses its number of indexing threads from the search
 # load of the last 60 seconds, up to `max_indexing_threads` or all the cores. See CHANGES.md, entry 17.

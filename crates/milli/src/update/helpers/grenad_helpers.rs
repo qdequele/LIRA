@@ -71,9 +71,11 @@ pub struct GrenadParameters {
     /// Sort and write the spilled entries of the extraction caches on the indexing
     /// thread pool before a merge, instead of one cache after the other.
     pub parallel_cache_freeze: bool,
-    /// Send the merged word and facet postings to the database in ascending key order,
-    /// with ZeroDB's sequential writes on for these databases.
+    /// Send the merged word and facet postings to the database in ascending key order.
     pub ordered_index_writes: bool,
+    /// Turn ZeroDB's leaf finger on for the databases that the writer fills, during its
+    /// write transaction (see `Index::set_writer_sequential_writes`).
+    pub writer_leaf_finger: bool,
 }
 
 impl Default for GrenadParameters {
@@ -86,6 +88,7 @@ impl Default for GrenadParameters {
             word_pair_ids: false,
             parallel_cache_freeze: false,
             ordered_index_writes: false,
+            writer_leaf_finger: false,
         }
     }
 }

@@ -133,8 +133,6 @@ where
             .try_reduce(Default::default, |lhs, rhs| Ok(lhs | rhs));
     }
 
-    // The keys reach the database in ascending order: let ZeroDB append them.
-    index.enable_sequential_writes();
     let mut batch = docids_sender.batch();
     let states = merge_buckets_in_key_order(
         buckets,
@@ -214,8 +212,6 @@ pub fn merge_and_send_facet_docids(
             );
     }
 
-    // The keys reach the database in ascending order: let ZeroDB append them.
-    index.enable_sequential_writes();
     let mut batch = docids_sender.batch();
     let deltas = merge_buckets_in_key_order(
         buckets,

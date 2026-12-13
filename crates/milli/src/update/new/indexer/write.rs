@@ -25,7 +25,11 @@ pub fn write_to_db(
     index: &Index,
     wtxn: &mut RwTxn<'_>,
     vector_stores: &HashMap<u8, (&str, &Embedder, VectorStore, usize)>,
+    leaf_finger: bool,
 ) -> Result<ChannelCongestion> {
+    // The leaf finger is on for the databases that this transaction touches from here on,
+    // and off again for later transactions once the writer returns, on error too.
+    let _leaf_finger = leaf_finger.then(|| WriterLeafFinger::new(index));
     // Used by the HannoySetVector to copy the embedding into an
     // aligned memory area, required by arroy to accept a new vector.
     let mut aligned_embedding = Vec::new();
@@ -100,6 +104,23 @@ pub fn write_to_db(
         attempts: writer_receiver.sent_messages_attempts(),
         blocking_attempts: writer_receiver.blocking_sent_messages_attempts(),
     })
+}
+
+/// Turns ZeroDB's leaf finger on for the databases that the writer fills, and back off
+/// when dropped (`--experimental-writer-leaf-finger`).
+struct WriterLeafFinger<'a>(&'a Index);
+
+impl<'a> WriterLeafFinger<'a> {
+    fn new(index: &'a Index) -> Self {
+        index.set_writer_sequential_writes(true);
+        WriterLeafFinger(index)
+    }
+}
+
+impl Drop for WriterLeafFinger<'_> {
+    fn drop(&mut self) {
+        self.0.set_writer_sequential_writes(false);
+    }
 }
 
 /// Stats exposing the congestion of a channel.
@@ -310,4 +331,127 @@ fn apply_db_operation(
         },
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod test {
+    use std::collections::BTreeMap;
+
+    use zerodb_typed::types::Bytes;
+
+    use crate::documents::mmap_from_objects;
+    use crate::index::main_key;
+    use crate::index::tests::TempIndex;
+    use crate::{FilterableAttributesRule, ThreadPoolNoAbortBuilder};
+
+    type Entries = BTreeMap<&'static str, Vec<(Vec<u8>, Vec<u8>)>>;
+
+    /// Indexes the same documents with the given options, on several threads, and returns
+    /// every entry of the databases that the writer and the post-processing fill. The main
+    /// database's timestamps are left out, and so are its documents stats: they are computed
+    /// from the page count of the documents tree, which depends on the order in which the
+    /// extraction threads send the documents, and so varies from run to run.
+    fn indexed_entries(ordered_index_writes: bool, writer_leaf_finger: bool) -> Entries {
+        let mut index = TempIndex::new();
+        index.indexer_config.thread_pool =
+            ThreadPoolNoAbortBuilder::new_for_indexing().num_threads(4).build().unwrap();
+        index.indexer_config.max_threads = Some(4);
+        index.indexer_config.ordered_index_writes = ordered_index_writes;
+        index.indexer_config.writer_leaf_finger = writer_leaf_finger;
+        index
+            .update_settings(|settings| {
+                settings.set_filterable_fields(vec![
+                    FilterableAttributesRule::Field("tag".to_string()),
+                    FilterableAttributesRule::Field("rank".to_string()),
+                ]);
+            })
+            .unwrap();
+
+        let words = |i: u32| -> String {
+            (0..12).map(|j| format!("w{}", (i * 7 + j * 13) % 997)).collect::<Vec<_>>().join(" ")
+        };
+        let batch = |ids: std::ops::Range<u32>, salt: u32| {
+            mmap_from_objects(ids.map(|i| {
+                let document = serde_json::json!({
+                    "id": i,
+                    "text": words(i + salt),
+                    "tag": format!("t{}", (i + salt) % 37),
+                    "rank": (i * 3 + salt) % 101,
+                });
+                document.as_object().unwrap().clone()
+            }))
+        };
+        // An import into an empty index, then an update that replaces half of the
+        // documents and adds new ones, so that keys land inside the trees.
+        index.add_documents(batch(0..3_000, 0)).unwrap();
+        index.add_documents(batch(1_500..4_500, 5)).unwrap();
+
+        // The writer turns the finger back off when it is done.
+        for database in [index.word_docids.as_native(), index.documents.as_native()] {
+            assert!(!index.env.sequential_writes(&database));
+        }
+
+        let rtxn = index.read_txn().unwrap();
+        let databases = [
+            ("main", index.main.remap_types::<Bytes, Bytes>()),
+            ("documents", index.documents.remap_types()),
+            ("external_documents_ids", index.external_documents_ids.remap_types()),
+            ("word_docids", index.word_docids.remap_types()),
+            ("exact_word_docids", index.exact_word_docids.remap_types()),
+            ("word_prefix_docids", index.word_prefix_docids.remap_types()),
+            ("exact_word_prefix_docids", index.exact_word_prefix_docids.remap_types()),
+            ("word_pair_proximity_docids", index.word_pair_proximity_docids.remap_types()),
+            ("docid_word_positions", index.docid_word_positions.remap_types()),
+            ("word_position_docids", index.word_position_docids.remap_types()),
+            ("word_fid_docids", index.word_fid_docids.remap_types()),
+            ("field_id_word_count_docids", index.field_id_word_count_docids.remap_types()),
+            ("word_prefix_position_docids", index.word_prefix_position_docids.remap_types()),
+            ("word_prefix_fid_docids", index.word_prefix_fid_docids.remap_types()),
+            ("facet_id_exists_docids", index.facet_id_exists_docids.remap_types()),
+            ("facet_id_is_null_docids", index.facet_id_is_null_docids.remap_types()),
+            ("facet_id_is_empty_docids", index.facet_id_is_empty_docids.remap_types()),
+            ("facet_id_f64_docids", index.facet_id_f64_docids.remap_types()),
+            ("facet_id_string_docids", index.facet_id_string_docids.remap_types()),
+            ("field_id_docid_facet_f64s", index.field_id_docid_facet_f64s.remap_types()),
+            ("field_id_docid_facet_strings", index.field_id_docid_facet_strings.remap_types()),
+        ];
+        let varying = [
+            main_key::CREATED_AT_KEY.as_bytes(),
+            main_key::UPDATED_AT_KEY.as_bytes(),
+            main_key::DOCUMENTS_STATS.as_bytes(),
+        ];
+        databases
+            .into_iter()
+            .map(|(name, database)| {
+                let entries = database
+                    .iter(&rtxn)
+                    .unwrap()
+                    .map(|entry| entry.map(|(k, v)| (k.to_vec(), v.to_vec())))
+                    .filter(|entry| {
+                        !(name == "main"
+                            && entry.as_ref().is_ok_and(|(k, _)| varying.contains(&&k[..])))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .unwrap();
+                (name, entries)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn writer_leaf_finger_stores_the_same_entries() {
+        for ordered_index_writes in [true, false] {
+            let without = indexed_entries(ordered_index_writes, false);
+            let with = indexed_entries(ordered_index_writes, true);
+            assert!(without["word_docids"].len() > 900);
+            assert!(without["documents"].len() == 4_500);
+            assert!(!without["facet_id_string_docids"].is_empty());
+            for (name, entries) in &without {
+                assert!(
+                    entries == &with[name],
+                    "{name} differs (ordered index writes: {ordered_index_writes})"
+                );
+            }
+        }
+    }
 }
