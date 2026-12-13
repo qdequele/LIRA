@@ -557,6 +557,8 @@ pub fn default_settings(dir: impl AsRef<Path>) -> Opt {
             experimental_writer_leaf_finger: false,
             experimental_documents_compression: false,
             experimental_adaptive_indexing_threads: false,
+            experimental_equality_only_number_levels: false,
+            experimental_equality_only_facet_values: false,
         },
         experimental_enable_metrics: false,
         experimental_allowed_ip_networks: vec![cidr::AnyIpCidr::Any],

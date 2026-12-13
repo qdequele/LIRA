@@ -105,6 +105,7 @@ pub mod main_key {
     /// The zstd dictionary the entries of the `documents` database are compressed with.
     /// Absent when the documents are not compressed.
     pub const DOCUMENT_COMPRESSION_DICTIONARY_KEY: &str = "document-compression-dictionary";
+    pub const EQUALITY_ONLY_FACET_VALUES: &str = "equality-only-facet-values";
 }
 
 pub mod db_name {
@@ -2361,6 +2362,40 @@ impl Index {
 
     pub(crate) fn delete_prefix_search(&self, txn: &mut RwTxn<'_>) -> zerodb_typed::Result<bool> {
         self.main.remap_key_type::<Str>().delete(txn, main_key::PREFIX_SEARCH)
+    }
+
+    /// Whether the fields of this index that are faceted only for equality filters have no
+    /// per-document facet values (see `Metadata::require_facet_docid_values`).
+    pub fn equality_only_facet_values(&self, txn: &impl TxnRead) -> zerodb_typed::Result<bool> {
+        self.main
+            .remap_types::<Str, SerdeBincode<bool>>()
+            .get(txn, main_key::EQUALITY_ONLY_FACET_VALUES)
+            .map(|v| v.unwrap_or(false))
+    }
+
+    /// Returns the mode an indexing operation must use for the per-document facet values.
+    ///
+    /// An index without documents takes the mode of the launch option, `requested`, as it has
+    /// no per-document facet values yet. An index with documents keeps the mode it was filled
+    /// with, so that its databases stay consistent when the launch option changes.
+    pub(crate) fn resolve_equality_only_facet_values(
+        &self,
+        wtxn: &mut RwTxn<'_>,
+        requested: bool,
+    ) -> Result<bool> {
+        if self.number_of_documents(wtxn)? != 0 {
+            return Ok(self.equality_only_facet_values(wtxn)?);
+        }
+        if requested {
+            self.main.remap_types::<Str, SerdeBincode<bool>>().put(
+                wtxn,
+                main_key::EQUALITY_ONLY_FACET_VALUES,
+                &true,
+            )?;
+        } else {
+            self.main.remap_key_type::<Str>().delete(wtxn, main_key::EQUALITY_ONLY_FACET_VALUES)?;
+        }
+        Ok(requested)
     }
 
     pub fn facet_search(&self, txn: &impl TxnRead) -> zerodb_typed::Result<bool> {
