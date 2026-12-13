@@ -1099,11 +1099,23 @@ Measured on 2026-12-13 on a MacBook (12 cores, 32 GiB) that was also running oth
 - All 171,331 documents are indexed in every run. The answers to the 100 TREC-COVID queries (50 hits, ranking score) are identical in all 22 runs.
 - A unit test indexes, updates and deletes documents with the option off and on, with proximity by word and by attribute, and compares every database of the index entry by entry. A cache-level test compares the merged entries of numeric and byte caches with no spill, a full spill and a partial spill.
 
-Not measured yet on a server (AWS `c8gd.8xlarge`, 16 indexing threads, hackernews 1M).
+Measured on 2026-12-13 on an AWS `c8gd.8xlarge` in `eu-west-1` (32 vCPU, Graviton4, local NVMe for the database), default indexing threads (16). One release binary with frame pointers, of commit `de31b8d96`. Three alternated rounds; each configuration ran on a fresh server and database. Hackernews: 1,000,000 documents in ten files of 100,000, enqueued together, after setting `by` filterable and `score` and `time` sortable. TREC-COVID: 171,331 documents in one request. The time runs from the first request to the end of the last task. "Three options" is `--experimental-parallel-cache-freeze`, `--experimental-word-pair-ids` and `--experimental-ordered-index-writes`. Each cell gives the three runs and their median.
+
+| Configuration | Hackernews 1M | TREC-COVID | Peak resident memory, hackernews / TREC-COVID |
+|---|---|---|---|
+| All options off | 54.8, 54.9, 55.2 s (54.94 s) | 24.8, 24.8, 25.2 s (24.80 s) | 9.4 / 7.4 GB |
+| Three options | 30.8, 30.8, 31.0 s (30.77 s) | 10.9, 10.9, 11.1 s (10.85 s) | 9.5 / 7.4 GB |
+| Three options and numeric cache keys | 29.6, 29.8, 30.4 s (29.75 s) | 10.2, 10.2, 10.4 s (10.24 s) | 9.8 / 7.4 GB |
+| Three options and the writer leaf finger | 27.7, 27.9, 28.1 s (27.92 s) | 9.2, 9.2, 9.2 s (9.21 s) | 9.5 / 7.4 GB |
+| All five | 26.9, 27.1, 27.1 s (27.10 s) | 8.6, 8.6, 8.6 s (8.60 s) | 9.8 / 7.3 GB |
+
+- On top of the three options, the numeric cache keys make the import 3.3% shorter on hackernews and 5.6% shorter on TREC-COVID (medians). Together with the writer leaf finger (entry 19), 11.9% and 20.7%. The run ranges do not overlap between any two configurations.
+- Peak resident memory is about 0.3 GB higher on hackernews with the numeric cache keys (9.8 against 9.5 GB); it does not change on TREC-COVID.
+- No task failed in any run, and the answers to the 100 TREC-COVID queries are identical in all 15 TREC-COVID runs.
 
 ### Limits
 
-- The laptop measurement is one machine, Arm, 6 threads, with other work running on it.
+- The server measurement is one machine type and two imports into an empty index, with the option on top of the three options only.
 - Only document imports use the numeric keys. Settings changes keep the byte keys.
 - The word numbers are per thread and live for the whole extraction, so a thread's word table grows with the distinct words it sees. It sits in the same allocator as the caches and counts toward their memory limit, but a spill does not free it: on a corpus with many distinct words, the caches spill earlier than on the old path.
 - A spill renders the key of every new entry once, which costs the time the old path spent on building the key.
@@ -1111,7 +1123,7 @@ Not measured yet on a server (AWS `c8gd.8xlarge`, 16 indexing threads, hackernew
 
 ## 19. ZeroDB's leaf finger for the database writer, behind `--experimental-writer-leaf-finger`
 
-Status: not merged yet (branch `qdequele/zerodb-leaf-finger-e24822`). Off by default.
+Status: merged on 2026-12-13 ([#58](https://github.com/qdequele/LIRA/pull/58)). Off by default.
 
 ### What
 
@@ -1143,9 +1155,24 @@ Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores), local and indicat
 - Every import holds 171,331 documents. A new test (`writer_leaf_finger_stores_the_same_entries`) indexes the same documents, then an update of half of them, with the finger off and on, with ordered writes on and off, on four threads, and finds every entry of the 21 databases that the writer and the post-processing fill identical. The main database's timestamps and documents stats are left out: the stats are computed from the page count of the documents tree, which already varies from run to run with the finger off, because the extraction threads send the documents in a varying order.
 - milli and index-scheduler tests, the integration `documents::` and `search::` tests, fmt and clippy on both editions pass.
 
+Measured on 2026-12-13 on an AWS `c8gd.8xlarge` in `eu-west-1` (32 vCPU, Graviton4, local NVMe for the database), default indexing threads (16). One release binary with frame pointers, of commit `de31b8d96`. Three alternated rounds; each configuration ran on a fresh server and database. Hackernews: 1,000,000 documents in ten files of 100,000, enqueued together, after setting `by` filterable and `score` and `time` sortable. TREC-COVID: 171,331 documents in one request. The time runs from the first request to the end of the last task. "Three options" is `--experimental-parallel-cache-freeze`, `--experimental-word-pair-ids` and `--experimental-ordered-index-writes`. Each cell gives the three runs and their median.
+
+| Configuration | Hackernews 1M | TREC-COVID | Peak resident memory, hackernews / TREC-COVID |
+|---|---|---|---|
+| All options off | 54.8, 54.9, 55.2 s (54.94 s) | 24.8, 24.8, 25.2 s (24.80 s) | 9.4 / 7.4 GB |
+| Three options | 30.8, 30.8, 31.0 s (30.77 s) | 10.9, 10.9, 11.1 s (10.85 s) | 9.5 / 7.4 GB |
+| Three options and numeric cache keys | 29.6, 29.8, 30.4 s (29.75 s) | 10.2, 10.2, 10.4 s (10.24 s) | 9.8 / 7.4 GB |
+| Three options and the writer leaf finger | 27.7, 27.9, 28.1 s (27.92 s) | 9.2, 9.2, 9.2 s (9.21 s) | 9.5 / 7.4 GB |
+| All five | 26.9, 27.1, 27.1 s (27.10 s) | 8.6, 8.6, 8.6 s (8.60 s) | 9.8 / 7.3 GB |
+
+- **On the server the finger shortens the import:** on top of the three options, by 9.3% on hackernews and 15.1% on TREC-COVID (medians). With the numeric cache keys as well (all five), by 11.9% and 20.7%. All five against all options off: 51% shorter on hackernews, 65% on TREC-COVID. The run ranges do not overlap between any two configurations.
+- Peak resident memory does not change with the finger (9.5 GB on hackernews, 7.4 GB on TREC-COVID).
+- Steps of one hackernews round (round 1), three options against all five, totals from the batch progress traces: "merging word proximity" 10.01 → 8.24 s, "extracting words" 8.09 → 7.14 s, "merging word caches" 4.11 → 3.86 s, "waiting for database writes" 1.82 → 1.07 s, "post processing words" 2.47 → 2.50 s, "finalizing" 2.02 → 2.19 s. This round mixes the effects of the two options.
+- No task failed in any run, and the answers to the 100 TREC-COVID queries are identical in all 15 TREC-COVID runs.
+
 ### Limits
 
-- Measured on one loaded laptop only. Not measured yet: the server (`c8gd.8xlarge`) and hackernews, where the writer was found to be the limit.
+- The server measurement covers two imports into an empty index, with the finger on top of the three options only. Not measured yet: document updates on the server, where the any-leaf finger was meant to help most, and the finger without ordered writes.
 - With ordered writes alone, entry 15's measurements had the rightmost-leaf finger on; they now have no finger. The two pins were not compared on the same machine and load.
 - The finger also covers the databases whose keys ordered writes do not sort (documents, external document ids, the per-document facet values). Where their puts arrive in no order, ZeroDB's back-off bounds its cost; this was not measured apart.
 - A database that the batch's transaction touched before the writer started keeps the finger off for that batch.
