@@ -2982,3 +2982,59 @@ async fn batch_several_documents_addition() {
     assert_eq!(code, 200, "failed with `{}`", response);
     assert_eq!(response["results"].as_array().unwrap().len(), 120);
 }
+
+/// With `--experimental-adaptive-indexing-threads`, imports succeed whether the instance was
+/// searched or not, and the documents can be searched.
+#[actix_rt::test]
+async fn add_documents_with_adaptive_indexing_threads() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut options = crate::common::server::default_settings(temp.path());
+    options.indexer_options.experimental_adaptive_indexing_threads = true;
+    let server = Server::new_with_options(options).await.unwrap();
+    let index = server.index("test");
+
+    // No search yet: the batch uses every allowed thread.
+    let (task, code) = index
+        .add_documents(
+            json!([
+                { "id": 1, "content": "Bouvier Bernois" },
+                { "id": 2, "content": "Berger Australien" },
+            ]),
+            None,
+        )
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(task.uid()).await.succeeded();
+
+    // A search makes the next batch leave room for searches.
+    let (response, code) = index.search_post(json!({ "q": "bouvier" })).await;
+    snapshot!(code, @"200 OK");
+    snapshot!(json_string!(response["hits"]), @r###"
+    [
+      {
+        "id": 1,
+        "content": "Bouvier Bernois"
+      }
+    ]
+    "###);
+
+    let (task, code) =
+        index.add_documents(json!([{ "id": 3, "content": "Bouvier des Flandres" }]), None).await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(task.uid()).await.succeeded();
+
+    let (response, code) = index.search_post(json!({ "q": "bouvier" })).await;
+    snapshot!(code, @"200 OK");
+    snapshot!(json_string!(response["hits"]), @r###"
+    [
+      {
+        "id": 1,
+        "content": "Bouvier Bernois"
+      },
+      {
+        "id": 3,
+        "content": "Bouvier des Flandres"
+      }
+    ]
+    "###);
+}

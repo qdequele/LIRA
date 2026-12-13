@@ -127,6 +127,7 @@ impl IndexScheduler {
                 &progress,
                 must_stop_processing,
                 Default::default(),
+                self.indexer_config().thread_pool(),
             )?;
 
             index_wtxn.commit()?;

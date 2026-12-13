@@ -18,7 +18,7 @@ use meilisearch_types::milli::update::{DocumentAdditionResult, Setting};
 use meilisearch_types::milli::vector::RuntimeEmbedders;
 use meilisearch_types::milli::{
     self, ChannelCongestion, FaultSource, FilterFeatures, FilterableAttributesFeatures,
-    FilterableAttributesPatterns, FilterableAttributesRule, MustStopProcessing,
+    FilterableAttributesPatterns, FilterableAttributesRule, MustStopProcessing, ThreadPoolNoAbort,
 };
 use meilisearch_types::network::Network;
 use meilisearch_types::settings::{apply_settings_to_builder, Settings, TypoSettings};
@@ -41,9 +41,10 @@ impl IndexScheduler {
     /// The list of processed tasks.
     #[tracing::instrument(
         level = "trace",
-        skip(self, index_wtxn, index, progress, embedder_stats),
+        skip(self, index_wtxn, index, progress, embedder_stats, thread_pool),
         target = "indexing::scheduler"
     )]
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_index_operation<'i>(
         &self,
         index_wtxn: &mut RwTxn<'i>,
@@ -52,6 +53,7 @@ impl IndexScheduler {
         progress: &Progress,
         embedder_stats: Arc<EmbedderStats>,
         network: &Network,
+        thread_pool: &ThreadPoolNoAbort,
     ) -> Result<(Vec<Task>, Option<ChannelCongestion>)> {
         let indexer_alloc = Bump::new();
         let started_processing_at = std::time::Instant::now();
@@ -153,7 +155,7 @@ impl IndexScheduler {
                     }
                 }
 
-                let indexer_config = self.indexer_config();
+                let indexer_config = self.indexer_config().with_thread_pool(thread_pool);
                 let pool = indexer_config.thread_pool();
 
                 progress.update_progress(DocumentOperationProgress::ComputingDocumentChanges);
@@ -321,7 +323,7 @@ impl IndexScheduler {
 
                 let mut congestion = None;
                 if task.error.is_none() {
-                    let indexer_config = self.indexer_config();
+                    let indexer_config = self.indexer_config().with_thread_pool(thread_pool);
                     let pool = indexer_config.thread_pool();
 
                     let candidates_count = candidates.len();
@@ -482,7 +484,7 @@ impl IndexScheduler {
 
                 let mut congestion = None;
                 if !tasks.iter().all(|res| res.error.is_some()) {
-                    let indexer_config = self.indexer_config();
+                    let indexer_config = self.indexer_config().with_thread_pool(thread_pool);
                     let pool = indexer_config.thread_pool();
 
                     progress.update_progress(DocumentDeletionProgress::DeleteDocuments);
@@ -531,7 +533,7 @@ impl IndexScheduler {
             }
             IndexOperation::Settings { index_uid, settings, mut tasks } => {
                 progress.update_progress(SettingsProgress::RetrievingAndMergingTheSettings);
-                let indexer_config = self.indexer_config();
+                let indexer_config = self.indexer_config().with_thread_pool(thread_pool);
                 let mut builder = milli::update::Settings::new(index_wtxn, index, indexer_config);
 
                 for (task, (_, settings)) in tasks.iter_mut().zip(settings) {
@@ -567,6 +569,7 @@ impl IndexScheduler {
                     progress,
                     embedder_stats.clone(),
                     network,
+                    thread_pool,
                 )?;
 
                 let (settings_tasks, _congestion) = self.apply_index_operation(
@@ -576,6 +579,7 @@ impl IndexScheduler {
                     progress,
                     embedder_stats,
                     network,
+                    thread_pool,
                 )?;
 
                 let mut tasks = settings_tasks;
@@ -592,11 +596,12 @@ impl IndexScheduler {
         progress: &Progress,
         must_stop_processing: &MustStopProcessing,
         embedder_stats: Arc<EmbedderStats>,
+        thread_pool: &ThreadPoolNoAbort,
     ) -> Result<Option<ChannelCongestion>> {
         use milli::dynamic_search_rules::fields as dsr_fields;
 
         progress.update_progress(SettingsProgress::RetrievingAndMergingTheSettings);
-        let indexer_config = self.indexer_config();
+        let indexer_config = self.indexer_config().with_thread_pool(thread_pool);
         let mut builder = milli::update::Settings::new(index_wtxn, index, indexer_config);
 
         let checked_settings = Settings {
@@ -673,6 +678,7 @@ impl IndexScheduler {
         Ok(congestion)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn apply_dsr_update<'i>(
         &self,
         index_wtxn: &mut RwTxn<'i>,
@@ -681,6 +687,7 @@ impl IndexScheduler {
         embedder_stats: Arc<EmbedderStats>,
         mut tasks: Vec<Task>,
         progress: &Progress,
+        thread_pool: &ThreadPoolNoAbort,
     ) -> Result<(Vec<Task>, Option<ChannelCongestion>)> {
         let indexer_alloc = Bump::new();
         let from_milli = |err| Error::from_milli(err, Some(DsrIndex::dsr_uid().to_owned()));
@@ -779,7 +786,7 @@ impl IndexScheduler {
             }
         }
 
-        let indexer_config = self.indexer_config();
+        let indexer_config = self.indexer_config().with_thread_pool(thread_pool);
         let pool = indexer_config.thread_pool();
 
         progress.update_progress(DocumentOperationProgress::ComputingDocumentChanges);
