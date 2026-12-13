@@ -156,7 +156,7 @@ impl<'a> IndexDocumentMaker<'a> {
             .map(|&fid| self.fields_ids_map.name(fid).expect("Missing field name"))
             .collect();
 
-        make_document(obkv, self.fields_ids_map, &selectors).map_err(ResponseError::from)
+        make_document(&obkv, self.fields_ids_map, &selectors).map_err(ResponseError::from)
     }
 }
 

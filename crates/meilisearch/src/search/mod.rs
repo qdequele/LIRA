@@ -2490,13 +2490,13 @@ impl<'a> HitMaker<'a> {
         let obkv = self.index.document(self.rtxn, id)?;
 
         // Generate a document with all the attributes to retrieve
-        let mut document = make_document(obkv, self.fields_ids_map, &self.attributes_to_retrieve)?;
+        let mut document = make_document(&obkv, self.fields_ids_map, &self.attributes_to_retrieve)?;
 
         let extra_document = self
             .extra_ids
             .is_empty()
             .not()
-            .then(|| make_document(obkv, self.fields_ids_map, &self.extra_ids))
+            .then(|| make_document(&obkv, self.fields_ids_map, &self.extra_ids))
             .transpose()?
             .unwrap_or_default();
 
@@ -2534,7 +2534,7 @@ impl<'a> HitMaker<'a> {
                 self.formatted_options.keys().map(extract_field).collect()
             };
 
-            let document = make_document(obkv, self.fields_ids_map, &selectors)?;
+            let document = make_document(&obkv, self.fields_ids_map, &selectors)?;
 
             format_fields(
                 document,

@@ -90,7 +90,7 @@ impl DocumentUpdater for DsrActionsUpdater {
                 "Could not update actions field for rule `{external_docid}`: {err}. Deleting rule"
             );
             return Ok(Some(crate::update::new::DocumentChange::Deletion(
-                DocumentIdentifiers::create(docid, external_docid),
+                DocumentIdentifiers::create(docid, external_docid, &context.doc_alloc),
             )));
         }
 
@@ -99,6 +99,7 @@ impl DocumentUpdater for DsrActionsUpdater {
             external_docid,
             update,
             false,
+            &context.doc_alloc,
         ))))
     }
 }

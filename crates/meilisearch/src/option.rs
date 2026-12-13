@@ -71,6 +71,7 @@ const MEILI_EXPERIMENTAL_NUMERIC_CACHE_KEYS: &str = "MEILI_EXPERIMENTAL_NUMERIC_
 const MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE: &str = "MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE";
 const MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES: &str = "MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES";
 const MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER: &str = "MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER";
+const MEILI_EXPERIMENTAL_DOCUMENTS_COMPRESSION: &str = "MEILI_EXPERIMENTAL_DOCUMENTS_COMPRESSION";
 const MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS: &str =
     "MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS";
 const MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE: &str =
@@ -923,6 +924,15 @@ pub struct IndexerOpts {
     #[serde(default)]
     pub experimental_writer_leaf_finger: bool,
 
+    /// Experimental: compresses the stored documents of each index with a zstd dictionary
+    /// trained on its documents, once the index holds at least 1,000 documents. The next
+    /// batch on an index brings its documents to the format the option asks for: it
+    /// compresses them when the option is on and decompresses them when it is off. Off by
+    /// default, to compare the two formats on the same binary.
+    #[clap(long, env = MEILI_EXPERIMENTAL_DOCUMENTS_COMPRESSION)]
+    #[serde(default)]
+    pub experimental_documents_compression: bool,
+
     /// Experimental: each indexing batch chooses its number of indexing threads from the
     /// search load of the last 60 seconds. With no search, a batch uses every core, or
     /// `--max-indexing-threads` when it is set; with searches, it leaves two threads per
@@ -946,6 +956,7 @@ impl IndexerOpts {
             experimental_parallel_cache_freeze,
             experimental_ordered_index_writes,
             experimental_writer_leaf_finger,
+            experimental_documents_compression,
             experimental_adaptive_indexing_threads,
         } = self;
         if let Some(max_indexing_memory) = max_indexing_memory.0 {
@@ -989,6 +1000,10 @@ impl IndexerOpts {
             experimental_writer_leaf_finger.to_string(),
         );
         export_to_env_if_not_present(
+            MEILI_EXPERIMENTAL_DOCUMENTS_COMPRESSION,
+            experimental_documents_compression.to_string(),
+        );
+        export_to_env_if_not_present(
             MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS,
             experimental_adaptive_indexing_threads.to_string(),
         );
@@ -1009,6 +1024,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             experimental_parallel_cache_freeze,
             experimental_ordered_index_writes,
             experimental_writer_leaf_finger,
+            experimental_documents_compression,
             experimental_adaptive_indexing_threads,
         } = other;
 
@@ -1032,6 +1048,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             parallel_cache_freeze: *experimental_parallel_cache_freeze,
             ordered_index_writes: *experimental_ordered_index_writes,
             writer_leaf_finger: *experimental_writer_leaf_finger,
+            documents_compression: *experimental_documents_compression,
             chunk_compression_type: Default::default(),
             chunk_compression_level: Default::default(),
             documents_chunk_size: Default::default(),

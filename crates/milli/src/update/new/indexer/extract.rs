@@ -14,6 +14,7 @@ use super::document_changes::{extract, DocumentChanges, IndexingContext};
 use super::settings_changes::settings_change_extract;
 use crate::constants::{RESERVED_GEOJSON_FIELD_NAME, RESERVED_GEO_FIELD_NAME};
 use crate::documents::{FieldIdMapper, PrimaryKey};
+use crate::documents_compression::DocumentCompressor;
 use crate::progress::EmbedderStats;
 use crate::proximity::ProximityPrecision;
 use crate::update::new::extract::cellulite::GeoJsonExtractor;
@@ -45,6 +46,7 @@ pub(super) fn extract_all<'pl, 'extractor, DC>(
     document_ids: &mut RoaringBitmap,
     modified_docids: &mut RoaringBitmap,
     embedder_stats: &EmbedderStats,
+    document_compressor: Option<&DocumentCompressor>,
 ) -> Result<(FacetFieldIdsDelta, WordDelta, Vec<IndexEmbeddingConfig>)>
 where
     DC: DocumentChanges<'pl>,
@@ -58,7 +60,8 @@ where
 
     // document but we need to create a function that collects and compresses documents.
     let document_sender = extractor_sender.documents();
-    let document_extractor = DocumentsExtractor::new(document_sender, embedders);
+    let document_extractor =
+        DocumentsExtractor::new(document_sender, embedders, document_compressor);
     let datastore = ThreadLocal::with_capacity(rayon::current_num_threads());
     {
         let span = tracing::trace_span!(target: "indexing::documents::extract", parent: &indexer_span, "documents");
@@ -408,6 +411,7 @@ pub(super) fn extract_all_settings_changes<SD>(
     field_distribution: &mut BTreeMap<String, u64>,
     mut index_embeddings: Vec<IndexEmbeddingConfig>,
     embedder_stats: &EmbedderStats,
+    document_compressor: Option<&DocumentCompressor>,
 ) -> Result<(Vec<IndexEmbeddingConfig>, WordDelta, FacetFieldIdsDelta)>
 where
     SD: SettingsDelta + Sync,
@@ -432,6 +436,7 @@ where
         &extractor_sender,
         settings_delta,
         extractor_allocs,
+        document_compressor,
     )?;
 
     {

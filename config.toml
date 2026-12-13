@@ -151,6 +151,11 @@ experimental_reduce_indexing_memory_usage = false
 # Meant to be used with `experimental_ordered_index_writes`. See CHANGES.md.
 # experimental_writer_leaf_finger = false
 
+# Experimental (LIRA): compresses the stored documents of each index with a zstd dictionary trained
+# on its documents. The next batch on an index compresses or decompresses its documents to follow
+# this option. See CHANGES.md.
+# experimental_documents_compression = false
+
 # Experimental (LIRA): each indexing batch chooses its number of indexing threads from the search
 # load of the last 60 seconds, up to `max_indexing_threads` or all the cores. See CHANGES.md, entry 17.
 # experimental_adaptive_indexing_threads = false

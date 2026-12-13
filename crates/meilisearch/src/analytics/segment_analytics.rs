@@ -254,6 +254,7 @@ struct Infos {
     experimental_config_embedder_failure_modes: bool,
     experimental_ordered_index_writes: bool,
     experimental_writer_leaf_finger: bool,
+    experimental_documents_compression: bool,
     experimental_adaptive_indexing_threads: bool,
 }
 
@@ -328,6 +329,7 @@ impl Infos {
             experimental_parallel_cache_freeze,
             experimental_ordered_index_writes,
             experimental_writer_leaf_finger,
+            experimental_documents_compression,
             experimental_adaptive_indexing_threads,
         } = indexer_options;
 
@@ -419,6 +421,7 @@ impl Infos {
                 || experimental_config_embedder_failure_modes.is_some(),
             experimental_ordered_index_writes,
             experimental_writer_leaf_finger,
+            experimental_documents_compression,
             experimental_adaptive_indexing_threads,
         }
     }

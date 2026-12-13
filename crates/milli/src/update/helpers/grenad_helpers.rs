@@ -79,6 +79,9 @@ pub struct GrenadParameters {
     /// Turn ZeroDB's leaf finger on for the databases that the writer fills, during its
     /// write transaction (see `Index::set_writer_sequential_writes`).
     pub writer_leaf_finger: bool,
+    /// Compress the documents with a zstd dictionary (see `crate::documents_compression`).
+    /// When off, the batch decompresses the documents of an index that compresses them.
+    pub documents_compression: bool,
 }
 
 impl Default for GrenadParameters {
@@ -93,6 +96,7 @@ impl Default for GrenadParameters {
             parallel_cache_freeze: false,
             ordered_index_writes: false,
             writer_leaf_finger: false,
+            documents_compression: false,
         }
     }
 }

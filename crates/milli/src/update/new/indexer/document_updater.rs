@@ -93,8 +93,13 @@ impl<'index, U: DocumentUpdater + Sync> DocumentChanges<'index> for DocumentUpda
         'index: 'doc,
     {
         let docid = *item;
-        let Some(current) =
-            DocumentFromDb::new(docid, &context.rtxn, context.index, context.db_fields_ids_map)?
+        let Some(current) = DocumentFromDb::new(
+            docid,
+            &context.rtxn,
+            context.index,
+            context.db_fields_ids_map,
+            &context.doc_alloc,
+        )?
         else {
             return Err(UserError::UnknownInternalDocumentId { document_id: docid }.into());
         };

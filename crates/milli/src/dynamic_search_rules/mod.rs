@@ -124,7 +124,7 @@ impl<'a> DynamicSearchRulesView<'a> {
         self,
         rule_or_metadata_id: DocumentId,
     ) -> Result<Option<DocumentFromDb<'a, FieldsIdsMap>>> {
-        let Some(doc) = DocumentFromDb::new(
+        let Some(doc) = DocumentFromDb::new_uncompressed(
             rule_or_metadata_id,
             self.rtxn,
             self.index,

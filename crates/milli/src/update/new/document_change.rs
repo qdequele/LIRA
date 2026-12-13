@@ -25,6 +25,8 @@ pub struct Update<'doc> {
     external_document_id: &'doc str,
     new: Versions<'doc>,
     from_scratch: bool,
+    /// Where the current version of the document is decompressed, if it is compressed.
+    doc_alloc: &'doc Bump,
 }
 
 pub struct Insertion<'doc> {
@@ -82,8 +84,9 @@ impl<'doc> Update<'doc> {
         external_document_id: &'doc str,
         new: Versions<'doc>,
         from_scratch: bool,
+        doc_alloc: &'doc Bump,
     ) -> Self {
-        Update { docid, new, external_document_id, from_scratch }
+        Update { docid, new, external_document_id, from_scratch, doc_alloc }
     }
 
     pub fn docid(&self) -> DocumentId {
@@ -98,8 +101,11 @@ impl<'doc> Update<'doc> {
         rtxn: &'a RoTxn,
         index: &'a Index,
         mapper: &'a Mapper,
-    ) -> Result<DocumentFromDb<'a, Mapper>> {
-        Ok(DocumentFromDb::new(self.docid, rtxn, index, mapper)?.ok_or(
+    ) -> Result<DocumentFromDb<'a, Mapper>>
+    where
+        'doc: 'a,
+    {
+        Ok(DocumentFromDb::new(self.docid, rtxn, index, mapper, self.doc_alloc)?.ok_or(
             crate::error::UserError::UnknownInternalDocumentId { document_id: self.docid },
         )?)
     }
@@ -125,7 +131,10 @@ impl<'doc> Update<'doc> {
         rtxn: &'t RoTxn,
         index: &'t Index,
         mapper: &'t Mapper,
-    ) -> Result<MergedDocument<'_, 'doc, 't, Mapper>> {
+    ) -> Result<MergedDocument<'_, 'doc, 't, Mapper>>
+    where
+        'doc: 't,
+    {
         if self.from_scratch {
             Ok(MergedDocument::without_db(DocumentFromVersions::new(&self.new)))
         } else {
@@ -135,6 +144,7 @@ impl<'doc> Update<'doc> {
                 index,
                 mapper,
                 DocumentFromVersions::new(&self.new),
+                self.doc_alloc,
             )
         }
     }

@@ -217,7 +217,7 @@ fn import_vectors() {
         assert_json_snapshot!(embeddings[&simple_hf_name].embeddings[0] == lab_embed, @"true");
         assert_json_snapshot!(embeddings[&fakerest_name].embeddings[0] == beagle_embed, @"true");
 
-        let doc = index.documents(&rtxn, std::iter::once(0)).unwrap()[0].1;
+        let doc = index.documents(&rtxn, std::iter::once(0)).unwrap().remove(0).1;
         let fields_ids_map = index.fields_ids_map(&rtxn).unwrap();
         let doc = obkv_to_json(
             &[
@@ -226,7 +226,7 @@ fn import_vectors() {
                 fields_ids_map.id("_vectors").unwrap(),
             ],
             &fields_ids_map,
-            doc,
+            &doc,
         )
         .unwrap();
         assert_json_snapshot!(doc, {"._vectors.A_fakerest.embeddings" => "[vector]"});
@@ -306,7 +306,7 @@ fn import_vectors() {
             // remained beagle
             assert_json_snapshot!(embeddings[&fakerest_name].embeddings[0] == beagle_embed, @"true");
 
-            let doc = index.documents(&rtxn, std::iter::once(0)).unwrap()[0].1;
+            let doc = index.documents(&rtxn, std::iter::once(0)).unwrap().remove(0).1;
             let fields_ids_map = index.fields_ids_map(&rtxn).unwrap();
             let doc = obkv_to_json(
                 &[
@@ -315,7 +315,7 @@ fn import_vectors() {
                     fields_ids_map.id("_vectors").unwrap(),
                 ],
                 &fields_ids_map,
-                doc,
+                &doc,
             )
             .unwrap();
             assert_json_snapshot!(doc, {"._vectors.A_fakerest.embeddings" => "[vector]"});
@@ -400,7 +400,7 @@ fn import_vectors_first_and_embedder_later() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string(&documents).unwrap(), name: "documents after initial push");
 
@@ -435,7 +435,7 @@ fn import_vectors_first_and_embedder_later() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     // the all the vectors linked to the new specified embedder have been removed
     // Only the unknown embedders stays in the document DB
@@ -532,8 +532,8 @@ fn import_vectors_first_and_embedder_later() {
     // the document with the id 3 should have its original embedding updated
     let rtxn = index.read_txn().unwrap();
     let docid = index.external_documents_ids.get(&rtxn, "3").unwrap().unwrap();
-    let doc = index.documents(&rtxn, Some(docid)).unwrap()[0];
-    let doc = obkv_to_json(&field_ids, &field_ids_map, doc.1).unwrap();
+    let doc = index.documents(&rtxn, Some(docid)).unwrap().remove(0);
+    let doc = obkv_to_json(&field_ids, &field_ids_map, &doc.1).unwrap();
     snapshot!(json_string!(doc), @r###"
         {
           "id": 3,
@@ -638,7 +638,7 @@ fn delete_document_containing_vector() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string(&documents).unwrap(), @r###"[{"id":0,"doggo":"kefir"}]"###);
     let conf = index.embedding_configs().embedding_configs(&rtxn).unwrap();
@@ -685,7 +685,7 @@ fn delete_document_containing_vector() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string(&documents).unwrap(), @"[]");
     let conf = index.embedding_configs().embedding_configs(&rtxn).unwrap();
@@ -802,7 +802,7 @@ fn delete_embedder_with_user_provided_vectors() {
         let documents = index
             .all_documents(&rtxn)
             .unwrap()
-            .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+            .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
             .collect::<Vec<_>>();
         snapshot!(serde_json::to_string(&documents).unwrap(), @r###"[{"id":0,"doggo":"kefir"},{"id":1,"doggo":"intel"}]"###);
     }
@@ -833,7 +833,7 @@ fn delete_embedder_with_user_provided_vectors() {
         let documents = index
             .all_documents(&rtxn)
             .unwrap()
-            .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+            .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
             .collect::<Vec<_>>();
         snapshot!(serde_json::to_string(&documents).unwrap(), @r###"[{"id":0,"doggo":"kefir","_vectors":{"manual":{"regenerate":false,"embeddings":[[0.0,0.0,0.0]]}}},{"id":1,"doggo":"intel","_vectors":{"manual":{"regenerate":false,"embeddings":[[1.0,1.0,1.0]]}}}]"###);
     }
@@ -862,7 +862,7 @@ fn delete_embedder_with_user_provided_vectors() {
         let documents = index
             .all_documents(&rtxn)
             .unwrap()
-            .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+            .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
             .collect::<Vec<_>>();
 
         // FIXME: redaction

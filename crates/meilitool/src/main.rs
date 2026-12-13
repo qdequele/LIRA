@@ -432,7 +432,7 @@ fn export_a_dump(
             // 5.1. Dump the documents
             for ret in index.all_documents(&rtxn)? {
                 let (_id, doc) = ret?;
-                let document = obkv_to_json(&all_fields, &fields_ids_map, doc)?;
+                let document = obkv_to_json(&all_fields, &fields_ids_map, &doc)?;
                 index_dumper.push_document(&document)?;
             }
 
@@ -581,7 +581,7 @@ fn export_documents(
                     index.documents_ids(&rtxn)?.into_iter().skip(offset.unwrap_or(0));
                 for (i, ret) in index.iter_documents(&rtxn, all_documents)?.enumerate() {
                     let (id, doc) = ret?;
-                    let mut document = obkv_to_json(&all_fields, &fields_ids_map, doc)?;
+                    let mut document = obkv_to_json(&all_fields, &fields_ids_map, &doc)?;
 
                     if i % 10_000 == 0 {
                         eprintln!("Starting the {}th document", i + offset.unwrap_or(0));

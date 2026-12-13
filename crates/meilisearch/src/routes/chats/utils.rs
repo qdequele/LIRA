@@ -236,7 +236,7 @@ pub fn format_documents<'doc>(
 
     let mut renders = Vec::new();
     for (docid, external_docid) in internal_docids.into_iter().zip(external_ids) {
-        let document = match DocumentFromDb::new(docid, rtxn, index, fields_ids_map)? {
+        let document = match DocumentFromDb::new(docid, rtxn, index, fields_ids_map, doc_alloc)? {
             Some(doc) => doc,
             None => unreachable!("Document with internal ID {docid} not found"),
         };

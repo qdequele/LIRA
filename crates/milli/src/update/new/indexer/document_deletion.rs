@@ -69,7 +69,7 @@ impl<'pl> DocumentChanges<'pl> for DocumentDeletionChanges<'pl> {
         let current = context.index.document(&context.rtxn, *docid)?;
 
         let external_document_id = self.primary_key.extract_docid_from_db(
-            current,
+            &current,
             &context.db_fields_ids_map,
             &context.doc_alloc,
         )?;
@@ -79,6 +79,7 @@ impl<'pl> DocumentChanges<'pl> for DocumentDeletionChanges<'pl> {
         Ok(Some(DocumentChange::Deletion(DocumentIdentifiers::create(
             *docid,
             external_document_id,
+            &context.doc_alloc,
         ))))
     }
 

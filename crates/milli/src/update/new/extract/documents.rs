@@ -6,6 +6,7 @@ use hashbrown::HashMap;
 
 use super::DelAddRoaringBitmap;
 use crate::constants::{RESERVED_GEOJSON_FIELD_NAME, RESERVED_GEO_FIELD_NAME};
+use crate::documents_compression::DocumentCompressor;
 use crate::update::new::channel::{DocumentsSender, ExtractorBbqueueSender};
 use crate::update::new::document::{write_to_obkv, Document, DocumentContext, DocumentIdentifiers};
 use crate::update::new::indexer::document_changes::{Extractor, IndexingContext};
@@ -24,11 +25,16 @@ use crate::Result;
 pub struct DocumentsExtractor<'a, 'b> {
     document_sender: DocumentsSender<'a, 'b>,
     embedders: &'a RuntimeEmbedders,
+    compressor: Option<&'a DocumentCompressor>,
 }
 
 impl<'a, 'b> DocumentsExtractor<'a, 'b> {
-    pub fn new(document_sender: DocumentsSender<'a, 'b>, embedders: &'a RuntimeEmbedders) -> Self {
-        Self { document_sender, embedders }
+    pub fn new(
+        document_sender: DocumentsSender<'a, 'b>,
+        embedders: &'a RuntimeEmbedders,
+        compressor: Option<&'a DocumentCompressor>,
+    ) -> Self {
+        Self { document_sender, embedders, compressor }
     }
 }
 
@@ -51,6 +57,7 @@ impl<'extractor> Extractor<'extractor> for DocumentsExtractor<'_, '_> {
         context: &DocumentContext<Self::Data>,
     ) -> Result<()> {
         let mut document_buffer = bumpalo::collections::Vec::new_in(&context.doc_alloc);
+        let mut compressed_buffer = Vec::new();
         let mut document_extractor_data = context.data.0.borrow_mut_or_yield();
         let embedder_actions = &Default::default();
 
@@ -147,7 +154,15 @@ impl<'extractor> Extractor<'extractor> for DocumentsExtractor<'_, '_> {
                         &mut document_buffer,
                     )?;
 
-                    self.document_sender.uncompressed(docid, external_docid, content).unwrap();
+                    self.document_sender
+                        .write(
+                            docid,
+                            external_docid,
+                            content,
+                            self.compressor,
+                            &mut compressed_buffer,
+                        )
+                        .unwrap();
                 }
                 DocumentChange::Insertion(insertion) => {
                     let docid = insertion.docid();
@@ -179,7 +194,15 @@ impl<'extractor> Extractor<'extractor> for DocumentsExtractor<'_, '_> {
                         &mut document_buffer,
                     )?;
                     document_extractor_data.docids_delta.insert_add_u32(docid);
-                    self.document_sender.uncompressed(docid, external_docid, content).unwrap();
+                    self.document_sender
+                        .write(
+                            docid,
+                            external_docid,
+                            content,
+                            self.compressor,
+                            &mut compressed_buffer,
+                        )
+                        .unwrap();
                 }
             }
         }
@@ -191,14 +214,16 @@ impl<'extractor> Extractor<'extractor> for DocumentsExtractor<'_, '_> {
 pub struct SettingsChangeDocumentExtractor<'a, 'b> {
     document_sender: DocumentsSender<'a, 'b>,
     embedder_actions: &'a BTreeMap<String, EmbedderAction>,
+    compressor: Option<&'a DocumentCompressor>,
 }
 
 impl<'a, 'b> SettingsChangeDocumentExtractor<'a, 'b> {
     pub fn new(
         document_sender: DocumentsSender<'a, 'b>,
         embedder_actions: &'a BTreeMap<String, EmbedderAction>,
+        compressor: Option<&'a DocumentCompressor>,
     ) -> Self {
-        Self { document_sender, embedder_actions }
+        Self { document_sender, embedder_actions, compressor }
     }
 }
 
@@ -215,6 +240,7 @@ impl<'extractor> SettingsChangeExtractor<'extractor> for SettingsChangeDocumentE
         context: &DocumentContext<Self::Data>,
     ) -> Result<()> {
         let mut document_buffer = bumpalo::collections::Vec::new_in(&context.doc_alloc);
+        let mut compressed_buffer = Vec::new();
 
         for document in documents {
             let document = document?;
@@ -246,7 +272,15 @@ impl<'extractor> SettingsChangeExtractor<'extractor> for SettingsChangeDocumentE
                 &mut document_buffer,
             )?;
 
-            self.document_sender.uncompressed(document.docid(), external_docid, content).unwrap();
+            self.document_sender
+                .write(
+                    document.docid(),
+                    external_docid,
+                    content,
+                    self.compressor,
+                    &mut compressed_buffer,
+                )
+                .unwrap();
         }
 
         Ok(())
@@ -265,6 +299,7 @@ pub fn update_database_documents<'indexer, SD>(
     extractor_sender: &ExtractorBbqueueSender,
     settings_delta: &SD,
     extractor_allocs: &mut ThreadLocal<FullySend<Bump>>,
+    compressor: Option<&DocumentCompressor>,
 ) -> Result<()>
 where
     SD: SettingsDelta,
@@ -274,8 +309,11 @@ where
     }
 
     let document_sender = extractor_sender.documents();
-    let document_extractor =
-        SettingsChangeDocumentExtractor::new(document_sender, settings_delta.embedder_actions());
+    let document_extractor = SettingsChangeDocumentExtractor::new(
+        document_sender,
+        settings_delta.embedder_actions(),
+        compressor,
+    );
     let datastore = ThreadLocal::with_capacity(rayon::current_num_threads());
 
     settings_change_extract(
