@@ -233,6 +233,20 @@ pub(crate) fn compute_prefix_database_from_sources(
     Ok(())
 }
 
+/// Computes the `word_prefix_fid_docids` of the `modified` prefixes from all the words
+/// that start with them.
+pub(crate) fn compute_word_prefix_fid_docids_from_sources(
+    index: &Index,
+    wtxn: &mut RwTxn,
+    modified: &BTreeSet<MiniString>,
+    progress: &Progress,
+) -> Result<()> {
+    let removed = BTreeSet::new();
+    let changes = PrefixChanges::full_only(modified.clone(), &removed);
+    progress.update_progress(PostProcessingWords::WordPrefixFieldIdDocids);
+    compute_word_prefix_fid_docids(wtxn, index, &changes)
+}
+
 /// The words must be sorted.
 fn compute_prefixes<'a, I>(prefix_fst: &fst::Set<&[u8]>, words: I) -> Result<BTreeSet<MiniString>>
 where

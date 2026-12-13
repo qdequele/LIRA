@@ -646,6 +646,7 @@ impl IndexScheduler {
             proximity_precision: Setting::Set(
                 meilisearch_types::settings::ProximityPrecisionView::ByAttribute,
             ),
+            word_attribute_index: Setting::NotSet,
             typo_tolerance: Setting::Set(TypoSettings {
                 enabled: Setting::Set(false),
                 min_word_size_for_typos: Setting::NotSet,

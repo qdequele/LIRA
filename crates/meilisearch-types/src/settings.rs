@@ -14,6 +14,7 @@ use milli::proximity::ProximityPrecision;
 pub use milli::update::ChatSettings;
 use milli::update::Setting;
 use milli::vector::db::IndexEmbeddingConfig;
+use milli::word_attribute_index::WordAttributeIndex;
 use milli::word_position_enabled::WordPosition;
 use milli::{
     Criterion, CriterionError, FilterableAttributesRule, ForeignKey, Index,
@@ -383,7 +384,7 @@ pub struct Settings<T> {
     )]
     pub distinct_attribute: Setting<String>,
 
-    /// Precision for the proximity ranking rule and phrase search: `byWord` (exact distance) or `byAttribute` (same attribute).
+    /// Precision for the proximity ranking rule and phrase search: `byWord` (exact distance), `byAttribute` (same attribute), `byPosition` (exact distance computed at search time) or `none` (no proximity ranking, no phrase search).
     #[request(
         error = DeserrJsonError<InvalidSettingsProximityPrecision>,
         schema_type = Option<String>,
@@ -392,6 +393,16 @@ pub struct Settings<T> {
         skip_serializing_if = "Setting::is_not_set",
     )]
     pub proximity_precision: Setting<ProximityPrecisionView>,
+
+    /// When the index stores the words of each attribute: `always`, or `whenNeeded` (only when the ranking rules, the proximity precision or `stemming.disableOnAttributes` use them; `attributesToSearchOn` is then refused). Shown only when it is `whenNeeded`.
+    #[request(
+        error = DeserrJsonError<InvalidSettingsWordAttributeIndex>,
+        schema_type = Option<String>,
+        schema_default = json!("always"),
+        example = json!(WordAttributeIndexView::WhenNeeded),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub word_attribute_index: Setting<WordAttributeIndexView>,
 
     /// [Typo tolerance](https://www.meilisearch.com/docs/learn/relevancy/typo_tolerance_settings): enable/disable, minimum word length for typos, and where to disable it.
     #[request(
@@ -587,6 +598,7 @@ impl Settings<Checked> {
             dictionary: Setting::Reset,
             distinct_attribute: Setting::Reset,
             proximity_precision: Setting::Reset,
+            word_attribute_index: Setting::Reset,
             typo_tolerance: Setting::Reset,
             word_position: Setting::Reset,
             faceting: Setting::Reset,
@@ -619,6 +631,7 @@ impl Settings<Checked> {
             synonyms,
             distinct_attribute,
             proximity_precision,
+            word_attribute_index,
             typo_tolerance,
             word_position,
             faceting,
@@ -649,6 +662,7 @@ impl Settings<Checked> {
             synonyms,
             distinct_attribute,
             proximity_precision,
+            word_attribute_index,
             typo_tolerance,
             word_position,
             faceting,
@@ -705,6 +719,7 @@ impl Settings<Unchecked> {
             dictionary: self.dictionary,
             distinct_attribute: self.distinct_attribute,
             proximity_precision: self.proximity_precision,
+            word_attribute_index: self.word_attribute_index,
             typo_tolerance: self.typo_tolerance,
             word_position: self.word_position,
             faceting: self.faceting,
@@ -794,6 +809,7 @@ impl Settings<Unchecked> {
                 .clone()
                 .or(self.distinct_attribute.clone()),
             proximity_precision: other.proximity_precision.or(self.proximity_precision),
+            word_attribute_index: other.word_attribute_index.or(self.word_attribute_index),
             typo_tolerance: other.typo_tolerance.clone().or(self.typo_tolerance.clone()),
             word_position: other.word_position.clone().or(self.word_position.clone()),
             faceting: other.faceting.clone().or(self.faceting.clone()),
@@ -857,6 +873,7 @@ pub fn apply_settings_to_builder(
         synonyms,
         distinct_attribute,
         proximity_precision,
+        word_attribute_index,
         typo_tolerance,
         word_position,
         faceting,
@@ -956,6 +973,12 @@ pub fn apply_settings_to_builder(
     match proximity_precision {
         Setting::Set(ref precision) => builder.set_proximity_precision((*precision).into()),
         Setting::Reset => builder.reset_proximity_precision(),
+        Setting::NotSet => (),
+    }
+
+    match word_attribute_index {
+        Setting::Set(value) => builder.set_word_attribute_index((*value).into()),
+        Setting::Reset => builder.reset_word_attribute_index(),
         Setting::NotSet => (),
     }
 
@@ -1184,6 +1207,7 @@ pub fn settings(
     let distinct_field = index.distinct_field(rtxn)?.map(String::from);
 
     let proximity_precision = index.proximity_precision(rtxn)?.map(ProximityPrecisionView::from);
+    let word_attribute_index = WordAttributeIndexView::from(index.word_attribute_index(rtxn)?);
 
     let synonyms = index.user_defined_synonyms(rtxn)?;
 
@@ -1280,6 +1304,12 @@ pub fn settings(
             None => Setting::Reset,
         },
         proximity_precision: Setting::Set(proximity_precision.unwrap_or_default()),
+        // Shown only when it is not the default, so that the settings of an index that does
+        // not use it read as in Meilisearch.
+        word_attribute_index: match word_attribute_index {
+            WordAttributeIndexView::Always => Setting::NotSet,
+            WordAttributeIndexView::WhenNeeded => Setting::Set(word_attribute_index),
+        },
         synonyms: Setting::Set(synonyms),
         typo_tolerance: Setting::Set(typo_tolerance),
         word_position: Setting::Set(word_position),
@@ -1446,6 +1476,7 @@ pub enum ProximityPrecisionView {
     ByWord,
     ByAttribute,
     ByPosition,
+    None,
 }
 
 impl From<ProximityPrecision> for ProximityPrecisionView {
@@ -1454,6 +1485,7 @@ impl From<ProximityPrecision> for ProximityPrecisionView {
             ProximityPrecision::ByWord => ProximityPrecisionView::ByWord,
             ProximityPrecision::ByAttribute => ProximityPrecisionView::ByAttribute,
             ProximityPrecision::ByPosition => ProximityPrecisionView::ByPosition,
+            ProximityPrecision::None => ProximityPrecisionView::None,
         }
     }
 }
@@ -1463,6 +1495,33 @@ impl From<ProximityPrecisionView> for ProximityPrecision {
             ProximityPrecisionView::ByWord => ProximityPrecision::ByWord,
             ProximityPrecisionView::ByAttribute => ProximityPrecision::ByAttribute,
             ProximityPrecisionView::ByPosition => ProximityPrecision::ByPosition,
+            ProximityPrecisionView::None => ProximityPrecision::None,
+        }
+    }
+}
+
+#[routes::request(setting, override_error = DeserrJsonError<InvalidSettingsWordAttributeIndex>)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordAttributeIndexView {
+    #[default]
+    Always,
+    WhenNeeded,
+}
+
+impl From<WordAttributeIndex> for WordAttributeIndexView {
+    fn from(value: WordAttributeIndex) -> Self {
+        match value {
+            WordAttributeIndex::Always => WordAttributeIndexView::Always,
+            WordAttributeIndex::WhenNeeded => WordAttributeIndexView::WhenNeeded,
+        }
+    }
+}
+
+impl From<WordAttributeIndexView> for WordAttributeIndex {
+    fn from(value: WordAttributeIndexView) -> Self {
+        match value {
+            WordAttributeIndexView::Always => WordAttributeIndex::Always,
+            WordAttributeIndexView::WhenNeeded => WordAttributeIndex::WhenNeeded,
         }
     }
 }
@@ -1554,6 +1613,7 @@ pub(crate) mod test {
             synonyms: Setting::NotSet,
             distinct_attribute: Setting::NotSet,
             proximity_precision: Setting::NotSet,
+            word_attribute_index: Setting::NotSet,
             typo_tolerance: Setting::NotSet,
             word_position: Setting::NotSet,
             faceting: Setting::NotSet,
@@ -1591,6 +1651,7 @@ pub(crate) mod test {
             synonyms: Setting::NotSet,
             distinct_attribute: Setting::NotSet,
             proximity_precision: Setting::NotSet,
+            word_attribute_index: Setting::NotSet,
             typo_tolerance: Setting::NotSet,
             word_position: Setting::NotSet,
             faceting: Setting::NotSet,

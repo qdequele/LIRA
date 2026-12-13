@@ -1291,3 +1291,58 @@ Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores), local and indicat
 - Each extractor that reads the old version of an updated document decompresses it again.
 - Not measured yet: memory, a server run, larger documents, other datasets, compression levels other than 3, and the zstd training time apart from the sampling pass.
 - Outside this change: an import leaves the leaves of the `documents` database about 78% full, as the documents reach the writer in no order (364 MB against 284 MB once rewritten in id order, uncompressed).
+
+## 22. `proximityPrecision: none` and `wordAttributeIndex: whenNeeded`: an index without proximity or words by attribute
+
+Status: merged on 2026-12-13 ([#62](https://github.com/qdequele/LIRA/pull/62)). Opt-in: the defaults stay `byWord` and `always`.
+
+### What
+
+Two index settings, each alone measurable:
+
+- **`proximityPrecision: none`.** A fourth value: the index builds neither `word_pair_proximity_docids` (`byWord`) nor `docid_word_positions` (`byPosition`, entry 4). Changing to or from `none` builds or clears these databases, through the same settings path as `byPosition`.
+  - The `proximity` ranking rule is skipped, as a disabled `wordPosition` skips its rule. It is not refused, so that `rankingRules` can stay the same when the precision changes.
+  - A phrase of two words or more is refused with `invalid_search_q` and a message that names the setting. A phrase of one word, or of one word and stop words, is searched as that word. Verifying phrases by reading the candidate documents was not chosen: its cost grows with the number of documents that contain all the words, with no bound, and `byPosition`, which reads a structure made for it, is already 8 to 15 times slower (entry 4). A user who needs phrases without the pair database has `byPosition`; an error is better than results that are silently wrong.
+  - Split words ("sunflower" also matched as "sun flower") are not derived: they need the proximity of two words. Concatenated words ("sun flower" also matched as "sunflower") are kept: they read `word_docids` only.
+  - Stored with the other values of `ProximityPrecision`, appended at the end of the enum, so the values of existing indexes read as before. No migration.
+- **`wordAttributeIndex: "always" | "whenNeeded"`.** With `whenNeeded`, the index builds `word_fid_docids` and `word_prefix_fid_docids` only when one of its settings reads them: the `attribute`, `attributeRank` or `exactness` ranking rule, `proximityPrecision: byAttribute`, or a non-empty `stemming.disableOnAttributes` (`crates/milli/src/word_attribute_index.rs`). `wordPosition`, `typo`, `words`, `sort` and `proximity` with `byWord` or `byPosition` do not read them.
+  - A settings change that makes them needed builds them from the documents, then the prefix database from the prefix FST; one that makes them unneeded clears them. The extraction writes the words by attribute only when they are needed, on the document path and on the settings path.
+  - `attributesToSearchOn` reads them. Without them it is refused with `invalid_search_attributes_to_search_on` and a message that names the setting, unless it lists all the searchable attributes, or `*`: that is searching all the attributes, and it falls back to no restriction.
+  - An index setting rather than a launch option: it stays with the index, two indexes on one server can be compared, and the internal index of the dynamic search rules, which uses `byAttribute`, is not affected.
+  - Stored as a key of the main database, absent for `always`; an index without the key reads as `always`, so no migration. `GET /settings` shows it only when it is `whenNeeded`, as LIRA's experimental stemming settings, so the settings of an index that does not use it read as in Meilisearch. Route `/indexes/{index_uid}/settings/word-attribute-index`, error code `invalid_settings_word_attribute_index`.
+- `none` alone indexes as `byAttribute` does: neither builds a pair or position database. Its gain is to let `whenNeeded` drop the words by attribute, which `byAttribute` needs.
+- Files changed: `crates/milli/src/proximity.rs`, `word_attribute_index.rs` (new), `update/settings.rs`, the word extractors in `update/new/extract/searchable/`, `update/new/indexer/mod.rs` and `post_processing/mod.rs`, the search in `search/new/` (`mod.rs`, `db_cache.rs`, `resolve_query_graph.rs`, `query_term/compute_derivations.rs`), `error.rs`; `meilisearch-types` (settings, error codes), the route and analytics in `meilisearch`, and the settings literals of `dump` and `index-scheduler`.
+
+### Why
+
+The smallest index that LIRA could build for TREC-COVID before this change used `proximityPrecision: byAttribute`, prefix search off, `wordPosition` off, typo tolerance off and facet search off: 481 MB and 3.3 s of indexing on 2026-12-13, against 1,555 MB and 15.0 s with the defaults. Without the documents (357 MB), the largest database left was `word-field-id-docids` (62 MB, more than `word-docids`), kept for `byAttribute`. An index ranked by the words alone reads neither the word pairs nor the words by attribute.
+
+### Result
+
+Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores), local and indicative only: other sessions were building and testing on the machine (load average 3.6 to 6.6 during the runs). One release binary of this branch. TREC-COVID from IRBench (171,331 documents), sent in one request to an empty index after its settings; one index per database and per run; three alternated rounds. Indexing time is the duration of the document task. Database sizes are pages times 4 KiB from `zerodb-tools stat`. "Minimal" is the setting set of the Why section; every variant except "default" starts from it.
+
+| | Default | Minimal | Minimal, `rankingRules: ["words"]` | Minimal, `none`, `whenNeeded`, `["words"]` | Minimal, `none`, `whenNeeded`, default rules |
+|---|---|---|---|---|---|
+| Indexing, three runs (median) | 15.16, 15.47, 15.64 s (15.47 s) | 3.56, 3.58, 3.61 s (3.58 s) | 3.56, 3.58, 4.23 s (3.58 s) | 2.80, 2.81, 2.81 s (2.81 s) | 3.48, 3.59, 4.17 s (3.59 s) |
+| Index file, median | 1,556.1 MB | 481.8 MB | 481.7 MB | 430.8 MB | 487.9 MB |
+| `documents`, three runs | 353 to 355 MB | 354 to 371 MB | 357 to 374 MB | 360 to 391 MB | 357 to 373 MB |
+| Everything but `documents` | 1,202 MB | 124.5 MB | 124.2 MB | 61.9 MB | 124.3 MB |
+| `word-field-id-docids` | 62.4 MB | 62.5 MB | 62.3 MB | none | 62.3 MB |
+| Search, mean, two rounds | 1.16, 1.15 ms | 0.86, 0.89 ms | 0.79, 0.79 ms | 0.34, 0.35 ms | 0.37, 0.43 ms |
+| Search, p95, two rounds | 2.55, 2.41 ms | 1.41, 1.44 ms | 1.22, 1.23 ms | 0.45, 0.48 ms | 0.58, 0.65 ms |
+| nDCG@10 (100 queries) | 0.3166 | 0.2021 | 0.1895 | 0.1910 | 0.1962 |
+
+- **Against the minimal index ranked by the words, the same ranking without proximity and without the words by attribute** indexes 22% faster (3.58 → 2.81 s), and everything but the documents is half its size (124.2 → 61.9 MB, `word-field-id-docids` gone). The index file is 10.6% smaller at the median (481.7 → 430.8 MB); the size of `documents` varies by up to 37 MB from run to run with the same settings, because the documents reach the writer in no fixed order, and hides part of the gain in a single run.
+- Search, 100 queries with 10 hits and only `id` retrieved, measured by the client over local HTTP, one warm-up pass then five passes; `processingTimeMs` rounds to 0 or 1 ms and is not used. With the words rule alone, the mean is 0.79 → 0.34 ms. The only search work that differs between these two indexes is split words, which `byAttribute` computes from the words by attribute and `none` does not compute.
+- **Same results where they should be:** with `rankingRules: ["words"]`, the first 100 hits of the 200 responses (100 queries, `matchingStrategy` `last` and `all`), compared between the minimal index and the `none` + `whenNeeded` index: 84 identical; 60 with the same documents and scores, ordered differently inside a score; 56 that differ only by documents the minimal index ranked higher although they lack one of the query words. These are split words: `byAttribute` matches "causes" as "cause s" in any document with "cause" and a token "s" in the same attribute. No response has a document that ranks higher without split words. nDCG@10 is 0.1895 and 0.1910.
+- With the default ranking rules, `none` + `whenNeeded` keeps the words by attribute (the `attributeRank` and `exactness` rules read them): same size and indexing time as the minimal index. It ranks without the proximity rule: nDCG@10 0.2021 → 0.1962.
+- Settings changes on the `none` + `whenNeeded` index ranked by the words: the default ranking rules build `word-field-id-docids` in 3.74 s, with the 463,079 entries of the minimal index; `["words"]` again clears it in 0.02 s; `proximityPrecision: byWord` builds the word pairs in 18.0 s, and `none` clears them in 0.32 s.
+- Tests: milli `search::new::tests::proximity_none` (ranking as without the proximity rule, phrases, split and concatenated words, settings changes to and from `none` against an index built with each precision) and `search::new::tests::word_attribute_index` (which rules and settings build the databases, same results without them through additions, updates and deletions, settings changes that build and clear them, compared entry by entry with an index that always builds them, word prefixes included, and `attributesToSearchOn`). An HTTP integration test covers the settings, the route, the errors and the searches. milli: 336 unit tests and 92 `tests/` pass; meilisearch `tests/integration.rs`: 1,062 pass under nextest; index-scheduler, dump and meilisearch-types pass. Clippy passes on both editions.
+
+### Limits
+
+- **Ranking by the words alone costs relevance on TREC-COVID** (nDCG@10 0.3166 with the default settings, 0.19 with this index). The settings are for uses where the order of the hits matters little, or where the ranking comes from elsewhere (sort, a vector store, a reranker).
+- Without proximity, phrases of two words or more are refused and split words are not matched.
+- With `whenNeeded`, `attributesToSearchOn` is refused unless it lists all the searchable attributes. A dashboard that restricts searches to one attribute needs `always`.
+- `field-id-word-count-docids` (0.8 MB here), read only by the `exactness` rule, is still built.
+- Updates, deletions and dumps of these indexes are covered by tests, not measured. One dataset, one machine, and the machine was not idle. Search latency is sequential, not a load test.

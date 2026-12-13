@@ -245,7 +245,30 @@ impl<'ctx> SearchContext<'ctx> {
             };
         }
 
+        // Restricting the search to all the searchable attributes is no restriction.
+        let all_attributes = {
+            let mut restricted: Vec<_> = restricted_fids
+                .exact
+                .iter()
+                .chain(&restricted_fids.tolerant)
+                .map(|(fid, _)| *fid)
+                .collect();
+            restricted.sort_unstable();
+            restricted.dedup();
+            let mut searchable: Vec<_> =
+                searchable_fields_weights.iter().map(|(_, fid, _)| *fid).collect();
+            searchable.sort_unstable();
+            searchable.dedup();
+            restricted == searchable
+        };
+
         if universal_wildcard {
+            self.restricted_fids = None;
+        } else if !self.index.has_word_fid_docids(self.txn)? {
+            // The restriction reads the words of each attribute.
+            if !all_attributes {
+                return Err(UserError::AttributesToSearchOnWithoutWordAttributeIndex.into());
+            }
             self.restricted_fids = None;
         } else {
             self.restricted_fids = Some(restricted_fids);
@@ -580,6 +603,9 @@ fn get_ranking_rules_for_query_graph_search<'ctx>(
     }
 
     let WordPosition { enabled: enabled_word_position } = ctx.index.word_position(ctx.txn)?;
+    // Without proximity precision the index stores nothing to rank by proximity.
+    let no_proximity = ctx.index.proximity_precision(ctx.txn)?.unwrap_or_default()
+        == crate::proximity::ProximityPrecision::None;
 
     let mut ranking_rules: Vec<BoxRankingRule<'ctx, QueryGraph>> = vec![];
     let settings_ranking_rules = ctx.index.criteria(ctx.txn)?;
@@ -618,7 +644,7 @@ fn get_ranking_rules_for_query_graph_search<'ctx>(
                 ranking_rules.push(Box::new(Typo::new(None)));
             }
             crate::Criterion::Proximity => {
-                if proximity {
+                if proximity || no_proximity {
                     continue;
                 }
                 proximity = true;

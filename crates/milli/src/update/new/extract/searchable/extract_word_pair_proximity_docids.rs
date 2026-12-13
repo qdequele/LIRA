@@ -9,7 +9,7 @@ use rustc_hash::FxBuildHasher;
 
 use super::tokenize_document::DocumentTokenizer;
 use crate::fields_ids_map::metadata::Metadata;
-use crate::proximity::ProximityPrecision::*;
+use crate::proximity::ProximityPrecision::ByWord;
 use crate::proximity::{index_proximity, MAX_DISTANCE};
 use crate::update::del_add::DelAdd;
 use crate::update::new::document::{Document, DocumentContext};
@@ -163,7 +163,7 @@ impl WordPairProximityDocidsExtractor {
 
         // TODO prefix_fid delete_old_fid_based_databases
         let mut action = match (old_proximity_precision, new_proximity_precision) {
-            (ByAttribute | ByPosition, ByWord) => ActionToOperate::ReindexAllFields,
+            (old, ByWord) if old != ByWord => ActionToOperate::ReindexAllFields,
             (_, _) => ActionToOperate::SkipDocument,
         };
 

@@ -13,6 +13,7 @@ use super::{QueryGraph, SearchContext, Word};
 use crate::proximity::ProximityPrecision;
 use crate::search::new::query_term::LocatedQueryTermSubset;
 use crate::Result;
+use crate::UserError;
 
 #[derive(Default)]
 pub struct PhraseDocIdsCache {
@@ -214,11 +215,19 @@ pub fn compute_phrase_docids(
         return Ok(RoaringBitmap::new());
     };
 
+    let proximity_precision = ctx.index.proximity_precision(ctx.txn)?.unwrap_or_default();
+    if proximity_precision == ProximityPrecision::None {
+        // A phrase of one word, without its stop words, is the word itself.
+        if words.iter().flatten().count() <= 1 {
+            return Ok(candidates);
+        }
+        return Err(UserError::PhraseWithoutProximity.into());
+    }
+
     // With the `ByPosition` precision the proximities are computed from the documents:
     // only the documents that have all the words of the phrase are worth reading.
-    let pair_universe = (ctx.index.proximity_precision(ctx.txn)?.unwrap_or_default()
-        == ProximityPrecision::ByPosition)
-        .then(|| candidates.clone());
+    let pair_universe =
+        (proximity_precision == ProximityPrecision::ByPosition).then(|| candidates.clone());
     let pair_universe = pair_universe.as_ref();
 
     let winsize = words.len().min(3);

@@ -8,3 +8,4 @@ mod proximity_settings;
 mod stemming;
 mod tokenizer_customization;
 mod vectors;
+mod word_attribute_index;

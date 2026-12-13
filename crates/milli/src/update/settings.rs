@@ -45,6 +45,7 @@ use crate::vector::{
     Embedder, EmbeddingConfig, Quantization, RuntimeEmbedder, RuntimeEmbedders, RuntimeFragment,
     VectorStoreBackend,
 };
+use crate::word_attribute_index::{word_fid_docids_needed, WordAttributeIndex};
 use crate::word_position_enabled::WordPosition;
 use crate::{
     ChannelCongestion, FieldId, FilterableAttributesRule, ForeignKey, Index,
@@ -222,6 +223,7 @@ pub struct Settings<'a, 't, 'i> {
     pagination_max_total_hits: Setting<usize>,
     proximity_precision: Setting<ProximityPrecision>,
     word_position_enabled: Setting<bool>,
+    word_attribute_index: Setting<WordAttributeIndex>,
     embedder_settings: Setting<BTreeMap<String, Setting<EmbeddingSettings>>>,
     search_cutoff: Setting<u64>,
     localized_attributes_rules: Setting<Vec<LocalizedAttributesRule>>,
@@ -271,6 +273,7 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
             pagination_max_total_hits: Setting::NotSet,
             proximity_precision: Setting::NotSet,
             word_position_enabled: Setting::NotSet,
+            word_attribute_index: Setting::NotSet,
             embedder_settings: Setting::NotSet,
             search_cutoff: Setting::NotSet,
             localized_attributes_rules: Setting::NotSet,
@@ -485,6 +488,14 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
 
     pub fn reset_word_position(&mut self) {
         self.word_position_enabled = Setting::Reset;
+    }
+
+    pub fn set_word_attribute_index(&mut self, value: WordAttributeIndex) {
+        self.word_attribute_index = Setting::Set(value);
+    }
+
+    pub fn reset_word_attribute_index(&mut self) {
+        self.word_attribute_index = Setting::Reset;
     }
 
     pub fn set_embedder_settings(&mut self, value: BTreeMap<String, Setting<EmbeddingSettings>>) {
@@ -1090,6 +1101,21 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         Ok(changed)
     }
 
+    fn update_word_attribute_index(&mut self) -> Result<bool> {
+        let old = self.index.word_attribute_index(self.wtxn)?;
+        let new = match self.word_attribute_index {
+            Setting::Set(new) => new,
+            Setting::Reset => WordAttributeIndex::default(),
+            Setting::NotSet => return Ok(false),
+        };
+        if new == WordAttributeIndex::default() {
+            self.index.delete_word_attribute_index(self.wtxn)?;
+        } else {
+            self.index.put_word_attribute_index(self.wtxn, new)?;
+        }
+        Ok(old != new)
+    }
+
     /// Updates the stemming setting and rebuilds the stems FST when the stemming languages changed.
     ///
     /// Must be called after the localized attributes rules are updated, as they define the
@@ -1648,6 +1674,7 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
         self.update_exact_words()?;
         self.update_disabled_typos_terms()?;
         self.update_word_position()?;
+        self.update_word_attribute_index()?;
         self.update_stop_words()?;
         self.update_non_separator_tokens()?;
         self.update_separator_tokens()?;
@@ -1671,6 +1698,13 @@ impl<'a, 't, 'i> Settings<'a, 't, 'i> {
             embedding_config_updates,
             settings_update_only,
         );
+
+        // The databases of the words by attribute are no longer needed: they are cleared
+        // here, and the extraction writes nothing more in them.
+        if inner_settings_diff.old.word_fid_docids && !inner_settings_diff.new.word_fid_docids {
+            self.index.word_fid_docids.clear(self.wtxn)?;
+            self.index.word_prefix_fid_docids.clear(self.wtxn)?;
+        }
 
         if self.index.number_of_documents(self.wtxn)? > 0
             && inner_settings_diff.any_reindexing_needed()
@@ -1914,6 +1948,12 @@ impl InnerIndexSettingsDiff {
             || self.cache_exact_attributes
             || self.cache_user_defined_searchables
             || self.old.word_position != self.new.word_position
+            || self.build_word_fid_docids()
+    }
+
+    /// Whether the databases of the words by attribute must be built for all the documents.
+    pub fn build_word_fid_docids(&self) -> bool {
+        !self.old.word_fid_docids && self.new.word_fid_docids
     }
 
     pub fn reindex_proximities(&self) -> bool {
@@ -2069,6 +2109,8 @@ pub struct InnerIndexSettings {
     pub disabled_typos_terms: DisabledTyposTerms,
     pub proximity_precision: ProximityPrecision,
     pub word_position: WordPosition,
+    /// Whether the index holds `word_fid_docids` and `word_prefix_fid_docids`.
+    pub word_fid_docids: bool,
     pub runtime_embedders: RuntimeEmbedders,
     pub embedder_category_id: HashMap<String, u8>,
     pub geo_fields_ids: Option<(FieldId, FieldId)>,
@@ -2151,6 +2193,12 @@ impl InnerIndexSettings {
         let fields_ids_map = FieldIdMapWithMetadata::new(fields_ids_map, builder);
         let disabled_typos_terms = index.disabled_typos_terms(rtxn)?;
         let word_position = index.word_position(rtxn)?;
+        let word_fid_docids = word_fid_docids_needed(
+            index.word_attribute_index(rtxn)?,
+            &index.criteria(rtxn)?,
+            proximity_precision,
+            !index.stemming_disabled_attributes(rtxn)?.is_empty(),
+        );
 
         Ok(Self {
             stop_words,
@@ -2166,6 +2214,7 @@ impl InnerIndexSettings {
             exact_attributes,
             proximity_precision,
             word_position,
+            word_fid_docids,
             runtime_embedders,
             embedder_category_id,
             geo_fields_ids,
@@ -2705,6 +2754,11 @@ pub trait SettingsDelta {
     fn old_word_position(&self) -> &WordPosition;
     fn new_word_position(&self) -> &WordPosition;
 
+    /// Whether the index held the databases of the words by attribute before the change.
+    fn old_word_fid_docids(&self) -> bool;
+    /// Whether the index holds the databases of the words by attribute after the change.
+    fn new_word_fid_docids(&self) -> bool;
+
     fn old_prefix_search(&self) -> &PrefixSearch;
     fn new_prefix_search(&self) -> &PrefixSearch;
 
@@ -2774,6 +2828,13 @@ impl SettingsDelta for InnerIndexSettingsDiff {
     }
     fn new_word_position(&self) -> &WordPosition {
         &self.new.word_position
+    }
+
+    fn old_word_fid_docids(&self) -> bool {
+        self.old.word_fid_docids
+    }
+    fn new_word_fid_docids(&self) -> bool {
+        self.new.word_fid_docids
     }
 
     fn old_prefix_search(&self) -> &PrefixSearch {

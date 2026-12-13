@@ -37,4 +37,8 @@ pub enum ProximityPrecision {
     /// The same proximities as `ByWord`, computed at search time from the positions
     /// of the words of each document instead of read from the word pair database.
     ByPosition,
+    /// No proximity: the index stores neither the word pairs nor the word positions of
+    /// the documents. The proximity ranking rule is skipped, split words are not derived
+    /// and phrases of two words or more are refused.
+    None,
 }

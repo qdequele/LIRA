@@ -46,6 +46,9 @@ pub struct WordDocidsBalancedCaches<'extractor> {
     interner: Option<WordInterner<'extractor>>,
     /// The number of the word of the last insertion, with an interner.
     last_word_id: u32,
+    /// Whether the words go in `word_fid_docids`. The index skips this database when its
+    /// settings cannot use it.
+    word_fid: bool,
 }
 
 unsafe impl MostlySend for WordDocidsBalancedCaches<'_> {}
@@ -57,6 +60,19 @@ pub(super) enum FieldDbExtraction {
     Extract,
     /// Do not store the word in the fid-based databases.
     Skip,
+    /// Store the word in `word_fid_docids` only, not in the word counts of the fields:
+    /// a settings change that builds `word_fid_docids` for fields already indexed.
+    WordFidOnly,
+}
+
+impl FieldDbExtraction {
+    fn word_fid(self) -> bool {
+        matches!(self, Self::Extract | Self::WordFidOnly)
+    }
+
+    fn word_count(self) -> bool {
+        self == Self::Extract
+    }
 }
 
 /// Whether to extract or skip word positions during word extraction.
@@ -80,6 +96,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             current_docid: None,
             interner: None,
             last_word_id: 0,
+            word_fid: true,
         }
     }
 
@@ -103,7 +120,14 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             current_docid: None,
             interner: Some(WordInterner::new_in(alloc)),
             last_word_id: 0,
+            word_fid: true,
         }
+    }
+
+    /// Sets whether the words go in `word_fid_docids`.
+    pub fn with_word_fid(mut self, word_fid: bool) -> Self {
+        self.word_fid = word_fid;
+        self
     }
 
     /// Creates numeric caches when `numeric` is set, caches keyed on bytes otherwise.
@@ -159,7 +183,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             insert(&mut self.word_docids, NumericKey::word(id))?;
         }
 
-        if field_db_extraction == FieldDbExtraction::Extract {
+        if self.word_fid && field_db_extraction.word_fid() {
             insert(&mut self.word_fid_docids, NumericKey::word_suffix(id, field_id))?;
         }
 
@@ -173,7 +197,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             self.flush_fid_word_count(&mut buffer)?;
         }
 
-        if field_db_extraction == FieldDbExtraction::Extract {
+        if field_db_extraction.word_count() {
             self.fid_word_count
                 .entry(field_id)
                 .and_modify(|(current_count, new_count)| match side {
@@ -226,7 +250,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
         let buffer_size = word_bytes.len() + 1 + size_of::<FieldId>();
         let mut buffer = BumpVec::with_capacity_in(buffer_size, bump);
 
-        if field_db_extraction == FieldDbExtraction::Extract {
+        if self.word_fid && field_db_extraction.word_fid() {
             buffer.clear();
             buffer.extend_from_slice(word_bytes);
             buffer.push(0);
@@ -247,7 +271,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             self.flush_fid_word_count(&mut buffer)?;
         }
 
-        if field_db_extraction == FieldDbExtraction::Extract {
+        if field_db_extraction.word_count() {
             self.fid_word_count
                 .entry(field_id)
                 .and_modify(|(_current_count, new_count)| *new_count.get_or_insert(0) += 1)
@@ -294,7 +318,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
         let buffer_size = word_bytes.len() + 1 + size_of::<FieldId>();
         let mut buffer = BumpVec::with_capacity_in(buffer_size, bump);
 
-        if field_db_extraction == FieldDbExtraction::Extract {
+        if self.word_fid && field_db_extraction.word_fid() {
             buffer.clear();
             buffer.extend_from_slice(word_bytes);
             buffer.push(0);
@@ -315,7 +339,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             self.flush_fid_word_count(&mut buffer)?;
         }
 
-        if field_db_extraction == FieldDbExtraction::Extract {
+        if field_db_extraction.word_count() {
             self.fid_word_count
                 .entry(field_id)
                 .and_modify(|(current_count, _new_count)| *current_count.get_or_insert(0) += 1)
@@ -390,6 +414,7 @@ impl<'extractor> WordDocidsCaches<'extractor> {
             current_docid: _,
             interner,
             last_word_id: _,
+            word_fid: _,
         } = other;
 
         let words = interner.map(WordInterner::into_words);
@@ -419,18 +444,23 @@ pub struct WordDocidsExtractorData<'a, 'b> {
     buckets: usize,
     searchable_attributes: Option<Vec<&'a str>>,
     numeric_cache_keys: bool,
+    /// Whether the index holds `word_fid_docids`.
+    word_fid: bool,
 }
 
 impl<'extractor> Extractor<'extractor> for WordDocidsExtractorData<'_, '_> {
     type Data = RefCell<Option<WordDocidsBalancedCaches<'extractor>>>;
 
     fn init_data(&self, extractor_alloc: &'extractor Bump) -> Result<Self::Data> {
-        Ok(RefCell::new(Some(WordDocidsBalancedCaches::new_maybe_numeric_in(
-            self.numeric_cache_keys,
-            self.buckets,
-            self.max_memory_by_thread,
-            extractor_alloc,
-        ))))
+        Ok(RefCell::new(Some(
+            WordDocidsBalancedCaches::new_maybe_numeric_in(
+                self.numeric_cache_keys,
+                self.buckets,
+                self.max_memory_by_thread,
+                extractor_alloc,
+            )
+            .with_word_fid(self.word_fid),
+        )))
     }
 
     fn process<'doc>(
@@ -491,6 +521,7 @@ impl WordDocidsExtractors {
             buckets: rayon::current_num_threads(),
             searchable_attributes: indexing_context.index.user_defined_searchable_fields(&rtxn)?,
             numeric_cache_keys: indexing_context.grenad_parameters.numeric_cache_keys,
+            word_fid: indexing_context.index.has_word_fid_docids(&rtxn)?,
         };
         let datastore = ThreadLocal::new();
         {
@@ -835,9 +866,14 @@ impl WordDocidsExtractors {
         let old_disabled_typos_terms = settings_delta.old_disabled_typos_terms();
         let new_disabled_typos_terms = settings_delta.new_disabled_typos_terms();
 
+        // The databases of the words by attribute are built for the fields already indexed.
+        let build_word_fid =
+            !settings_delta.old_word_fid_docids() && settings_delta.new_word_fid_docids();
+
         if old_word_position_enabled == WordPositionExtraction::Skip
             && new_word_position_enabled == WordPositionExtraction::Extract
             || old_disabled_typos_terms != new_disabled_typos_terms
+            || build_word_fid
         {
             action = ActionToOperate::ReindexAllFields;
         } else {
@@ -1018,8 +1054,12 @@ impl WordDocidsExtractors {
                                 pos,
                                 word,
                                 new_exact == Match || new_disabled_typos_terms.is_exact(word),
-                                // Should we really have this specific case?
-                                FieldDbExtraction::Skip,
+                                if build_word_fid {
+                                    FieldDbExtraction::WordFidOnly
+                                } else {
+                                    // Should we really have this specific case?
+                                    FieldDbExtraction::Skip
+                                },
                                 new_word_position_enabled,
                                 document.docid(),
                                 doc_alloc,
@@ -1110,11 +1150,14 @@ impl<'extractor, SD: SettingsDelta + Sync> SettingsChangeExtractor<'extractor>
     type Data = RefCell<Option<WordDocidsBalancedCaches<'extractor>>>;
 
     fn init_data<'doc>(&'doc self, extractor_alloc: &'extractor Bump) -> crate::Result<Self::Data> {
-        Ok(RefCell::new(Some(WordDocidsBalancedCaches::new_in(
-            self.buckets,
-            self.max_memory_by_thread,
-            extractor_alloc,
-        ))))
+        Ok(RefCell::new(Some(
+            WordDocidsBalancedCaches::new_in(
+                self.buckets,
+                self.max_memory_by_thread,
+                extractor_alloc,
+            )
+            .with_word_fid(self.settings_delta.new_word_fid_docids()),
+        )))
     }
 
     fn process<'doc>(

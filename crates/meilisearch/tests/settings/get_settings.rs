@@ -195,6 +195,11 @@ test_setting_routes!(
         default_value: "byWord"
     },
     {
+        setting: word_attribute_index,
+        update_verb: put,
+        default_value: null
+    },
+    {
         setting: sortable_attributes,
         update_verb: put,
         default_value: []

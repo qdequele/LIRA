@@ -38,6 +38,7 @@ pub mod stemming;
 mod thread_pool_no_abort;
 pub mod update;
 pub mod vector;
+pub mod word_attribute_index;
 pub mod word_position_enabled;
 
 #[cfg(test)]

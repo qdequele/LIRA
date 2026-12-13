@@ -12,7 +12,7 @@ use meilisearch_types::milli::{FilterableAttributesRule, ForeignKey};
 use meilisearch_types::settings::{
     ChatSettings, FacetingSettings, PaginationSettings, PrefixSearchSettings,
     ProximityPrecisionView, RankingRuleView, SettingEmbeddingSettings, StemmingSettings,
-    TypoSettings, WordPositionSettings,
+    TypoSettings, WordAttributeIndexView, WordPositionSettings,
 };
 use serde::Serialize;
 
@@ -28,6 +28,7 @@ pub struct SettingsAnalytics {
     pub foreign_keys: ForeignKeysAnalytics,
     pub distinct_attribute: DistinctAttributeAnalytics,
     pub proximity_precision: ProximityPrecisionAnalytics,
+    pub word_attribute_index: WordAttributeIndexAnalytics,
     pub typo_tolerance: TypoToleranceAnalytics,
     pub word_position: WordPositionAnalytics,
     pub faceting: FacetingAnalytics,
@@ -120,6 +121,10 @@ impl Aggregate for SettingsAnalytics {
             proximity_precision: ProximityPrecisionAnalytics {
                 set: self.proximity_precision.set | new.proximity_precision.set,
                 value: new.proximity_precision.value.or(self.proximity_precision.value),
+            },
+            word_attribute_index: WordAttributeIndexAnalytics {
+                set: self.word_attribute_index.set | new.word_attribute_index.set,
+                value: new.word_attribute_index.value.or(self.word_attribute_index.value),
             },
             typo_tolerance: TypoToleranceAnalytics {
                 enabled: new.typo_tolerance.enabled.or(self.typo_tolerance.enabled),
@@ -456,6 +461,22 @@ impl ProximityPrecisionAnalytics {
 
     pub fn into_settings(self) -> SettingsAnalytics {
         SettingsAnalytics { proximity_precision: self, ..Default::default() }
+    }
+}
+
+#[derive(Serialize, Default)]
+pub struct WordAttributeIndexAnalytics {
+    pub set: bool,
+    pub value: Option<WordAttributeIndexView>,
+}
+
+impl WordAttributeIndexAnalytics {
+    pub fn new(value: Option<&WordAttributeIndexView>) -> Self {
+        Self { set: value.is_some(), value: value.cloned() }
+    }
+
+    pub fn into_settings(self) -> SettingsAnalytics {
+        SettingsAnalytics { word_attribute_index: self, ..Default::default() }
     }
 }
 
