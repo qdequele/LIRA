@@ -209,34 +209,12 @@ pub fn write_from_bbqueue(
     while let Some(frame_with_header) = writer_receiver.recv_frame() {
         match frame_with_header.header() {
             EntryHeader::DbOperation(operation) => {
-                let database_name = operation.database.database_name();
-                let database = operation.database.database(index);
-                let frame = frame_with_header.frame();
-                match operation.key_value(frame) {
-                    (key, Some(value)) => {
-                        if let Err(error) = database.put(wtxn, key, value) {
-                            return Err(handle_store_mdb_error(
-                                database_name,
-                                key,
-                                Some(value.len()),
-                                error,
-                            ));
-                        }
-                    }
-                    (key, None) => match database.delete(wtxn, key) {
-                        Ok(false) => {
-                            tracing::error!(
-                                database_name,
-                                key_bytes = ?key,
-                                formatted_key = ?key.as_bstr(),
-                                "Attempt to delete an unknown key"
-                            );
-                        }
-                        Ok(_) => (),
-                        Err(error) => {
-                            return Err(handle_store_mdb_error(database_name, key, None, error));
-                        }
-                    },
+                let (key, value) = operation.key_value(frame_with_header.frame());
+                apply_db_operation(index, wtxn, operation.database, key, value)?;
+            }
+            EntryHeader::DbOperations => {
+                for (database, key, value) in db_operations(frame_with_header.frame()) {
+                    apply_db_operation(index, wtxn, database, key, value)?;
                 }
             }
             EntryHeader::DeleteVector(DeleteVector { docid }) => {
@@ -297,5 +275,39 @@ pub fn write_from_bbqueue(
         }
     }
 
+    Ok(())
+}
+
+/// Puts the value under the key, or deletes the key when there is no value.
+fn apply_db_operation(
+    index: &Index,
+    wtxn: &mut RwTxn<'_>,
+    database: Database,
+    key: &[u8],
+    value: Option<&[u8]>,
+) -> crate::Result<()> {
+    let database_name = database.database_name();
+    let database = database.database(index);
+    match value {
+        Some(value) => {
+            if let Err(error) = database.put(wtxn, key, value) {
+                return Err(handle_store_mdb_error(database_name, key, Some(value.len()), error));
+            }
+        }
+        None => match database.delete(wtxn, key) {
+            Ok(false) => {
+                tracing::error!(
+                    database_name,
+                    key_bytes = ?key,
+                    formatted_key = ?key.as_bstr(),
+                    "Attempt to delete an unknown key"
+                );
+            }
+            Ok(_) => (),
+            Err(error) => {
+                return Err(handle_store_mdb_error(database_name, key, None, error));
+            }
+        },
+    }
     Ok(())
 }

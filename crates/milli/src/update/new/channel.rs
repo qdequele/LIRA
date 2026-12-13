@@ -269,6 +269,8 @@ pub enum EntryHeader {
     SetVector(SetVector),
     CelluliteItem(DocumentId),
     CelluliteRemove(DocumentId),
+    /// The frame holds several database operations, see [`DbOperationsBatch`].
+    DbOperations,
 }
 
 impl EntryHeader {
@@ -284,6 +286,7 @@ impl EntryHeader {
             EntryHeader::SetVector(_) => 3,
             EntryHeader::CelluliteItem(_) => 4,
             EntryHeader::CelluliteRemove(_) => 5,
+            EntryHeader::DbOperations => 6,
         }
     }
 
@@ -329,6 +332,7 @@ impl EntryHeader {
             EntryHeader::SetVector(asv) => mem::size_of_val(asv),
             EntryHeader::CelluliteItem(docid) => mem::size_of_val(docid),
             EntryHeader::CelluliteRemove(docid) => mem::size_of_val(docid),
+            EntryHeader::DbOperations => 0,
         };
         Self::variant_size() + payload_size
     }
@@ -366,6 +370,7 @@ impl EntryHeader {
                 let header = checked::pod_read_unaligned(header_bytes);
                 EntryHeader::CelluliteRemove(header)
             }
+            6 => EntryHeader::DbOperations,
             id => panic!("invalid variant id: {id}"),
         }
     }
@@ -379,6 +384,7 @@ impl EntryHeader {
             EntryHeader::SetVector(asv) => bytemuck::bytes_of(asv),
             EntryHeader::CelluliteItem(docid) => bytemuck::bytes_of(docid),
             EntryHeader::CelluliteRemove(docid) => bytemuck::bytes_of(docid),
+            EntryHeader::DbOperations => &[],
         };
         *first = self.variant_id();
         remaining.copy_from_slice(payload_bytes);
@@ -409,6 +415,43 @@ impl DbOperation {
             None => (&frame[skip..], None),
         }
     }
+}
+
+/// The header of an entry in a [`EntryHeader::DbOperations`] frame: the database on
+/// two bytes, the key length on two bytes and the value length on four bytes, or
+/// [`DELETION`] for a deletion. The key and the value follow.
+const BATCHED_ENTRY_HEADER_SIZE: usize =
+    mem::size_of::<Database>() + mem::size_of::<u16>() + mem::size_of::<u32>();
+
+/// The value length of a deletion in a [`EntryHeader::DbOperations`] frame.
+const DELETION: u32 = u32::MAX;
+
+/// The largest frame that a [`DbOperationsBatch`] sends, unless the BBQueue max grant is smaller.
+const DB_OPERATIONS_BATCH_SIZE: usize = 64 * 1024;
+
+/// Iterates over the operations of a [`EntryHeader::DbOperations`] frame, in the order
+/// they were batched: the database, the key, and the value or `None` for a deletion.
+pub fn db_operations(frame: &[u8]) -> impl Iterator<Item = (Database, &[u8], Option<&[u8]>)> {
+    let mut remaining = &frame[EntryHeader::variant_size()..];
+    std::iter::from_fn(move || {
+        if remaining.is_empty() {
+            return None;
+        }
+        let (header, rest) = remaining.split_at(BATCHED_ENTRY_HEADER_SIZE);
+        let database: Database = checked::pod_read_unaligned(&header[..2]);
+        let key_length = u16::from_le_bytes([header[2], header[3]]) as usize;
+        let value_length = u32::from_le_bytes([header[4], header[5], header[6], header[7]]);
+        let (key, rest) = rest.split_at(key_length);
+        let (value, rest) = match value_length {
+            DELETION => (None, rest),
+            length => {
+                let (value, rest) = rest.split_at(length as usize);
+                (Some(value), rest)
+            }
+        };
+        remaining = rest;
+        Some((database, key, value))
+    })
 }
 
 #[derive(Debug, Clone, Copy, NoUninit, CheckedBitPattern)]
@@ -935,6 +978,110 @@ where
     }
 }
 
+/// Groups database operations to send them to the writer as one frame per batch
+/// rather than one frame per entry, which spares a BBQueue grant and commit per entry.
+///
+/// The writer applies the operations in the order they are given. An entry too large
+/// for a batch, or with a key that the database refuses, is sent on its own as with
+/// [`ExtractorBbqueueSender::write_key_value`] and
+/// [`ExtractorBbqueueSender::delete_entry`], after the pending batch so that the order is kept.
+///
+/// A batch writes to the BBQueue of the thread that sends it: it must be used and
+/// flushed on a single thread of the indexing pool. The entries are only sent once
+/// the batch is full or [`Self::flush`] is called.
+pub struct DbOperationsBatch<'a, 'b> {
+    sender: &'a ExtractorBbqueueSender<'b>,
+    /// The serialized entries, see [`BATCHED_ENTRY_HEADER_SIZE`].
+    entries: Vec<u8>,
+    /// The largest frame to send, header included.
+    max_frame_size: usize,
+}
+
+impl<'a, 'b> DbOperationsBatch<'a, 'b> {
+    fn new(sender: &'a ExtractorBbqueueSender<'b>, max_frame_size: usize) -> Self {
+        let max_frame_size = max_frame_size.min(sender.max_grant);
+        Self { sender, entries: Vec::with_capacity(max_frame_size), max_frame_size }
+    }
+
+    pub fn put(&mut self, database: Database, key: &[u8], value: &[u8]) -> crate::Result<()> {
+        if self.push(database, key, Some(value))? {
+            return Ok(());
+        }
+        self.flush()?;
+        self.sender.write_key_value(database, key, value)
+    }
+
+    pub fn delete(&mut self, database: Database, key: &[u8]) -> crate::Result<()> {
+        if self.push(database, key, None)? {
+            return Ok(());
+        }
+        self.flush()?;
+        self.sender.delete_entry(database, key)
+    }
+
+    /// Appends the entry, after sending the batch if the entry does not fit in what is left.
+    ///
+    /// Returns `false` without appending the entry when it does not fit in a frame of its
+    /// own or when its key is empty or too long, so that the caller sends it on its own.
+    fn push(
+        &mut self,
+        database: Database,
+        key: &[u8],
+        value: Option<&[u8]>,
+    ) -> crate::Result<bool> {
+        let key_length = match u16::try_from(key.len()) {
+            Ok(length) if length != 0 => length,
+            _ => return Ok(false),
+        };
+        let entry_size = BATCHED_ENTRY_HEADER_SIZE + key.len() + value.map_or(0, <[u8]>::len);
+        let header_size = EntryHeader::DbOperations.header_size();
+        if header_size + entry_size > self.max_frame_size {
+            return Ok(false);
+        }
+        if header_size + self.entries.len() + entry_size > self.max_frame_size {
+            self.flush()?;
+        }
+
+        // The value fits in a frame, so its length is smaller than `DELETION`.
+        let value_length = value.map_or(DELETION, |value| value.len() as u32);
+        self.entries.extend_from_slice(bytemuck::bytes_of(&database));
+        self.entries.extend_from_slice(&key_length.to_le_bytes());
+        self.entries.extend_from_slice(&value_length.to_le_bytes());
+        self.entries.extend_from_slice(key);
+        self.entries.extend_from_slice(value.unwrap_or_default());
+        Ok(true)
+    }
+
+    /// Sends the pending entries to the writer as one frame.
+    pub fn flush(&mut self) -> crate::Result<()> {
+        if self.entries.is_empty() {
+            return Ok(());
+        }
+        let refcell = self.sender.producers.get().unwrap();
+        let mut producer = refcell.0.borrow_mut_or_yield();
+
+        let payload_header = EntryHeader::DbOperations;
+        let header_size = payload_header.header_size();
+        let entries = &self.entries;
+        reserve_and_write_grant(
+            &mut producer,
+            header_size + entries.len(),
+            &self.sender.sender,
+            &self.sender.sent_messages_attempts,
+            &self.sender.blocking_sent_messages_attempts,
+            |grant| {
+                let (header_bytes, remaining) = grant.split_at_mut(header_size);
+                payload_header.serialize_into(header_bytes);
+                remaining.copy_from_slice(entries);
+                Ok(())
+            },
+        )?;
+
+        self.entries.clear();
+        Ok(())
+    }
+}
+
 pub enum ExactWordDocids {}
 pub enum FidWordCountDocids {}
 pub enum WordDocids {}
@@ -976,7 +1123,7 @@ pub struct WordDocidsSender<'a, 'b, D> {
     _marker: PhantomData<D>,
 }
 
-impl<D: DatabaseType> WordDocidsSender<'_, '_, D> {
+impl<'a, 'b, D: DatabaseType> WordDocidsSender<'a, 'b, D> {
     pub fn write(&self, key: &[u8], bitmap: &RoaringBitmap) -> crate::Result<()> {
         let value_length = CboRoaringBitmapCodec::serialized_size(bitmap);
         let key_length = key.len().try_into().ok().and_then(NonZeroU16::new).ok_or_else(|| {
@@ -999,13 +1146,13 @@ impl<D: DatabaseType> WordDocidsSender<'_, '_, D> {
         )
     }
 
-    /// Writes a value that is already serialized as a `CboRoaringBitmap`.
-    pub fn write_raw(&self, key: &[u8], value: &[u8]) -> crate::Result<()> {
-        self.sender.write_key_value(D::DATABASE, key, value)
-    }
-
     pub fn delete(&self, key: &[u8]) -> crate::Result<()> {
         self.sender.delete_entry(D::DATABASE, key)
+    }
+
+    /// A batch to send many entries at once, see [`DbOperationsBatch`].
+    pub fn batch(&self) -> DbOperationsBatch<'a, 'b> {
+        DbOperationsBatch::new(self.sender, DB_OPERATIONS_BATCH_SIZE)
     }
 }
 
@@ -1014,7 +1161,7 @@ pub struct FacetDocidsSender<'a, 'b> {
     sender: &'a ExtractorBbqueueSender<'b>,
 }
 
-impl FacetDocidsSender<'_, '_> {
+impl<'a, 'b> FacetDocidsSender<'a, 'b> {
     pub fn write(&self, key: &[u8], bitmap: &RoaringBitmap) -> crate::Result<()> {
         let (facet_kind, key) = FacetKind::extract_from_key(key);
         let database = Database::from(facet_kind);
@@ -1060,18 +1207,16 @@ impl FacetDocidsSender<'_, '_> {
         )
     }
 
-    /// Writes a value that is already serialized for its facet database:
-    /// a `CboRoaringBitmap`, preceded by the group size for strings and numbers.
-    /// The key starts with its [`FacetKind`], like the key given to [`Self::write`].
-    pub fn write_raw(&self, key: &[u8], value: &[u8]) -> crate::Result<()> {
-        let (facet_kind, key) = FacetKind::extract_from_key(key);
-        self.sender.write_key_value(Database::from(facet_kind), key, value)
-    }
-
     pub fn delete(&self, key: &[u8]) -> crate::Result<()> {
         let (facet_kind, key) = FacetKind::extract_from_key(key);
         let database = Database::from(facet_kind);
         self.sender.delete_entry(database, key)
+    }
+
+    /// A batch to send many entries at once, see [`DbOperationsBatch`]. Unlike the
+    /// methods of this sender, the batch takes keys without their [`FacetKind`].
+    pub fn batch(&self) -> DbOperationsBatch<'a, 'b> {
+        DbOperationsBatch::new(self.sender, DB_OPERATIONS_BATCH_SIZE)
     }
 }
 
@@ -1277,5 +1422,118 @@ impl GeoJsonSender<'_, '_> {
         )?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::{
+        db_operations, extractor_writer_bbqueue, Database, DbOperationsBatch, EntryHeader,
+        ReceiverAction, WriterBbqueueReceiver,
+    };
+
+    type Operation = (u16, Vec<u8>, Option<Vec<u8>>);
+
+    /// Reads what the writer would receive so far, in the order it would apply it.
+    fn receive(receiver: &mut WriterBbqueueReceiver<'_>, received: &mut Vec<Operation>) -> usize {
+        let mut batch_frames = 0;
+        // A batch is flushed before an entry sent on its own, so the frames come first.
+        while let Some(frame) = receiver.recv_frame() {
+            match frame.header() {
+                EntryHeader::DbOperation(operation) => {
+                    let (key, value) = operation.key_value(frame.frame());
+                    received.push((operation.database as u16, key.to_vec(), value.map(Vec::from)));
+                }
+                EntryHeader::DbOperations => {
+                    batch_frames += 1;
+                    for (database, key, value) in db_operations(frame.frame()) {
+                        received.push((database as u16, key.to_vec(), value.map(Vec::from)));
+                    }
+                }
+                header => panic!("unexpected frame {header:?}"),
+            }
+        }
+        while let Ok(action) = receiver.receiver.try_recv() {
+            match action {
+                ReceiverAction::WakeUp => (),
+                ReceiverAction::LargeEntry(entry) => received.push((
+                    entry.database as u16,
+                    entry.key.to_vec(),
+                    Some(entry.value.to_vec()),
+                )),
+                other => panic!("unexpected action {other:?}"),
+            }
+        }
+        batch_frames
+    }
+
+    /// A batch delivers the same operations, in the same order, as one frame per entry
+    /// would: across databases, with deletions, and with entries too large for a batch
+    /// or for a frame in the middle of small ones.
+    #[test]
+    fn a_batch_keeps_the_operations_and_their_order() {
+        let pool = rayon::ThreadPoolBuilder::new().num_threads(1).build().unwrap();
+        pool.install(|| {
+            let mut bbbuffers = Vec::new();
+            let (sender, mut receiver) = extractor_writer_bbqueue(&mut bbbuffers, 1024 * 1024, 16);
+            let mut batch = DbOperationsBatch::new(&sender, 256);
+
+            let databases = [
+                Database::FacetIdStringDocids,
+                Database::FacetIdF64Docids,
+                Database::FacetIdExistsDocids,
+            ];
+            let mut operations: Vec<(Database, Vec<u8>, Option<Vec<u8>>)> = Vec::new();
+            for i in 0..200u32 {
+                let database = databases[i as usize % databases.len()];
+                let key = format!("key-{i:04}").into_bytes();
+                let value = match i {
+                    _ if i % 5 == 0 => None,
+                    // Larger than a batch, sent as a frame of its own.
+                    50 | 51 => Some(vec![b'm'; 1_000]),
+                    // Larger than the max grant, sent as a large entry.
+                    120 => Some(vec![b'l'; 600 * 1024]),
+                    _ => Some(i.to_be_bytes().repeat(1 + i as usize % 7)),
+                };
+                operations.push((database, key, value));
+            }
+
+            let mut received = Vec::new();
+            let mut batch_frames = 0;
+            for (database, key, value) in &operations {
+                match value {
+                    Some(value) => batch.put(*database, key, value).unwrap(),
+                    None => batch.delete(*database, key).unwrap(),
+                }
+                batch_frames += receive(&mut receiver, &mut received);
+            }
+            // Nothing leaves before the batch is full or flushed.
+            let before_flush = received.len();
+            batch.flush().unwrap();
+            batch_frames += receive(&mut receiver, &mut received);
+            assert!(received.len() > before_flush);
+
+            let expected: Vec<Operation> = operations
+                .into_iter()
+                .map(|(database, key, value)| (database as u16, key, value))
+                .collect();
+            assert_eq!(received.len(), expected.len());
+            assert!(received == expected, "the writer receives other operations");
+            assert!(
+                batch_frames > 1 && batch_frames < expected.len() / 4,
+                "{batch_frames} batches"
+            );
+
+            // An empty key is refused as a single entry is, and leaves the batch usable.
+            assert!(batch.put(Database::FacetIdStringDocids, b"", b"value").is_err());
+            assert!(batch.delete(Database::FacetIdStringDocids, b"").is_err());
+            batch.put(Database::FacetIdStringDocids, b"after", b"value").unwrap();
+            batch.flush().unwrap();
+            let mut received = Vec::new();
+            receive(&mut receiver, &mut received);
+            let expected =
+                (Database::FacetIdStringDocids as u16, b"after".to_vec(), Some(b"value".to_vec()));
+            assert_eq!(received, [expected]);
+        });
     }
 }
