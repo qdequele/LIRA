@@ -87,7 +87,7 @@ fn document_addition_and_document_deletion() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -140,7 +140,7 @@ fn document_deletion_and_document_addition() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -188,7 +188,7 @@ fn test_document_replace() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -236,7 +236,7 @@ fn test_document_update() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -286,7 +286,7 @@ fn test_mixed_document_addition() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -338,7 +338,7 @@ fn test_document_replace_without_autobatching() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -390,7 +390,7 @@ fn test_document_update_without_autobatching() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -546,7 +546,7 @@ fn test_document_addition_cant_create_index_with_index() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -610,7 +610,7 @@ fn test_document_addition_cant_create_index_with_index_without_autobatching() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -671,7 +671,7 @@ fn test_document_addition_mixed_rights_with_index() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -729,7 +729,7 @@ fn test_document_addition_mixed_right_without_index_starts_with_cant_create() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -789,7 +789,7 @@ fn test_document_addition_with_multiple_primary_key() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -846,7 +846,7 @@ fn test_document_addition_with_multiple_primary_key_batch_wrong_key() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -927,7 +927,7 @@ fn test_document_addition_with_bad_primary_key() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -999,7 +999,7 @@ fn test_document_addition_with_set_and_null_primary_key() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }
@@ -1069,7 +1069,7 @@ fn test_document_addition_with_set_and_null_primary_key_inference_works() {
     let documents = index
         .all_documents(&rtxn)
         .unwrap()
-        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, ret.unwrap().1).unwrap())
+        .map(|ret| obkv_to_json(&field_ids, &field_ids_map, &ret.unwrap().1).unwrap())
         .collect::<Vec<_>>();
     snapshot!(serde_json::to_string_pretty(&documents).unwrap(), name: "documents");
 }

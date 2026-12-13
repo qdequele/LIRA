@@ -682,7 +682,7 @@ fn extract_payload_deletions_by_internal_ids<'pl>(
     let mut new_docids_version_offsets = IndexMap::<_, DocumentOperations>::new();
     for internal_id in internal_document_ids {
         let document = index.document(&rtxn, internal_id)?;
-        let external_document_id = match primary_key.document_id(document, &fields_ids_map)? {
+        let external_document_id = match primary_key.document_id(&document, &fields_ids_map)? {
             Ok(document_id) => document_id,
             Err(_) => return Err(InternalError::DocumentsError(InvalidDocumentFormat).into()),
         };
@@ -815,6 +815,7 @@ impl<'pl> PayloadOperations<'pl> {
                         external_doc,
                         Versions::single(document),
                         true,
+                        doc_alloc,
                     ))))
                 }
             }
@@ -866,6 +867,7 @@ impl<'pl> PayloadOperations<'pl> {
                         external_doc,
                         versions,
                         from_scratch,
+                        doc_alloc,
                     ))))
                 }
             }
@@ -873,7 +875,7 @@ impl<'pl> PayloadOperations<'pl> {
                 if self.is_new {
                     Ok(None)
                 } else {
-                    let deletion = DocumentIdentifiers::create(self.docid, external_doc);
+                    let deletion = DocumentIdentifiers::create(self.docid, external_doc, doc_alloc);
                     Ok(Some(DocumentChange::Deletion(deletion)))
                 }
             }

@@ -29,6 +29,9 @@ pub struct StaticIndexerConfig {
     pub parallel_cache_freeze: bool,
     pub ordered_index_writes: bool,
     pub writer_leaf_finger: bool,
+    pub documents_compression: bool,
+    pub equality_only_number_levels: bool,
+    pub equality_only_facet_values: bool,
     pub s3_snapshot_options: Option<S3SnapshotOptions>,
     pub embedder_failure_modes: EmbedderFailureModes,
     /// `Some` when each batch chooses its number of indexing threads from the search load
@@ -48,6 +51,9 @@ impl StaticIndexerConfig {
             parallel_cache_freeze: self.parallel_cache_freeze,
             ordered_index_writes: self.ordered_index_writes,
             writer_leaf_finger: self.writer_leaf_finger,
+            documents_compression: self.documents_compression,
+            equality_only_number_levels: self.equality_only_number_levels,
+            equality_only_facet_values: self.equality_only_facet_values,
         }
     }
 }
@@ -220,6 +226,9 @@ impl Default for StaticIndexerConfig {
             parallel_cache_freeze: false,
             ordered_index_writes: false,
             writer_leaf_finger: false,
+            documents_compression: false,
+            equality_only_number_levels: false,
+            equality_only_facet_values: false,
             s3_snapshot_options: None,
             embedder_failure_modes: EmbedderFailureModes::default(),
             adaptive_indexing_threads: None,

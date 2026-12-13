@@ -1177,9 +1177,124 @@ Measured on 2026-12-13 on an AWS `c8gd.8xlarge` in `eu-west-1` (32 vCPU, Gravito
 - The finger also covers the databases whose keys ordered writes do not sort (documents, external document ids, the per-document facet values). Where their puts arrive in no order, ZeroDB's back-off bounds its cost; this was not measured apart.
 - A database that the batch's transaction touched before the writer started keeps the finger off for that batch.
 
+## 20. Fields filtered only for equality keep only what equality needs, behind two options
+
+Status: merged on 2026-12-13 ([#60](https://github.com/qdequele/LIRA/pull/60)). Off by default.
+
+### What
+
+A field whose filterable rule is `filter: {equality: true, comparison: false}`, with no facet search, not sortable, not in an `:asc`/`:desc` ranking rule, not the distinct attribute and not a geo field, is filtered with `=`, `!=`, `IN`, `NOT`, `EXISTS`, `IS NULL` and `IS EMPTY` only. These filters read level 0 of `facet_id_f64_docids` / `facet_id_string_docids` and the `exists`, `null` and `empty` bitmaps, nothing else. Two experimental launch options, one per structure:
+
+- `--experimental-equality-only-number-levels` (`MEILI_EXPERIMENTAL_EQUALITY_ONLY_NUMBER_LEVELS`, `experimental_equality_only_number_levels`): such a number field gets no facet levels above level 0, as string fields already do in Meilisearch. Levels left by an earlier indexing are removed at its next indexing. A field that comes to need levels (made comparable or sortable) with only level 0 in the database gets its levels built in bulk; Meilisearch did not rebuild them on that settings change for strings, and with this option it does for numbers and strings.
+- `--experimental-equality-only-facet-values` (`MEILI_EXPERIMENTAL_EQUALITY_ONLY_FACET_VALUES`, `experimental_equality_only_facet_values`): such a field keeps no per-document facet values (`field_id_docid_facet_f64s` and `field_id_docid_facet_strings`). The mode is decided when an indexing batch starts on an index with no document, and stored in the index (`equality-only-facet-values` in the main database): an index keeps the mode it was filled with when the option changes, so its databases stay consistent. A settings change that makes a field need its values back (distinct attribute, sort, comparison, facet search) extracts them again; one that removes the need deletes them.
+- The readers of the per-document values were checked. Deletions and updates do not read them (the indexer extracts the old values from the stored document). Sort, geo and facet search (which reads the original strings) only run on fields that keep them. Two readers remain, and both read the facet bitmaps and the documents for these fields instead of refusing the request, so the API does not change:
+  - **Facet distribution** (`facets`): these fields always take the path that walks the facet bitmaps, which Meilisearch already takes above 3,000 candidates. The original spelling of a string (the bitmaps hold it lowercased and NFKD-normalized) is read from one document that holds the value, instead of from `field_id_docid_facet_strings`. Refusing the distribution for these fields would have been an API change, and returning the normalized strings would have lost the spelling.
+  - **Search-time `distinct`** on such a field, which Meilisearch allows on any filterable field: the values of the document are read from the document and their level-0 bitmaps excluded.
+- The `exists` bitmap is kept: `EXISTS` is allowed as soon as a field is filterable, with no feature of its own to turn off, and `!=` / `NOT` do not read it (they subtract from all documents). It weighs 0.08 MB on WANDS.
+- Files: `crates/milli/src/update/new/extract/faceted/extract_facets.rs`, `update/new/indexer/mod.rs` and `post_processing/mod.rs`, `update/settings.rs`, `fields_ids_map/metadata.rs` (`require_facet_docid_values`), `index.rs`, `search/facet/facet_distribution.rs` and `mod.rs` (`facet_values_from_document`), `search/new/distinct.rs`, the options in `meilisearch/src/option.rs`, the analytics, the test server and `config.toml`. Tests in `search/facet/equality_only_tests.rs`. No migration: an index without the stored key is in Meilisearch's mode.
+
+### Why
+
+On a catalog filtered by attributes, the per-document facet values are the largest database of the index, though equality filters never read them. On WANDS with six equality-only fields, `field_id_docid_facet_strings` was 325 MB of a 643 MB index: one entry per (field, document, value), with the original string as the value.
+
+### Result
+
+Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores, 32 GiB) that other sessions were loading (load average 13 to 28): local and indicative only. One release binary of this branch. WANDS from IRBench (42,994 products, 104 MB of NDJSON), one request into an empty index, `searchableAttributes: [name, description]`, `product_class`, `category`, `features`, `rating_count`, `average_rating`, `review_count` filterable with `{equality: true, comparison: false}` and no facet search, `maxTotalHits` 50,000. Database sizes from `zerodb-tools stat` (pages × 4 KiB).
+
+| Database | Options off | Number levels | Facet values | Both |
+|---|---|---|---|---|
+| Whole index | 643.15 MB | 635.09 MB | 311.14 MB | 310.22 MB |
+| `field_id_docid_facet_strings` | 325.28 MB (2,629,883 entries) | 319.18 MB | 0 | 0 |
+| `field_id_docid_facet_f64s` | 6.12 MB (100,626 entries) | 6.28 MB | 0 | 0 |
+| `facet_id_f64_docids` | 1.09 MB (6,902 entries) | 0.52 MB (5,180) | 1.09 MB | 0.53 MB (5,180) |
+| `facet_id_string_docids` | 18.07 MB | 18.12 MB | 18.28 MB | 18.18 MB |
+| `facet_id_exists_docids` | 0.08 MB | 0.08 MB | 0.08 MB | 0.08 MB |
+
+- **The index is 52% smaller with `--experimental-equality-only-facet-values`** (643 → 311 MB). The number levels save 0.57 MB of the number facet database (−52% of it), which is small on WANDS: its three number fields have few distinct values. The other databases are within ±1.5% from run to run.
+- **Import, 5 alternated rounds per configuration** (batch steps from `/batches`, medians): "extracting facets" 0.667 s off, 0.706 s with the number levels, 0.322 s with the facet values, 0.381 s with both; "finalizing" (the commit) 0.481, 0.396, 0.233, 0.277 s; "waiting for database writes" 0.537, 0.474, 0.411, 0.421 s. Facet post-processing stays under 30 ms in every configuration. The whole batch (medians 3.51, 4.00, 3.35, 3.00 s; minimums 3.12, 3.27, 2.61, 2.57 s) varied too much with the load to conclude, as did the "extracting words" step, which no option touches (0.74 to 1.01 s).
+- **Search latency**, client side over keep-alive HTTP, 50 or 100 requests after 5 warm-ups, four rounds per configuration (one in a row, three alternated); each cell is the lowest of the four medians, in ms.
+
+| Request | Off | Number levels | Facet values | Both |
+|---|---|---|---|---|
+| 16 filters (`=`, `!=`, `IN`, `NOT`, `AND`, `EXISTS` on strings and numbers, `q` empty and `bed`), range of the cells | 0.87–2.87 | 0.89–3.80 | 0.87–2.86 | 0.91–3.01 |
+| Facet distribution of 4 fields, all documents | 0.37 | 0.32 | 0.64 | 0.63 |
+| Same, `q=bed` | 0.73 | 0.53 | 0.88 | 0.87 |
+| Same, `q=chair` | 0.58 | 0.48 | 0.74 | 0.75 |
+| Same, `filter: product_class = "Beds"` (1,261 candidates) | 2.37 | 2.08 | 0.69 | 0.75 |
+| Facet distribution sorted by count, all documents / `q=bed` / filter / `q=chair` | 0.63 / 0.81 / 0.94 / 0.67 | 0.73 / 0.93 / 1.07 / 0.76 | 0.87 / 1.10 / 0.99 / 1.00 | 0.89 / 1.09 / 0.85 / 1.01 |
+| Search-time `distinct` on `product_class`, `q=chair` / `q=rug` | 1.29 / 0.92 | 1.24 / 0.91 | 1.50 / 1.08 | 1.54 / 1.13 |
+| Search-time `distinct` on `average_rating`, `q=chair` / `q=rug` | 0.99 / 0.73 | 1.04 / 0.75 | 2.25 / 0.99 | 2.33 / 1.03 |
+
+- Filters are as fast with the options as without: the cells of each filter are within 0.15 ms of each other across off, facet values and both. The higher cells of the number-levels column (up to +1.1 ms on string filters, which that option does not touch) come from the load.
+- With the facet values off, the facet distribution costs 0.15 to 0.3 ms more over many candidates (one document read per string value shown) and is 3× faster over few candidates (the bitmap path instead of reading each candidate's values). A search-time `distinct` on such a field costs up to 1.3 ms more on 100 hits: it reads each document.
+- **Same answers.** In every round, the 16 filters return the same documents and totals in all four configurations, and so do the `distinct` searches. Facet distributions with `maxValuesPerFacet` raised to 100,000, in both orders, give the same counts for every value of the six fields. The order differs on the number fields only: sorted by count, ties are broken in another order without levels; sorted by name over 3,000 candidates or fewer, the numbers come in numeric order (the bitmap path, as above 3,000 candidates in Meilisearch) instead of string order ("1018" before "2"). With the default `maxValuesPerFacet` of 100, this changes which 100 of `review_count`'s 2,311 values are shown in two of the eight distribution requests.
+- Three unit tests compare an index with the options off and on: filters (`=`, `!=`, `IN`, `NOT`, `EXISTS`, `IS NULL`, `IS EMPTY`, on strings, numbers, booleans and nested fields), distributions in three orders over none, few and all candidates, and search-time distinct, after an import, after updates and deletions, and after settings changes that make fields comparable or distinct and back; they snapshot the per-document values and levels of each field. A fourth checks that an index keeps its mode when the option changes. milli tests, the `search::`, `settings::` and `documents::` integration tests, fmt and clippy on both editions pass.
+
+### Limits
+
+- The facet values option applies to an index only when a batch starts with no document in it. An existing index must be emptied or rebuilt to switch, and an index filled with the option keeps it after the option is turned off.
+- A facet distribution or a search-time `distinct` on such a field reads documents; on an index where these are frequent, the cost above applies to each request. Nothing refuses them or warns.
+- The order of number values in a facet distribution can differ from Meilisearch's, as described above.
+- A field with `facetSearch: true` keeps its per-document values: the facet search reads the original spelling of each string from `field_id_docid_facet_strings`.
+- Only WANDS was measured, on a loaded laptop, with one import. Not measured yet: a dataset with many distinct numbers (where the levels matter), updates and deletions, the settings changes, and the time of a server-side import.
+
+## 21. Documents compressed with a zstd dictionary, behind `--experimental-documents-compression`
+
+Status: merged on 2026-12-13 ([#61](https://github.com/qdequele/LIRA/pull/61)). Off by default.
+
+### What
+
+- With the option on, each index stores the entries of its `documents` database as zstd frames (level 3) compressed with a dictionary of at most 64 KiB, trained on up to 10,000 of its documents (at most 32 MiB). The dictionary is kept in the `main` database under `document-compression-dictionary`. An index with no dictionary stores the obkvs as Meilisearch does, and no index holds both kinds of entries, so the format of an index with the option off is unchanged and needs no migration.
+- The dictionary is trained in the write transaction of the first batch that brings the index to 1,000 documents or more, on the obkvs of the documents already stored and then of the batch's insertions and updates, built as the documents extractor builds them (`compress_documents.rs`). Below 1,000 documents the documents stay uncompressed.
+- At the start of a batch that runs the indexer (documents or a settings change that reindexes), the indexer brings the index to the format the option asks for, in the batch's transaction: on, it trains a dictionary and compresses every stored document; off, it decompresses them and deletes the dictionary. The converted entries go to a temporary file, then the database is cleared and filled again in document id order. Rewriting them in place left the leaves as many as before and partly empty: 267 MB instead of 91 MB on TREC-COVID.
+- Every reader of `documents` decompresses: `Index::document`, `documents`, `iter_documents` and `all_documents` return a `StoredDocument` (an owned or borrowed obkv); `DocumentFromDb` decompresses into the document's bump allocator, so the extractors of updates, deletions and settings changes read the old versions unchanged; search hits, the documents routes, chat, render, dumps, exports and `meilitool` go through these functions. A search request reads the dictionary once (`HitMaker`, the hydration of foreign documents). Snapshots copy the data file, with the dictionary. Decoder dictionaries are prepared once per index and dictionary id; zstd contexts are per thread.
+- The index of dynamic search rules is never compressed. Clearing the documents deletes the dictionary.
+- Launch option `--experimental-documents-compression` (environment variable `MEILI_EXPERIMENTAL_DOCUMENTS_COMPRESSION`, configuration key `experimental_documents_compression`), through `IndexerOpts`, `StaticIndexerConfig` and `GrenadParameters`.
+- milli depends on `zstd` 0.14.5, already in the tree through `include-flate`: no new crate in `Cargo.lock`.
+- Upstream Meilisearch had the same idea on an unmerged branch (`document-dictionary-compression-mk2`, around v1.12, for the legacy indexer). It was not ported: the indexer it changed no longer exists. Its ideas kept here: a sample extractor that stops early, the dictionary in `main`, the existing documents compressed when the dictionary is created.
+
+### Why
+
+The `documents` database is the second largest of an index (354 MB of 1,555 MB on TREC-COVID with default settings, 74% of the index with the minimal settings). Documents of one index share their field names and much of their vocabulary, which a dictionary captures where per-document compression cannot.
+
+### Result
+
+Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores), local and indicative only: other sessions were building and testing on the machine (load average 5.7 to 7.3). One release binary of commit `2eb97a37e`, option off and on, four rounds of each, alternated with the order swapped each round, each on a fresh database. TREC-COVID from IRBench (171,331 documents, 218 MB), default settings, one request. "Update" sends 17,134 documents (every tenth line, title changed) to the imported index. Sizes come from `zerodb-tools stat` after the update. Searches: the 100 TREC-COVID queries, after one warm-up pass, five passes on one keep-alive connection, after a server restart; the hits carry the whole documents. "Export" reads the 171,331 documents through `GET /documents`, 1,000 at a time. Each cell gives the median of the four runs and their range.
+
+| | Off | On |
+|---|---|---|
+| `documents` database | 363.9 MB (354.5–389.4) | 129.1 MB (113.1–131.5), −65% |
+| Index data file (`real_disk_size`) | 1,702.9 MB (1,694.2–1,729.5) | 1,457.4 MB (1,438.7–1,460.1), −14.4% |
+| `usedIndexSize` in `/stats` | 1,566.1 MB | 1,332.7 MB, −14.9% |
+| Import, batch duration | 15.60 s (15.55–16.28) | 15.91 s (15.86–16.85), +2% |
+| Update of 10%, batch duration | 3.20 s (3.17–3.42) | 3.21 s (3.12–3.23) |
+| Search, 20 hits, median of 500 requests | 1.26 ms (1.24–1.26) | 1.32 ms (1.27–1.38), +5% |
+| Search, 100 hits, median of 500 requests | 2.26 ms (2.19–2.35) | 2.51 ms (2.45–2.58), +11% |
+| Search, 100 hits, mean `processingTimeMs` | 2.73 ms | 3.04 ms |
+| Export of all documents | 0.68 s (0.64–0.70) | 0.92 s (0.91–0.95) |
+
+- Responses are byte-identical in all eight runs, off and on: the 1,000 search responses of each run (20 and 100 hits, `processingTimeMs` and `requestUid` set aside) and the export of every document.
+- In the import, "extracting documents" goes from 0.06 s to 0.57–0.64 s: the sampling pass and the training. The rest of the import overlaps with it; the ranges of the two imports overlap.
+- Decompression costs about 3 µs per search hit and 1.4 µs per exported document.
+- The size of the compressed database varies from run to run (113 to 132 MB), as the extraction threads sample different documents and the writer receives the documents in a different order. The uncompressed database varies too (354 to 389 MB).
+- Switching an existing index, from run "off2": with the option on, a batch of one document took 1.94 s (training, compression of 171,331 documents, rewrite) and left the `documents` database at 91.0 MB; with the option off again, 1.36 s and 283.6 MB. The export is identical before, between and after. Rewritten in id order, the leaves are full: 91 MB compressed and 284 MB uncompressed, against 129 and 364 MB after an import.
+- A dump of a compressed index, imported on a server without the option, exports the same documents byte for byte.
+- An earlier build that read the dictionary from `main` for each hit cost 17% at 100 hits (2.05 → 2.41 ms); reading it once per request brought it to 11%.
+- A milli test (`documents_compression::tests`) indexes 2,000 documents with the option off and on, then replaces 400, updates 100 partially, deletes 200, changes the searchable attributes, switches the option off and on again; after each step it checks with snapshots whether the index is compressed and finds the documents, the word and facet databases identical in both indexes. milli and index-scheduler tests, the integration `documents::`, `search::`, `dumps::`, `snapshot::` and `stats::` tests, fmt and clippy on both editions pass.
+
+### Limits
+
+- An index is converted only by its next batch that runs the indexer: a settings change that does not reindex, or no batch at all, leaves it in its previous format. Reading is correct in both formats.
+- `rawDocumentDbSize` and `avgDocumentSize` in `/stats` report the stored, compressed size.
+- The dictionary is trained once and never again: an index whose documents change shape keeps a dictionary trained on the old ones. Retraining is not implemented.
+- The conversion happens in the batch's write transaction, holding a copy of the converted documents in a temporary file; its time and disk space grow with the number of documents. Not measured on a large index.
+- Each extractor that reads the old version of an updated document decompresses it again.
+- Not measured yet: memory, a server run, larger documents, other datasets, compression levels other than 3, and the zstd training time apart from the sampling pass.
+- Outside this change: an import leaves the leaves of the `documents` database about 78% full, as the documents reach the writer in no order (364 MB against 284 MB once rewritten in id order, uncompressed).
+
 ## 22. `proximityPrecision: none` and `wordAttributeIndex: whenNeeded`: an index without proximity or words by attribute
 
-Status: open ([#62](https://github.com/qdequele/LIRA/pull/62)). Opt-in: the defaults stay `byWord` and `always`.
+Status: merged on 2026-12-13 ([#62](https://github.com/qdequele/LIRA/pull/62)). Opt-in: the defaults stay `byWord` and `always`.
 
 ### What
 

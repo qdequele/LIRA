@@ -95,7 +95,11 @@ pub fn upgrade_dsrs(
                 &mut index_wtxn,
                 index,
                 indexer_config.thread_pool(),
-                indexer_config.grenad_parameters(),
+                // The index of the rules is never compressed (see `DocumentFromDb::new_uncompressed`).
+                crate::update::GrenadParameters {
+                    documents_compression: false,
+                    ..indexer_config.grenad_parameters()
+                },
                 &db_fields_ids_map,
                 new_fields_ids_map,
                 None,
@@ -116,7 +120,11 @@ pub fn upgrade_dsrs(
                 &mut index_wtxn,
                 index,
                 indexer_config.thread_pool(),
-                indexer_config.grenad_parameters(),
+                // The index of the rules is never compressed (see `DocumentFromDb::new_uncompressed`).
+                crate::update::GrenadParameters {
+                    documents_compression: false,
+                    ..indexer_config.grenad_parameters()
+                },
                 &db_fields_ids_map,
                 new_fields_ids_map,
                 None,

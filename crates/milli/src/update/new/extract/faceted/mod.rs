@@ -1,7 +1,9 @@
 mod extract_facets;
 mod facet_document;
 
+pub(crate) use extract_facets::truncate_str;
 pub use extract_facets::FacetedDocidsExtractor;
+pub(crate) use facet_document::extract_document_facets;
 
 #[repr(u8)]
 #[derive(Debug, Clone, Copy)]

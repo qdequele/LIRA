@@ -149,15 +149,41 @@ impl<'t, Mapper: FieldIdMapper> Document<'t> for DocumentFromDb<'t, Mapper> {
 }
 
 impl<'t, Mapper: FieldIdMapper> DocumentFromDb<'t, Mapper> {
+    /// Reads a document from the database. A compressed document is decompressed into
+    /// `doc_alloc`.
     pub fn new(
         docid: DocumentId,
         rtxn: &'t impl TxnRead,
         index: &'t Index,
         db_fields_ids_map: &'t Mapper,
+        doc_alloc: &'t Bump,
     ) -> Result<Option<Self>> {
-        index.documents.get(rtxn, &docid).map_err(crate::Error::from).map(|reader| {
-            reader.map(|reader| Self { fields_ids_map: db_fields_ids_map, content: reader })
-        })
+        let Some(entry) = index.raw_document(rtxn, docid)? else { return Ok(None) };
+        let decompressor = index.document_decompressor(rtxn)?;
+        let content = KvReaderFieldId::from_slice(decompressor.decompress_in(entry, doc_alloc)?);
+        Ok(Some(Self { fields_ids_map: db_fields_ids_map, content }))
+    }
+
+    /// Reads a document from an index that never compresses its documents, such as the
+    /// index of the dynamic search rules. Fails if the index compresses them.
+    pub fn new_uncompressed(
+        docid: DocumentId,
+        rtxn: &'t impl TxnRead,
+        index: &'t Index,
+        db_fields_ids_map: &'t Mapper,
+    ) -> Result<Option<Self>> {
+        if index.document_compression_dictionary(rtxn)?.is_some() {
+            return Err(InternalError::DatabaseMissingEntry {
+                db_name: crate::index::db_name::DOCUMENTS,
+                key: Some("uncompressed document"),
+            }
+            .into());
+        }
+        let Some(entry) = index.raw_document(rtxn, docid)? else { return Ok(None) };
+        Ok(Some(Self {
+            fields_ids_map: db_fields_ids_map,
+            content: KvReaderFieldId::from_slice(entry),
+        }))
     }
 
     pub fn field(&self, name: &str) -> Result<Option<&'t RawValue>> {
@@ -223,8 +249,9 @@ impl<'a, 'doc, 't, Mapper: FieldIdMapper> MergedDocument<'a, 'doc, 't, Mapper> {
         index: &'t Index,
         db_fields_ids_map: &'t Mapper,
         new_doc: DocumentFromVersions<'a, 'doc>,
+        doc_alloc: &'t Bump,
     ) -> Result<Self> {
-        let db = DocumentFromDb::new(docid, rtxn, index, db_fields_ids_map)?;
+        let db = DocumentFromDb::new(docid, rtxn, index, db_fields_ids_map, doc_alloc)?;
         Ok(Self { new_doc, db })
     }
 
@@ -725,11 +752,17 @@ impl<'a, Mapper: FieldIdMapper> Document<'a> for KvDelAddDocument<'a, Mapper> {
 pub struct DocumentIdentifiers<'doc> {
     docid: DocumentId,
     external_document_id: &'doc str,
+    /// Where the current version of the document is decompressed, if it is compressed.
+    doc_alloc: &'doc Bump,
 }
 
 impl<'doc> DocumentIdentifiers<'doc> {
-    pub fn create(docid: DocumentId, external_document_id: &'doc str) -> Self {
-        Self { docid, external_document_id }
+    pub fn create(
+        docid: DocumentId,
+        external_document_id: &'doc str,
+        doc_alloc: &'doc Bump,
+    ) -> Self {
+        Self { docid, external_document_id, doc_alloc }
     }
 
     pub fn docid(&self) -> DocumentId {
@@ -745,8 +778,11 @@ impl<'doc> DocumentIdentifiers<'doc> {
         rtxn: &'a RoTxn,
         index: &'a Index,
         mapper: &'a Mapper,
-    ) -> Result<DocumentFromDb<'a, Mapper>> {
-        Ok(DocumentFromDb::new(self.docid, rtxn, index, mapper)?.ok_or(
+    ) -> Result<DocumentFromDb<'a, Mapper>>
+    where
+        'doc: 'a,
+    {
+        Ok(DocumentFromDb::new(self.docid, rtxn, index, mapper, self.doc_alloc)?.ok_or(
             crate::error::UserError::UnknownInternalDocumentId { document_id: self.docid },
         )?)
     }

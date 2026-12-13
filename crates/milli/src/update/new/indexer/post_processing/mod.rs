@@ -8,14 +8,15 @@ use facet_bulk::generate_facet_levels;
 use fst::Streamer;
 use itertools::{merge_join_by, EitherOrBoth};
 use zerodb_typed::types::{Bytes, DecodeIgnore, Str, Unit};
-use zerodb_typed::RwTxn;
+use zerodb_typed::{Database, RwTxn};
 
 use super::document_changes::IndexingContext;
 use crate::codec::facet::{FacetGroupKey, FacetGroupKeyCodec};
-use crate::codec::StrRefCodec;
+use crate::codec::{BytesRefCodec, StrRefCodec};
 use crate::facet::FacetType;
 use crate::index::main_key::{WORDS_FST_KEY, WORDS_PREFIXES_FST_KEY};
 use crate::progress::Progress;
+use crate::search::facet::get_highest_level;
 use crate::update::del_add::DelAdd;
 use crate::update::facet::new_incremental::FacetsUpdateIncremental;
 use crate::update::facet::{FACET_GROUP_SIZE, FACET_MAX_GROUP_SIZE, FACET_MIN_LEVEL_SIZE};
@@ -31,7 +32,7 @@ use crate::update::new::words_prefix_docids::{
 };
 use crate::update::new::FacetFieldIdsDelta;
 use crate::update::FacetsUpdateBulk;
-use crate::{FieldId, GlobalFieldsIdsMap, Index, Result};
+use crate::{FieldId, GlobalFieldsIdsMap, Index, PatternMatch, Result};
 
 mod facet_bulk;
 
@@ -50,6 +51,7 @@ pub(super) fn post_process(
         wtxn,
         facet_field_ids_delta,
         &mut global_fields_ids_map,
+        indexing_context.grenad_parameters.equality_only_number_levels,
         indexing_context.progress,
     )?;
     compute_facet_search_database(index, wtxn, global_fields_ids_map, indexing_context.progress)?;
@@ -462,6 +464,43 @@ fn compute_facet_search_database(
     facet_search_builder.merge_and_write(index, wtxn, &rtxn)
 }
 
+/// Returns a bulk delta for a field that has no level above level 0, so that a field that
+/// now needs its levels (after a settings change) gets them all at once. The bulk of a
+/// field too small to have levels only reads its level 0.
+fn missing_levels_as_bulk(
+    wtxn: &RwTxn,
+    db: Database<FacetGroupKeyCodec<BytesRefCodec>, DecodeIgnore>,
+    fid: FieldId,
+    delta: FacetFieldIdDelta,
+) -> Result<FacetFieldIdDelta> {
+    match delta {
+        FacetFieldIdDelta::Incremental(_) if get_highest_level(wtxn, db, fid)? == 0 => {
+            Ok(FacetFieldIdDelta::Bulk)
+        }
+        delta => Ok(delta),
+    }
+}
+
+/// Deletes the facet levels above level 0 of a field, left by an indexing that built them.
+fn delete_facet_levels(
+    wtxn: &mut RwTxn,
+    db: Database<FacetGroupKeyCodec<BytesRefCodec>, DecodeIgnore>,
+    fid: FieldId,
+) -> Result<()> {
+    if get_highest_level(wtxn, db, fid)? == 0 {
+        return Ok(());
+    }
+    let db = db.remap_key_type::<Bytes>();
+    let mut iter = db.prefix_iter_mut(wtxn, &fid.to_be_bytes())?;
+    while let Some((key, ())) = iter.next().transpose()? {
+        // The first two bytes are the field id and the third one is the level.
+        if key.get(2).copied() != Some(0) {
+            iter.del_current()?;
+        }
+    }
+    Ok(())
+}
+
 #[tracing::instrument(
     level = "trace",
     skip_all,
@@ -473,6 +512,7 @@ fn compute_facet_level_database(
     wtxn: &mut RwTxn,
     mut facet_field_ids_delta: FacetFieldIdsDelta,
     global_fields_ids_map: &mut GlobalFieldsIdsMap,
+    equality_only_number_levels: bool,
     progress: &Progress,
 ) -> Result<()> {
     let filterable_attributes_rules = index.filterable_attributes_rules(wtxn)?;
@@ -491,6 +531,12 @@ fn compute_facet_level_database(
         if !metadata.require_facet_level_database(&filterable_attributes_rules) {
             continue;
         }
+
+        let delta = if equality_only_number_levels {
+            missing_levels_as_bulk(wtxn, index.facet_id_string_docids.remap_types(), fid, delta)?
+        } else {
+            delta
+        };
 
         let span =
             tracing::trace_span!(target: "indexing::post_processing::facet_field_ids", "string");
@@ -523,6 +569,24 @@ fn compute_facet_level_database(
     deltas.sort_by_key(|(_, delta)| if let FacetFieldIdDelta::Bulk = delta { 0 } else { 1 });
 
     for (fid, delta) in deltas {
+        let delta = if equality_only_number_levels {
+            let Some(metadata) = global_fields_ids_map.metadata(fid) else {
+                continue;
+            };
+            let db = index.facet_id_f64_docids.remap_types();
+            // Equality filters only read level 0. The geo fields keep their levels for the
+            // geo bounding box, which compares the coordinates.
+            if !metadata.require_facet_level_database(&filterable_attributes_rules)
+                && metadata.is_geo() != PatternMatch::Match
+            {
+                delete_facet_levels(wtxn, db, fid)?;
+                continue;
+            }
+            missing_levels_as_bulk(wtxn, db, fid, delta)?
+        } else {
+            delta
+        };
+
         let span =
             tracing::trace_span!(target: "indexing::post_processing::facet_field_ids", "number");
         let _entered = span.enter();

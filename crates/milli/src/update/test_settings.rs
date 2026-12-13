@@ -231,7 +231,7 @@ fn set_filterable_fields() {
     for document in index.all_documents(&rtxn).unwrap() {
         let document = document.unwrap();
         let json =
-            crate::obkv_to_json(&fidmap.ids().collect::<Vec<_>>(), &fidmap, document.1).unwrap();
+            crate::obkv_to_json(&fidmap.ids().collect::<Vec<_>>(), &fidmap, &document.1).unwrap();
         println!("json: {:?}", json);
     }
     let count = index

@@ -105,12 +105,12 @@ impl<'index> DocumentChanges<'index> for UpdateByFunctionChanges<'index> {
         // safety: Both documents *must* exists in the database as
         //         their IDs comes from the list of documents ids.
         let document = index.document(txn, docid)?;
-        let rhai_document = obkv_to_rhaimap(document, db_fields_ids_map)?;
-        let json_document = all_obkv_to_json(document, db_fields_ids_map)?;
+        let rhai_document = obkv_to_rhaimap(&document, db_fields_ids_map)?;
+        let json_document = all_obkv_to_json(&document, db_fields_ids_map)?;
 
         let document_id = self
             .primary_key
-            .document_id(document, db_fields_ids_map)?
+            .document_id(&document, db_fields_ids_map)?
             .map_err(|_| InvalidDocumentFormat)?;
 
         let mut scope = Scope::new();
@@ -128,7 +128,7 @@ impl<'index> DocumentChanges<'index> for UpdateByFunctionChanges<'index> {
         match scope.remove::<Dynamic>("doc") {
             // If the "doc" variable has been set to (), we effectively delete the document.
             Some(doc) if doc.is_unit() => Ok(Some(DocumentChange::Deletion(
-                DocumentIdentifiers::create(docid, doc_alloc.alloc_str(&document_id)),
+                DocumentIdentifiers::create(docid, doc_alloc.alloc_str(&document_id), doc_alloc),
             ))),
             None => unreachable!("missing doc variable from the Rhai scope"),
             Some(new_document) => match new_document.try_cast::<rhai::Map>() {
@@ -176,6 +176,7 @@ impl<'index> DocumentChanges<'index> for UpdateByFunctionChanges<'index> {
                                 new_document_id,
                                 Versions::single(raw_new_doc),
                                 true, // It is like document replacement
+                                doc_alloc,
                             ))))
                         }
                     } else {

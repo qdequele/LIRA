@@ -93,7 +93,8 @@ fn simple_document_merge() {
     // Check that we get only one document from the database.
     let docs = index.documents(&rtxn, Some(0)).unwrap();
     assert_eq!(docs.len(), 1);
-    let (id, doc) = docs[0];
+    let (id, doc) = &docs[0];
+    let id = *id;
     assert_eq!(id, 0);
 
     // Check that this document is equal to the last one sent.
@@ -114,7 +115,8 @@ fn simple_document_merge() {
     // Check that we get only one document from the database.
     let docs = index.documents(&rtxn, Some(0)).unwrap();
     assert_eq!(docs.len(), 1);
-    let (id, doc) = docs[0];
+    let (id, doc) = &docs[0];
+    let id = *id;
     assert_eq!(id, 0);
 
     // Check that this document is equal to the last one sent.
@@ -1328,7 +1330,7 @@ fn mixing_documents_replace_with_updates() {
     let obkv = index.document(&rtxn, 0).unwrap();
     let fields_ids_map = index.fields_ids_map(&rtxn).unwrap();
 
-    let json_document = all_obkv_to_json(obkv, &fields_ids_map).unwrap();
+    let json_document = all_obkv_to_json(&obkv, &fields_ids_map).unwrap();
     let expected = serde_json::json!({
         "id": 1,
         "title": "another something",
@@ -1420,7 +1422,7 @@ fn mixing_documents_replace_with_updates_even_more() {
     let obkv = index.document(&rtxn, 0).unwrap();
     let fields_ids_map = index.fields_ids_map(&rtxn).unwrap();
 
-    let json_document = all_obkv_to_json(obkv, &fields_ids_map).unwrap();
+    let json_document = all_obkv_to_json(&obkv, &fields_ids_map).unwrap();
     let expected = serde_json::json!({
         "id": 1,
         "title": "Woooof",

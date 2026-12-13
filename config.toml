@@ -138,6 +138,13 @@ experimental_reduce_indexing_memory_usage = false
 # Experimental (LIRA): during a document import, each indexing thread numbers the distinct words it
 # sees, and the caches of the word databases and the word pair proximities are keyed on these numbers.
 # experimental_numeric_cache_keys = false
+
+# Experimental (LIRA): number fields faceted only for equality filters get no facet levels above level 0.
+# experimental_equality_only_number_levels = false
+
+# Experimental (LIRA): fields faceted only for equality filters keep no per-document facet values.
+# Applies to the indexes that are empty when an indexing batch starts.
+# experimental_equality_only_facet_values = false
 # Experimental parallel cache freeze: before a merge, the entries that the indexing threads spilled
 # to disk are sorted and written on all the indexing threads, instead of on one.
 # experimental_parallel_cache_freeze = false
@@ -150,6 +157,11 @@ experimental_reduce_indexing_memory_usage = false
 # fills, so that a put landing in the leaf of the previous put skips the descent from the root.
 # Meant to be used with `experimental_ordered_index_writes`. See CHANGES.md.
 # experimental_writer_leaf_finger = false
+
+# Experimental (LIRA): compresses the stored documents of each index with a zstd dictionary trained
+# on its documents. The next batch on an index compresses or decompresses its documents to follow
+# this option. See CHANGES.md.
+# experimental_documents_compression = false
 
 # Experimental (LIRA): each indexing batch chooses its number of indexing threads from the search
 # load of the last 60 seconds, up to `max_indexing_threads` or all the cores. See CHANGES.md, entry 17.

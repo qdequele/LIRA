@@ -2244,10 +2244,10 @@ where
 
     Ok(index.iter_documents(rtxn, doc_ids)?.map(move |ret| {
         ret.map_err(ResponseError::from).and_then(|(key, obkv)| -> Result<_, ResponseError> {
-            let mut document = make_document(obkv, fields_ids_map, &attributes_to_retrieve)?;
+            let mut document = make_document(&obkv, fields_ids_map, &attributes_to_retrieve)?;
             let extra_document = extra_attributes_to_retrieve
                 .as_ref()
-                .map(|extra_attributes| make_document(obkv, fields_ids_map, extra_attributes))
+                .map(|extra_attributes| make_document(&obkv, fields_ids_map, extra_attributes))
                 .transpose()?;
             match retrieve_vectors {
                 RetrieveVectors::Hide => {

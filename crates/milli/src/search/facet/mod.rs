@@ -13,8 +13,80 @@ pub use self::filter::{
 pub use self::search::{FacetValueHit, SearchForFacetValues};
 use crate::codec::facet::{FacetGroupKeyCodec, OrderedF64Codec};
 use crate::codec::BytesRefCodec;
-use crate::{Index, Result};
+use crate::fields_ids_map::metadata::MetadataBuilder;
+use crate::update::new::document::DocumentFromDb;
+use crate::update::new::{extract_document_facets, truncate_str};
+use crate::{is_faceted_by, DocumentId, FieldsIdsMap, Index, PatternMatch, Result};
 
+/// The facet values of one field of one document, read from the document itself.
+///
+/// The fields faceted only for equality filters have no per-document facet values in an
+/// index in the equality-only mode (see `Index::equality_only_facet_values`).
+#[derive(Debug, Default)]
+pub(crate) struct DocumentFacetValues {
+    /// The normalized and truncated strings, as in the keys of `facet_id_string_docids`,
+    /// each with its original value.
+    pub strings: Vec<(String, String)>,
+    pub numbers: Vec<f64>,
+}
+
+/// Reads the facet values of the field `field_name` in the document `docid`, as the facet
+/// extractor finds them: the strings, booleans and numbers of the field, in nested objects
+/// and arrays too.
+pub(crate) fn facet_values_from_document(
+    index: &Index,
+    rtxn: &impl TxnRead,
+    fields_ids_map: &FieldsIdsMap,
+    field_name: &str,
+    docid: DocumentId,
+) -> Result<DocumentFacetValues> {
+    let mut values = DocumentFacetValues::default();
+    let doc_alloc = bumpalo::Bump::new();
+    let Some(document) = DocumentFromDb::new(docid, rtxn, index, fields_ids_map, &doc_alloc)?
+    else {
+        return Ok(values);
+    };
+
+    let metadata = MetadataBuilder::empty().metadata_for_field(field_name);
+    extract_document_facets(
+        document,
+        |name| {
+            if name == field_name {
+                PatternMatch::Match
+            } else if is_faceted_by(field_name, name) {
+                PatternMatch::Parent
+            } else {
+                PatternMatch::NoMatch
+            }
+        },
+        &mut |_name| Ok((0, metadata)),
+        &mut |_fid, _meta, _depth, value| {
+            match value {
+                serde_json::Value::Number(number) => {
+                    if let Some(number) = number.as_f64() {
+                        values.numbers.push(number);
+                    }
+                }
+                serde_json::Value::String(original) if !original.is_empty() => {
+                    let normalized = crate::normalize_facet(original);
+                    let key = truncate_str(&normalized).to_string();
+                    values.strings.push((key, original.clone()));
+                }
+                serde_json::Value::Bool(b) => {
+                    let b = if *b { "true" } else { "false" };
+                    values.strings.push((b.to_string(), b.to_string()));
+                }
+                _ => (),
+            }
+            Ok(())
+        },
+    )?;
+
+    Ok(values)
+}
+
+#[cfg(test)]
+mod equality_only_tests;
 mod facet_distribution;
 mod facet_distribution_iter;
 pub(crate) mod facet_range_search;

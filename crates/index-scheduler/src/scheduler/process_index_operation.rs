@@ -824,7 +824,12 @@ impl IndexScheduler {
                     index_wtxn,
                     index,
                     pool,
-                    self.batch_grenad_parameters(&indexer_config),
+                    // The rules are read without a buffer to decompress them into, and the
+                    // index of the rules is small: it is never compressed.
+                    milli::update::GrenadParameters {
+                        documents_compression: false,
+                        ..self.batch_grenad_parameters(&indexer_config)
+                    },
                     &db_fields_ids_map,
                     new_fields_ids_map,
                     primary_key,

@@ -307,7 +307,7 @@ impl IndexScheduler {
                     let document = ctx.index.document(&index_rtxn, docid).map_err(err)?;
 
                     let mut document =
-                        obkv_to_json(&all_fields, &fields_ids_map, document).map_err(err)?;
+                        obkv_to_json(&all_fields, &fields_ids_map, &document).map_err(err)?;
 
                     // TODO definitely factorize this code
                     'inject_vectors: {

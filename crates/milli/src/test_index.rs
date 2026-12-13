@@ -969,8 +969,8 @@ fn bug_3021_second() {
         "###);
 
     let rtxn = index.read_txn().unwrap();
-    let (_docid, obkv) = index.documents(&rtxn, [0]).unwrap()[0];
-    let json = obkv_to_json(&[0, 1, 2], &index.fields_ids_map(&rtxn).unwrap(), obkv).unwrap();
+    let (_docid, obkv) = index.documents(&rtxn, [0]).unwrap().remove(0);
+    let json = obkv_to_json(&[0, 1, 2], &index.fields_ids_map(&rtxn).unwrap(), &obkv).unwrap();
     insta::assert_debug_snapshot!(json, @r###"
         {
             "primary_key": Number(30),
@@ -978,8 +978,8 @@ fn bug_3021_second() {
         "###);
 
     // Furthermore, when we retrieve document 34, it is not the result of merging 35 with 34
-    let (_docid, obkv) = index.documents(&rtxn, [2]).unwrap()[0];
-    let json = obkv_to_json(&[0, 1, 2], &index.fields_ids_map(&rtxn).unwrap(), obkv).unwrap();
+    let (_docid, obkv) = index.documents(&rtxn, [2]).unwrap().remove(0);
+    let json = obkv_to_json(&[0, 1, 2], &index.fields_ids_map(&rtxn).unwrap(), &obkv).unwrap();
     insta::assert_debug_snapshot!(json, @r###"
         {
             "primary_key": Number(34),
@@ -1191,7 +1191,7 @@ fn bug_3021_fourth() {
     let docs = index.documents(&rtxn, documents_ids).unwrap();
     let mut all_ids = HashSet::new();
     for (_docid, obkv) in docs {
-        let id = obkv.get(primary_key_id).unwrap();
+        let id = obkv.get(primary_key_id).unwrap().to_vec();
         assert!(all_ids.insert(id));
     }
 }

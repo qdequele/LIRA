@@ -445,7 +445,7 @@ pub fn snap_documents(index: &Index) -> String {
     let display = fields_ids_map.ids().collect::<Vec<_>>();
 
     for document in index.all_documents(&rtxn).unwrap() {
-        let doc = obkv_to_json(&display, &fields_ids_map, document.unwrap().1).unwrap();
+        let doc = obkv_to_json(&display, &fields_ids_map, &document.unwrap().1).unwrap();
         snap.push_str(&serde_json::to_string(&doc).unwrap());
         snap.push('\n');
     }

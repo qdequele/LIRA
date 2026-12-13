@@ -284,6 +284,22 @@ impl Metadata {
             || self.is_asc_desc() == PatternMatch::Match
             || features.is_filterable_comparison()
     }
+
+    /// Whether the field needs its per-document facet values (`field_id_docid_facet_f64s`
+    /// and `field_id_docid_facet_strings`) when the index is in the equality-only mode.
+    ///
+    /// The equality filters (`=`, `!=`, `IN`, `NOT`), `EXISTS`, `IS NULL` and `IS EMPTY`
+    /// only read the facet bitmaps. The values are kept for the fields that can be sorted,
+    /// compared, used as the distinct attribute, searched with the facet search, or that are
+    /// geo fields.
+    pub fn require_facet_docid_values(&self, rules: &[FilterableAttributesRule]) -> bool {
+        let features = self.filterable_attributes_features(rules);
+
+        self.require_facet_level_database(rules)
+            || self.is_distinct() == PatternMatch::Match
+            || self.is_geo() == PatternMatch::Match
+            || features.is_facet_searchable()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

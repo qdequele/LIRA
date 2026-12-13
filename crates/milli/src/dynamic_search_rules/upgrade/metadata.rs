@@ -89,7 +89,11 @@ pub fn create_metadata(
         wtxn,
         index,
         indexer_config.thread_pool(),
-        indexer_config.grenad_parameters(),
+        // The index of the rules is never compressed (see `DocumentFromDb::new_uncompressed`).
+        crate::update::GrenadParameters {
+            documents_compression: false,
+            ..indexer_config.grenad_parameters()
+        },
         db_fields_ids_map,
         new_fields_ids_map,
         None,
@@ -144,6 +148,7 @@ impl DocumentUpdater for MetadataUpdater {
             METADATA_UID,
             update,
             false,
+            &context.doc_alloc,
         ))))
     }
 }

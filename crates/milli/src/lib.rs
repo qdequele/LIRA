@@ -8,6 +8,7 @@ static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
 
 #[macro_use]
 pub mod documents;
+pub mod documents_compression;
 
 mod asc_desc;
 mod attribute_patterns;
