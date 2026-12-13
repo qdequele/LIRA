@@ -183,8 +183,14 @@ where
 
         let mut vector_stores = vector_stores?;
 
-        let congestion =
-            write_to_db(writer_receiver, finished_extraction, index, wtxn, &vector_stores)?;
+        let congestion = write_to_db(
+            writer_receiver,
+            finished_extraction,
+            index,
+            wtxn,
+            &vector_stores,
+            grenad_parameters.writer_leaf_finger,
+        )?;
 
         indexing_context.progress.update_progress(IndexingStep::WaitingForExtractors);
 
@@ -382,8 +388,14 @@ where
             index_embedder_category_ids,
         )?;
 
-        let congestion =
-            write_to_db(writer_receiver, finished_extraction, index, wtxn, &vector_stores)?;
+        let congestion = write_to_db(
+            writer_receiver,
+            finished_extraction,
+            index,
+            wtxn,
+            &vector_stores,
+            grenad_parameters.writer_leaf_finger,
+        )?;
 
         indexing_context.progress.update_progress(IndexingStep::WaitingForExtractors);
 

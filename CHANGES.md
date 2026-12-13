@@ -892,7 +892,7 @@ Status: merged on 2026-12-10 ([#52](https://github.com/qdequele/LIRA/pull/52)). 
 - With the option on, the merge of the word and facet caches sends each database its keys in ascending order. Before, each bucket of a merge was sent as the spilled entries first, then the leftovers of every in-memory map, each sorted on its own, and the buckets were interleaved as their threads went. The database writer saw many short sorted runs mixed together.
 - Each bucket now comes out of `merge_caches_sorted` as one sorted stream. The spilled entries and the keys of the in-memory maps share one heap. The keys of the maps are sorted range by range, about 131,072 keys at a time, so that the sorted vectors stay small.
 - The buckets are still merged in parallel, one thread each. They write their entries into bounded queues of 256 KiB chunks, and the calling thread interleaves the queues by key before it sends the entries to the writer. The buckets hold disjoint keys, so the result is one ascending stream per database.
-- The word and facet databases turn on ZeroDB's sequential writes (`Env::set_sequential_writes`, ZeroDB ADR-0015) right before the merge writes them. A put whose key sorts after the last key of the tree skips the descent from the root. The setting is not stored in the file. A write transaction reads it the first time it writes to a database, so it applies to the current batch. With the option off it is never turned on.
+- Until entry 19, the word and facet databases turned on ZeroDB's sequential writes (`Env::set_sequential_writes`, ZeroDB ADR-0015) right before the merge wrote them, so that a put whose key sorts after the last key of the tree skipped the descent from the root. Since entry 19 this option only orders the keys; ZeroDB's finger is the separate option `--experimental-writer-leaf-finger`, so that each can be measured alone.
 - A merged entry whose key is longer than 65,535 bytes, or whose value is longer than 4 GiB, is refused with an internal error, because the chunk header stores the lengths on two and four bytes.
 - The thread that interleaves the queues sends the entries to the writer in batched frames ([#56](https://github.com/qdequele/LIRA/pull/56)). A new frame kind, `EntryHeader::DbOperations`, holds many operations, each with its database, its key, and its value or a deletion. `DbOperationsBatch` fills a frame of up to 64 KiB (less if the BBQueue max grant is smaller) and sends it with one grant and one commit, where each entry used to take its own. An entry too large for a batch, or with a key the database refuses, goes through the single-entry path after the pending batch, so the order is kept. The writer applies each operation with the same put, delete and error handling. With the option off, nothing of this is used.
 - Files changed: `crates/milli/src/update/new/extract/cache.rs`, `crates/milli/src/update/new/merger.rs`, `crates/milli/src/update/new/channel.rs`, `crates/milli/src/update/new/indexer/write.rs` (batched frames), `crates/milli/src/index.rs`, `crates/milli/src/update/indexer_config.rs`, and the option in `crates/meilisearch/src/option.rs`, `lib.rs` and the analytics. Meilisearch v1.60.0 sends the keys in the old order and has no sequential writes (LMDB has none).
@@ -1066,7 +1066,7 @@ The rows without searches and the burst were measured with the first rule; with 
 
 ## 18. Word caches keyed on word numbers, behind `--experimental-numeric-cache-keys`
 
-Status: not merged yet (branch `qdequele/numeric-cache-keys-06d936`). Off by default.
+Status: merged on 2026-12-13 ([#57](https://github.com/qdequele/LIRA/pull/57)). Off by default.
 
 ### What
 
@@ -1108,3 +1108,44 @@ Not measured yet on a server (AWS `c8gd.8xlarge`, 16 indexing threads, hackernew
 - The word numbers are per thread and live for the whole extraction, so a thread's word table grows with the distinct words it sees. It sits in the same allocator as the caches and counts toward their memory limit, but a spill does not free it: on a corpus with many distinct words, the caches spill earlier than on the old path.
 - A spill renders the key of every new entry once, which costs the time the old path spent on building the key.
 - Document updates and deletions were tested for equality only; their speed was not measured.
+
+## 19. ZeroDB's leaf finger for the database writer, behind `--experimental-writer-leaf-finger`
+
+Status: not merged yet (branch `qdequele/zerodb-leaf-finger-e24822`). Off by default.
+
+### What
+
+- LIRA pins ZeroDB at `3e1a34b`, the merge of ZeroDB [#203](https://github.com/qdequele/ZeroDB/pull/203) on `main`. It holds `zerodb-typed` and ADR-0053's leaf finger ([#202](https://github.com/qdequele/ZeroDB/pull/202)) with its back-off when puts arrive in no order (#203). The previous pin, `8372b98`, is its ancestor. Outside the finger, the engine changes it brings are page tracing behind `--cfg zerodb_page_trace`, which LIRA does not set.
+- With the finger on, a ZeroDB write transaction keeps the path to the leaf of the last put of each database. A put whose key falls in that leaf, checked against the separators on the path, goes there without descending from the root. The finger served only the rightmost leaf before ADR-0053; it now serves any leaf, so keys that land inside the tree, as in an update, can skip the descent too.
+- Behind an experimental launch option, off by default: `--experimental-writer-leaf-finger` (environment variable `MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER`, configuration key `experimental_writer_leaf_finger`). It goes through `IndexerOpts`, `StaticIndexerConfig` and `GrenadParameters` to `write_to_db`. It is meant to be used with `--experimental-ordered-index-writes` (entry 15), which sends the keys in order.
+- When the writer starts, it turns ZeroDB's sequential writes (`Env::set_sequential_writes`) on for the 18 databases it fills (`Index::set_writer_sequential_writes`), and back off when it returns, on error too. A write transaction reads the setting of a database the first time it touches it, so the finger applies to the databases that the batch's transaction touches from the writer on, until the transaction ends, and to no later transaction. The setting is not stored in the file.
+- Ordered index writes no longer turn sequential writes on (entry 15 did, for 11 word and facet databases). On this pin that setting is the any-leaf finger, so leaving it in entry 15's option would have made the two impossible to measure apart.
+- Files changed: `Cargo.toml`, `Cargo.lock`, `crates/milli/src/index.rs`, `crates/milli/src/update/new/indexer/write.rs` and `mod.rs`, `crates/milli/src/update/new/merger.rs` (two calls removed), `crates/milli/src/update/indexer_config.rs`, `crates/milli/src/update/helpers/grenad_helpers.rs`, and the option in `crates/meilisearch/src/option.rs`, the analytics, the test server and `config.toml`.
+
+### Why
+
+A 2026-12-11 profile of a 1M-document hackernews import on an AWS `c8gd.8xlarge` found the single database writer thread to be the limit, on one core, with about 30% of its time spent descending the B+tree from the root on each put (`search_path_into`, `leaf_lookup`). Entry 15's Limits records that a prototype of the any-leaf finger lowered "waiting for database writes" in the update case. ZeroDB has since accepted ADR-0053 and merged it.
+
+### Result
+
+Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores), local and indicative only: other sessions were building and testing on the machine (load average 6 to 13). One release binary of commit `a2d66d4` (this change, before main's entry 18 was merged in), run with the finger off and on, alternated, the order swapped each round, four rounds. TREC-COVID from IRBench (171,331 documents), default settings, one request per file. "Full" imports the whole file into an empty index; "update" adds the even lines to an index of the odd lines and records the second batch. Times are the batch duration and its "waiting for database writes" step from `/batches`. "Ordered" is `--experimental-ordered-index-writes` alone; "all" adds `--experimental-word-pair-ids` and `--experimental-parallel-cache-freeze`. Each cell gives the runs and their median.
+
+| Case | Batch, finger off | Batch, finger on | Waiting for database writes, off | On |
+|---|---|---|---|---|
+| Ordered, full | 15.95, 17.93, 18.06, 18.39 s (18.00 s) | 16.69, 17.00, 17.76, 18.14 s (17.38 s) | 0.00, 0.95, 1.14, 1.41 s (1.05 s) | 0.00, 0.00, 0.12, 0.14 s (0.06 s) |
+| Ordered, update | 10.91, 12.25, 13.50, 15.21 s (12.88 s) | 9.72, 11.72, 12.83, 13.68 s (12.27 s) | 1.35, 1.71, 1.73, 2.05 s (1.72 s) | 1.04, 1.17, 1.24, 1.28 s (1.21 s) |
+| All, full | 13.13, 14.30, 16.72, 17.89 s (15.51 s) | 10.66, 13.20, 14.22, 17.07 s (13.71 s) | 0.00, 1.31, 1.47, 1.54 s (1.39 s) | 0.00, 0.00, 0.00, 0.18 s (0.00 s) |
+| All, update | 8.63, 10.54, 11.17, 11.20 s (10.85 s) | 9.07, 9.34, 10.78, 12.25 s (10.06 s) | 0.82, 1.66, 1.78, 1.94 s (1.72 s) | 1.09, 1.29, 1.43, 2.88 s (1.36 s) |
+
+- The wait for the writer drops in every case: to about zero for the full imports, by 0.4 to 0.5 s (median) for the updates. The batch medians are 0.6 to 1.8 s lower with the finger, but the runs overlap: on this loaded machine the batch times are not conclusive.
+- The first "ordered, full, off" run failed on a client timeout before the import started (cause not looked for); it was run again after the four rounds, followed by one more "on" run, 13.67 s with no wait, not in the table.
+- Peak memory footprint (`/usr/bin/time -l`, whole server): 3,232–3,251 MB for every full import and 2,920–2,978 MB for every update, finger off or on.
+- Every import holds 171,331 documents. A new test (`writer_leaf_finger_stores_the_same_entries`) indexes the same documents, then an update of half of them, with the finger off and on, with ordered writes on and off, on four threads, and finds every entry of the 21 databases that the writer and the post-processing fill identical. The main database's timestamps and documents stats are left out: the stats are computed from the page count of the documents tree, which already varies from run to run with the finger off, because the extraction threads send the documents in a varying order.
+- milli and index-scheduler tests, the integration `documents::` and `search::` tests, fmt and clippy on both editions pass.
+
+### Limits
+
+- Measured on one loaded laptop only. Not measured yet: the server (`c8gd.8xlarge`) and hackernews, where the writer was found to be the limit.
+- With ordered writes alone, entry 15's measurements had the rightmost-leaf finger on; they now have no finger. The two pins were not compared on the same machine and load.
+- The finger also covers the databases whose keys ordered writes do not sort (documents, external document ids, the per-document facet values). Where their puts arrive in no order, ZeroDB's back-off bounds its cost; this was not measured apart.
+- A database that the batch's transaction touched before the writer started keeps the finger off for that batch.

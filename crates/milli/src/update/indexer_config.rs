@@ -28,6 +28,7 @@ pub struct StaticIndexerConfig {
     pub numeric_cache_keys: bool,
     pub parallel_cache_freeze: bool,
     pub ordered_index_writes: bool,
+    pub writer_leaf_finger: bool,
     pub s3_snapshot_options: Option<S3SnapshotOptions>,
     pub embedder_failure_modes: EmbedderFailureModes,
     /// `Some` when each batch chooses its number of indexing threads from the search load
@@ -46,6 +47,7 @@ impl StaticIndexerConfig {
             numeric_cache_keys: self.numeric_cache_keys,
             parallel_cache_freeze: self.parallel_cache_freeze,
             ordered_index_writes: self.ordered_index_writes,
+            writer_leaf_finger: self.writer_leaf_finger,
         }
     }
 }
@@ -217,6 +219,7 @@ impl Default for StaticIndexerConfig {
             numeric_cache_keys: false,
             parallel_cache_freeze: false,
             ordered_index_writes: false,
+            writer_leaf_finger: false,
             s3_snapshot_options: None,
             embedder_failure_modes: EmbedderFailureModes::default(),
             adaptive_indexing_threads: None,

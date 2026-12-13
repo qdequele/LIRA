@@ -554,6 +554,7 @@ pub fn default_settings(dir: impl AsRef<Path>) -> Opt {
             experimental_numeric_cache_keys: false,
             experimental_parallel_cache_freeze: false,
             experimental_ordered_index_writes: false,
+            experimental_writer_leaf_finger: false,
             experimental_adaptive_indexing_threads: false,
         },
         experimental_enable_metrics: false,

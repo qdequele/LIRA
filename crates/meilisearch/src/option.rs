@@ -70,6 +70,7 @@ const MEILI_EXPERIMENTAL_WORD_PAIR_IDS: &str = "MEILI_EXPERIMENTAL_WORD_PAIR_IDS
 const MEILI_EXPERIMENTAL_NUMERIC_CACHE_KEYS: &str = "MEILI_EXPERIMENTAL_NUMERIC_CACHE_KEYS";
 const MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE: &str = "MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE";
 const MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES: &str = "MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES";
+const MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER: &str = "MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER";
 const MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS: &str =
     "MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS";
 const MEILI_EXPERIMENTAL_REDUCE_INDEXING_MEMORY_USAGE: &str =
@@ -908,12 +909,19 @@ pub struct IndexerOpts {
     pub experimental_parallel_cache_freeze: bool,
 
     /// Experimental: sends the word and facet postings to the database in ascending key
-    /// order and turns on ZeroDB's sequential writes for these databases, so that most
-    /// puts skip the descent from the root. Off by default, to compare it with the
-    /// previous merge on the same binary.
+    /// order. Off by default, to compare it with the previous merge on the same binary.
     #[clap(long, env = MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES)]
     #[serde(default)]
     pub experimental_ordered_index_writes: bool,
+
+    /// Experimental: turns on ZeroDB's leaf finger for the databases that the indexing
+    /// writer fills, during the write transaction of the batch. A put whose key falls in
+    /// the leaf of the previous put then skips the descent from the root. Meant to be used
+    /// with `--experimental-ordered-index-writes`, which sends the keys in order. Off by
+    /// default, to compare it with the descent on the same binary.
+    #[clap(long, env = MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER)]
+    #[serde(default)]
+    pub experimental_writer_leaf_finger: bool,
 
     /// Experimental: each indexing batch chooses its number of indexing threads from the
     /// search load of the last 60 seconds. With no search, a batch uses every core, or
@@ -937,6 +945,7 @@ impl IndexerOpts {
             experimental_numeric_cache_keys,
             experimental_parallel_cache_freeze,
             experimental_ordered_index_writes,
+            experimental_writer_leaf_finger,
             experimental_adaptive_indexing_threads,
         } = self;
         if let Some(max_indexing_memory) = max_indexing_memory.0 {
@@ -976,6 +985,10 @@ impl IndexerOpts {
             experimental_ordered_index_writes.to_string(),
         );
         export_to_env_if_not_present(
+            MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER,
+            experimental_writer_leaf_finger.to_string(),
+        );
+        export_to_env_if_not_present(
             MEILI_EXPERIMENTAL_ADAPTIVE_INDEXING_THREADS,
             experimental_adaptive_indexing_threads.to_string(),
         );
@@ -995,6 +1008,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             experimental_numeric_cache_keys,
             experimental_parallel_cache_freeze,
             experimental_ordered_index_writes,
+            experimental_writer_leaf_finger,
             experimental_adaptive_indexing_threads,
         } = other;
 
@@ -1017,6 +1031,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             numeric_cache_keys: *experimental_numeric_cache_keys,
             parallel_cache_freeze: *experimental_parallel_cache_freeze,
             ordered_index_writes: *experimental_ordered_index_writes,
+            writer_leaf_finger: *experimental_writer_leaf_finger,
             chunk_compression_type: Default::default(),
             chunk_compression_level: Default::default(),
             documents_chunk_size: Default::default(),

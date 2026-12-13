@@ -506,33 +506,45 @@ impl Index {
         Ok(this)
     }
 
-    /// Turns ZeroDB's sequential-writes fast path on for the databases that the
-    /// indexer writes in ascending key order (see `merge_buckets_in_key_order`).
+    /// Turns ZeroDB's leaf finger on (`true`) or back to the environment's default, off
+    /// (`false`), for the databases that the indexing writer fills
+    /// (`--experimental-writer-leaf-finger`).
     ///
-    /// A put of a key greater than every key of the database then goes straight to the
-    /// rightmost leaf instead of descending from the root. The setting changes speed only,
+    /// With the finger on, a write transaction keeps the path to the leaf of the last put of
+    /// each of these databases, and a put whose key falls in that leaf goes there without
+    /// descending from the root. Keys sent in ascending order
+    /// (`--experimental-ordered-index-writes`) land in the same leaf until they pass its last
+    /// key. ZeroDB backs off when the puts arrive in no order. The setting changes speed only,
     /// not the content, and is not stored in the file.
     ///
-    /// The indexer calls it before it merges, when ordered index writes are on. A write
-    /// transaction reads the setting of a database the first time it writes to it, so the
-    /// call applies to the current transaction for every database it has not written yet,
-    /// and to every later transaction. It is idempotent.
-    pub(crate) fn enable_sequential_writes(&self) {
+    /// A write transaction reads the setting of a database the first time it touches it and
+    /// keeps it until it ends. The writer turns it on before it starts and off when it is
+    /// done, so it applies to the databases that the writer's transaction touches first, and
+    /// to no later transaction.
+    pub(crate) fn set_writer_sequential_writes(&self, on: bool) {
         let databases = [
+            self.main.as_native(),
+            self.documents.as_native(),
+            self.external_documents_ids.as_native(),
             self.word_docids.as_native(),
             self.exact_word_docids.as_native(),
             self.word_pair_proximity_docids.as_native(),
             self.word_position_docids.as_native(),
             self.word_fid_docids.as_native(),
             self.field_id_word_count_docids.as_native(),
+            self.docid_word_positions.as_native(),
             self.facet_id_f64_docids.as_native(),
             self.facet_id_string_docids.as_native(),
             self.facet_id_exists_docids.as_native(),
             self.facet_id_is_null_docids.as_native(),
             self.facet_id_is_empty_docids.as_native(),
+            self.field_id_docid_facet_f64s.as_native(),
+            self.field_id_docid_facet_strings.as_native(),
+            self.embedder_category_id.as_native(),
         ];
+        let setting = on.then_some(true);
         for database in databases {
-            self.env.set_sequential_writes(&database, Some(true));
+            self.env.set_sequential_writes(&database, setting);
         }
     }
 
