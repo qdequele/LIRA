@@ -12,7 +12,7 @@ use meilisearch_types::milli::{FilterableAttributesRule, ForeignKey};
 use meilisearch_types::settings::{
     ChatSettings, FacetingSettings, PaginationSettings, PrefixSearchSettings,
     ProximityPrecisionView, RankingRuleView, SettingEmbeddingSettings, StemmingSettings,
-    TypoSettings, WordAttributeIndexView, WordPositionSettings,
+    TypoSettings, WordAttributeIndexView, WordPositionIndexView, WordPositionSettings,
 };
 use serde::Serialize;
 
@@ -147,6 +147,7 @@ impl Aggregate for SettingsAnalytics {
             },
             word_position: WordPositionAnalytics {
                 enabled: new.word_position.enabled.or(self.word_position.enabled),
+                index: new.word_position.index.or(self.word_position.index),
             },
             faceting: FacetingAnalytics {
                 max_values_per_facet: new
@@ -517,11 +518,15 @@ impl TypoToleranceAnalytics {
 #[derive(Serialize, Default)]
 pub struct WordPositionAnalytics {
     pub enabled: Option<bool>,
+    pub index: Option<WordPositionIndexView>,
 }
 
 impl WordPositionAnalytics {
     pub fn new(setting: Option<&WordPositionSettings>) -> Self {
-        Self { enabled: setting.as_ref().map(|s| !matches!(s.enabled, Setting::Set(false))) }
+        Self {
+            enabled: setting.as_ref().map(|s| !matches!(s.enabled, Setting::Set(false))),
+            index: setting.and_then(|s| s.index.set()),
+        }
     }
     pub fn into_settings(self) -> SettingsAnalytics {
         SettingsAnalytics { word_position: self, ..Default::default() }

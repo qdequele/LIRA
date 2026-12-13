@@ -602,7 +602,7 @@ fn get_ranking_rules_for_query_graph_search<'ctx>(
         words = true;
     }
 
-    let WordPosition { enabled: enabled_word_position } = ctx.index.word_position(ctx.txn)?;
+    let WordPosition { enabled: enabled_word_position, .. } = ctx.index.word_position(ctx.txn)?;
     // Without proximity precision the index stores nothing to rank by proximity.
     let no_proximity = ctx.index.proximity_precision(ctx.txn)?.unwrap_or_default()
         == crate::proximity::ProximityPrecision::None;

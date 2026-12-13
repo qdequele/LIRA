@@ -19,6 +19,7 @@ pub mod typo;
 pub mod typo_proximity;
 pub mod word_attribute_index;
 pub mod word_position;
+pub mod word_position_index;
 pub mod words_tms;
 
 fn collect_field_values(

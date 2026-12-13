@@ -804,6 +804,7 @@ InvalidSettingsWordPosition                    , InvalidRequest       , BAD_REQU
 r#"This error occurs if:
 
 - The [`enabled`](/reference/api/settings/get-wordposition) field is invalid. It should either be a boolean or set to `null`
+- The `index` field is invalid. It should be `always`, `whenNeeded` or `null`
 "# ;
 
 InvalidSettingsWordAttributeIndex              , InvalidRequest       , BAD_REQUEST,

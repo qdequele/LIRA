@@ -1346,3 +1346,48 @@ Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores), local and indicat
 - With `whenNeeded`, `attributesToSearchOn` is refused unless it lists all the searchable attributes. A dashboard that restricts searches to one attribute needs `always`.
 - `field-id-word-count-docids` (0.8 MB here), read only by the `exactness` rule, is still built.
 - Updates, deletions and dumps of these indexes are covered by tests, not measured. One dataset, one machine, and the machine was not idle. Search latency is sequential, not a load test.
+
+## 23. `wordPosition.index: whenNeeded`: word positions only for the rules that read them
+
+Status: open ([#63](https://github.com/qdequele/LIRA/pull/63)). Opt-in: the default stays `always`.
+
+### What
+
+- **A field `index` in the `wordPosition` setting: `{"enabled": true, "index": "always" | "whenNeeded"}`.** With `whenNeeded`, the index builds `word_position_docids` and `word_prefix_position_docids` only when its ranking rules contain `attribute`, `wordPosition` or `exactness` (`crates/milli/src/word_position_enabled.rs`). These are the only readers of the two databases: the position ranking rule (`search/new/ranking_rule_graph/position`, through `db_cache.rs` and `resolve_query_graph.rs`), which `attribute` and `wordPosition` add, and the exact attribute rule (`search/new/exact_attribute.rs`), which `exactness` adds. `attributeRank`, `attributesToSearchOn`, `stemming.disableOnAttributes`, filters, facets and highlighting do not read them. `enabled: false` still builds nothing, whatever the mode.
+  - Searches give the same results with and without the mode: without these rules no search reads the databases, and with them the databases are built.
+  - A settings change that makes them needed (a rule added, `enabled` set back to `true`, the mode set to `always`) builds them from the documents, then the prefix database from the prefix FST. One that makes them unneeded clears both, without reading the documents.
+  - **A field of `wordPosition` rather than a new value of `wordAttributeIndex`.** One setting per optimization, so that each is measured alone; `wordAttributeIndex: whenNeeded` keeps the meaning measured in entry 22. A field rather than a new top-level setting, because `wordPosition` already governs exactly these two databases: the field reuses its route (`PATCH /indexes/{index_uid}/settings/word-position`) and its error code (`invalid_settings_word_position`).
+  - Stored in the `wordPosition` value of the main database, without the field when it is `always`, and read as `always` when the field is absent: no migration. `GET /settings` shows `index` only when it is `whenNeeded`, so the settings of an index that does not use it read as in Meilisearch.
+- **Fix: the word prefixes are rebuilt when the positions are.** On a settings change the indexer does not record which words each database changed, and the prefix pass saw no change: setting `wordPosition.enabled` back to `true` built `word_position_docids` again but left `word_prefix_position_docids` empty. The prefix database is now computed from the prefix FST whenever the positions are built by a settings change, as #62 does for the words by attribute.
+- Files changed: `crates/milli/src/word_position_enabled.rs`, `update/settings.rs`, the word extractors in `update/new/extract/searchable/`, `update/new/indexer/mod.rs` and `post_processing/mod.rs`; `meilisearch-types` (settings, error message) and the analytics in `meilisearch`.
+
+### Why
+
+`word_position_docids` and `word_prefix_position_docids` are built whenever `wordPosition.enabled` is `true`, its default, even when no ranking rule reads them. On TREC-COVID with the default settings they weigh 115 MB and 84 MB of a 1,555 MB index (measured on 2026-12-13 with `zerodb-tools stat`). An index ranked by `["words", "typo", "proximity", "sort"]`, or by `attributeRank` without `wordPosition`, pays for them without using them.
+
+### Result
+
+Measured on 2026-12-14 on a MacBook (Apple silicon, 12 cores), local and indicative only: other sessions were building and testing on the machine (load average 10 to 32 during the runs). One release binary of this branch. TREC-COVID from IRBench (171,331 documents), sent in one request to an empty index after its settings; one index per database and per run; five alternated rounds. Indexing time is the duration of the document task. Database sizes are pages times 4 KiB from `zerodb-tools stat`. "Without positions" is `rankingRules: ["words", "typo", "proximity", "sort"]`; every other setting is the default.
+
+| | Default rules, `always` | Default rules, `whenNeeded` | Without positions, `always` | Without positions, `whenNeeded` |
+|---|---|---|---|---|
+| Indexing, five runs (median) | 19.16, 20.10, 21.81, 25.03, 34.55 s (21.81 s) | 15.82, 17.01, 19.22, 19.26, 40.62 s (19.22 s) | 16.71, 16.78, 17.40, 18.28, 20.81 s (17.40 s) | 14.57, 15.89, 16.11, 17.76, 18.04 s (16.11 s) |
+| Index file, median | 1,558.9 MB | 1,558.4 MB | 1,560.7 MB | 1,365.5 MB |
+| Everything but `documents`, median | 1,201.9 MB | 1,201.2 MB | 1,202.2 MB | 1,003.9 MB |
+| `word-position-docids` | 114.0 to 114.7 MB | 114.2 to 114.6 MB | 114.2 to 114.4 MB | none |
+| `word-prefix-position-docids` | 83.6 to 83.8 MB | 83.6 to 83.8 MB | 83.6 to 83.8 MB | none |
+| Search, mean (p95) | 1.55 ms (3.31 ms) | 2.04 ms (4.68 ms) | 1.23 ms (2.20 ms) | 0.97 ms (1.69 ms) |
+| nDCG@10 (100 queries) | 0.3166 | 0.3166 | 0.2845 | 0.2845 |
+
+- **With ranking rules that do not read the positions, the index is 195 MB smaller** (1,560.7 → 1,365.5 MB at the median, −12.5%; everything but the documents 1,202.2 → 1,003.9 MB, −16.5%). Both databases are absent in all five runs.
+- **With the default ranking rules nothing changes**: `wordPosition` and `exactness` read the positions, and both modes build the same databases.
+- **Indexing time: no conclusion.** Without the positions the median is 17.40 → 16.11 s, faster in four of the five paired rounds; but the two default variants, which do the same work, differ by 12% at the median (21.81 and 19.22 s) and by up to 25 s within a variant. The gain is smaller than the noise of this machine during the runs.
+- **Same results:** for each pair, the first 100 hits and their ranking scores of the 200 responses (100 queries, `matchingStrategy` `last` and `all`) are identical: 200 of 200. Search latency, 100 queries with 10 hits and only `id` retrieved, measured by the client over local HTTP, one warm-up pass then five passes: no search reads these databases when they are skipped, so no change is expected; the differences in the table are noise (the two default variants serve the same index and differ by 31%).
+- **Adding the rules back** (the default ranking rules on the index without positions in `whenNeeded`) builds the two databases in 8.00, 5.48 and 5.60 s (three copies of the same index), with the entries of the `always` index: 1,011,530 positions and 40,627 prefix positions. Removing them again clears both in 0.026 to 0.028 s. With `always`, these rule changes build nothing: the databases are already there.
+- Tests: milli `search::new::tests::word_position_index` (which rules build the databases, `enabled: false`, same results through additions, updates and deletions, settings changes that build and clear them compared entry by entry with an index that always builds them, word prefixes included, `enabled` set back to `true` in both modes, and the stored value). The prefix fix is checked by the last two: with the prefix rebuild removed, both fail with an empty `word_prefix_position_docids`. An HTTP integration test covers the settings, the route, the error and the searches.
+
+### Limits
+
+- The gain is only for indexes whose ranking rules contain none of `attribute`, `wordPosition` and `exactness`. Meilisearch's default rules contain two of them.
+- Adding one of these rules back to an index of this kind rebuilds the positions from the documents: a few seconds on TREC-COVID, where `always` costs nothing.
+- Indexing time and search latency were not measured on an idle machine. One dataset, one machine. Updates, deletions and dumps of these indexes are covered by tests, not measured.
