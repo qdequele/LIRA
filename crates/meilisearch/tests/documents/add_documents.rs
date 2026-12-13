@@ -3038,3 +3038,86 @@ async fn add_documents_with_adaptive_indexing_threads() {
     ]
     "###);
 }
+
+/// With `--experimental-numeric-cache-keys`, documents can be added, updated and deleted,
+/// and searched by word, by exact attribute and by phrase.
+#[actix_rt::test]
+async fn add_documents_with_numeric_cache_keys() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut options = crate::common::server::default_settings(temp.path());
+    options.indexer_options.experimental_numeric_cache_keys = true;
+    let server = Server::new_with_options(options).await.unwrap();
+    let index = server.index("test");
+
+    let (task, code) = index
+        .update_settings(json!({ "typoTolerance": { "disableOnAttributes": ["title"] } }))
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(task.uid()).await.succeeded();
+
+    let (task, code) = index
+        .add_documents(
+            json!([
+                { "id": 1, "title": "Bouvier Bernois", "content": "a large dog from the Swiss Alps" },
+                { "id": 2, "title": "Berger Australien", "content": "a herding dog, not from Australia" },
+                { "id": 3, "title": "Bouvier des Flandres", "content": "a herding dog from Flanders" },
+            ]),
+            None,
+        )
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(task.uid()).await.succeeded();
+
+    let (response, code) =
+        index.search_post(json!({ "q": "\"herding dog\"", "attributesToRetrieve": ["id"] })).await;
+    snapshot!(code, @"200 OK");
+    snapshot!(json_string!(response["hits"]), @r###"
+    [
+      {
+        "id": 2
+      },
+      {
+        "id": 3
+      }
+    ]
+    "###);
+
+    // An update replaces the words of the document, a deletion removes them.
+    let (task, code) = index
+        .add_documents(
+            json!([{ "id": 2, "title": "Berger Blanc", "content": "a white dog" }]),
+            None,
+        )
+        .await;
+    snapshot!(code, @"202 Accepted");
+    server.wait_task(task.uid()).await.succeeded();
+    let (task, _) = index.delete_document(3).await;
+    server.wait_task(task.uid()).await.succeeded();
+
+    let (response, code) =
+        index.search_post(json!({ "q": "\"herding dog\"", "attributesToRetrieve": ["id"] })).await;
+    snapshot!(code, @"200 OK");
+    snapshot!(json_string!(response["hits"]), @"[]");
+
+    let (response, code) =
+        index.search_post(json!({ "q": "bouvier", "attributesToRetrieve": ["id"] })).await;
+    snapshot!(code, @"200 OK");
+    snapshot!(json_string!(response["hits"]), @r###"
+    [
+      {
+        "id": 1
+      }
+    ]
+    "###);
+
+    let (response, code) =
+        index.search_post(json!({ "q": "white", "attributesToRetrieve": ["id"] })).await;
+    snapshot!(code, @"200 OK");
+    snapshot!(json_string!(response["hits"]), @r###"
+    [
+      {
+        "id": 2
+      }
+    ]
+    "###);
+}

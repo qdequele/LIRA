@@ -25,6 +25,7 @@ pub struct StaticIndexerConfig {
     pub max_positions_per_attributes: Option<u32>,
     pub skip_index_budget: bool,
     pub word_pair_ids: bool,
+    pub numeric_cache_keys: bool,
     pub parallel_cache_freeze: bool,
     pub ordered_index_writes: bool,
     pub s3_snapshot_options: Option<S3SnapshotOptions>,
@@ -42,6 +43,7 @@ impl StaticIndexerConfig {
             max_memory: self.max_memory,
             max_nb_chunks: self.max_nb_chunks,
             word_pair_ids: self.word_pair_ids,
+            numeric_cache_keys: self.numeric_cache_keys,
             parallel_cache_freeze: self.parallel_cache_freeze,
             ordered_index_writes: self.ordered_index_writes,
         }
@@ -212,6 +214,7 @@ impl Default for StaticIndexerConfig {
             max_positions_per_attributes: None,
             skip_index_budget: false,
             word_pair_ids: false,
+            numeric_cache_keys: false,
             parallel_cache_freeze: false,
             ordered_index_writes: false,
             s3_snapshot_options: None,

@@ -2,6 +2,7 @@ mod cache;
 mod documents;
 mod faceted;
 mod geo;
+mod numeric_keys;
 mod searchable;
 mod vectors;
 

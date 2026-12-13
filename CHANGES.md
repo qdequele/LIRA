@@ -1063,3 +1063,48 @@ The rows without searches and the burst were measured with the first rule; with 
 - The window (60 s), the margin (two threads per search request and one for the database writer) and the floor (a quarter of `cap`) are fixed.
 - The pool built at startup stays alive with the option on, with its idle threads.
 - With `--experimental-max-concurrent-index-batches`, a batch that starts while another runs and chooses a different size gets its own pool: until the first batch ends, the two pools together can hold more threads than `cap`.
+
+## 18. Word caches keyed on word numbers, behind `--experimental-numeric-cache-keys`
+
+Status: not merged yet (branch `qdequele/numeric-cache-keys-06d936`). Off by default.
+
+### What
+
+- A document import gathers the docids of every word in per-thread caches (`BalancedCaches`), one hash map per bucket, before merging them across threads and writing them. The keys of these maps are byte strings: the word, the word followed by a field id or a position, or a proximity byte and two words.
+- With `--experimental-numeric-cache-keys` (or `MEILI_EXPERIMENTAL_NUMERIC_CACHE_KEYS`), each extraction thread gives a `u32` number to each distinct word it sees (`WordInterner`, in `extract/numeric_keys.rs`). The caches of the word, exact word, word field id, word position and word pair proximity databases are keyed on a fixed-size key of two numbers and a `u16` (`NumericKey`), hashed with FxHash.
+- The bytes of a key are rendered from the thread's words in two places only: when an entry spills to the grenad sorters, and when the caches of all threads are merged. The merge orders the keys of each range by their exact byte order without rendering them (`cmp_keys`). The bucket of a key is computed from the hashes of its words, so a key lands in the same bucket on every thread.
+- The word pairs use the thread's word numbers, so the option includes what `--experimental-word-pair-ids` does.
+- The settings path, the `fid_word_count` cache and the old path are unchanged. The option goes through `IndexerOpts`, `StaticIndexerConfig` and `GrenadParameters`. The database format does not change.
+
+### Why
+
+On the old path every token copies its word into the cache key buffer, hashes the whole string, and compares strings in the map. Word pairs build a key of two words for each pair in the window. A fixed-size key hashes and compares in a few instructions, and each thread stores the bytes of a word once.
+
+### Result
+
+Measured on 2026-12-13 on a MacBook (12 cores, 32 GiB) that was also running other sessions, with a load average of 5.1 to 10.6. This is local and indicative only. One release binary of the branch, the option off and on, alternated. TREC-COVID from IRBench (171,331 documents), one request, empty index, default settings, 6 indexing threads. Peak memory is the footprint that `/usr/bin/time -l` reports. Each cell gives the range and the median.
+
+| Baseline | Indexing memory | Runs | Option | Batch | Extracting words | Waiting for database writes | Peak footprint |
+|---|---|---|---|---|---|---|---|
+| Old path | Default | 4 | off | 14.28–14.59 s (14.48) | 6.29–6.67 s (6.51) | 3.09–3.13 s | 3,344–3,352 MB |
+| Old path | Default | 4 | on | 13.07–13.24 s (13.18) | 5.27–5.43 s (5.37) | 2.74–2.83 s | 3,402–3,430 MB |
+| Old path | `--max-indexing-memory 2GiB` (caches spill) | 3 | off | 15.11–15.33 s (15.31) | 6.32–6.58 s (6.44) | 2.80–3.01 s | 2,493–2,499 MB |
+| Old path | `--max-indexing-memory 2GiB` | 3 | on | 14.01–14.11 s (14.04) | 5.43–5.66 s (5.57) | 2.60–2.71 s | 2,522–2,527 MB |
+| `--experimental-word-pair-ids` | Default | 4 | off | 13.69–14.30 s (13.86) | 5.72–5.79 s (5.77) | 3.07–3.55 s | 3,341–3,349 MB |
+| `--experimental-word-pair-ids` | Default | 4 | on | 12.86–13.32 s (13.16) | 5.30–5.49 s (5.40) | 2.67–2.78 s | 3,408–3,418 MB |
+
+- Against the old path, "extracting words" is 14% to 18% shorter and the batch 8% to 9% shorter. Against `--experimental-word-pair-ids` alone, which this option includes, "extracting words" is 6% shorter and the batch 5% shorter. The ranges do not overlap in any of the three comparisons.
+- "Waiting for database writes" is 0.2 to 0.4 s shorter. "Merging word caches" (1.49 to 1.54 s at default memory) and "merging word proximity" (2.43 to 2.55 s) do not get shorter, though the merge now renders the keys.
+- The peak footprint is 23 to 86 MB higher with the option on: the word tables of each thread.
+- All 171,331 documents are indexed in every run. The answers to the 100 TREC-COVID queries (50 hits, ranking score) are identical in all 22 runs.
+- A unit test indexes, updates and deletes documents with the option off and on, with proximity by word and by attribute, and compares every database of the index entry by entry. A cache-level test compares the merged entries of numeric and byte caches with no spill, a full spill and a partial spill.
+
+Not measured yet on a server (AWS `c8gd.8xlarge`, 16 indexing threads, hackernews 1M).
+
+### Limits
+
+- The laptop measurement is one machine, Arm, 6 threads, with other work running on it.
+- Only document imports use the numeric keys. Settings changes keep the byte keys.
+- The word numbers are per thread and live for the whole extraction, so a thread's word table grows with the distinct words it sees. It sits in the same allocator as the caches and counts toward their memory limit, but a spill does not free it: on a corpus with many distinct words, the caches spill earlier than on the old path.
+- A spill renders the key of every new entry once, which costs the time the old path spent on building the key.
+- Document updates and deletions were tested for equality only; their speed was not measured.

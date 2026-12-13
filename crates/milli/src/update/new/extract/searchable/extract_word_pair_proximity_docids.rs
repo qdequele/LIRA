@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -11,8 +11,10 @@ use super::tokenize_document::DocumentTokenizer;
 use crate::fields_ids_map::metadata::Metadata;
 use crate::proximity::ProximityPrecision::*;
 use crate::proximity::{index_proximity, MAX_DISTANCE};
+use crate::update::del_add::DelAdd;
 use crate::update::new::document::{Document, DocumentContext};
 use crate::update::new::extract::cache::BalancedCaches;
+use crate::update::new::extract::numeric_keys::{InternedWord, NumericKey};
 use crate::update::new::extract::searchable::OneOrTwoTokenizers;
 use crate::update::new::indexer::document_changes::IndexingContext;
 use crate::update::new::indexer::settings_change_extract;
@@ -299,8 +301,37 @@ pub(super) trait PairWords {
     /// Returns the handle of a word of the document.
     fn word(&mut self, word: &str) -> Self::Word;
 
-    /// Returns the text of a word handle.
-    fn text<'s>(&'s self, word: &'s Self::Word) -> &'s str;
+    /// Inserts `docid` in the deletions (`side` is [`DelAdd::Deletion`]) or the additions of
+    /// `pair` at `proximity`.
+    ///
+    /// `interned` are the words numbered by the extraction thread, for the numeric caches.
+    #[allow(clippy::too_many_arguments)]
+    fn insert_pair(
+        &self,
+        proximity_caches: &mut BalancedCaches,
+        side: DelAdd,
+        pair: (&Self::Word, &Self::Word),
+        proximity: u8,
+        docid: u32,
+        interned: &[InternedWord],
+        key_buffer: &mut BumpVec<u8>,
+    ) -> Result<()>;
+}
+
+/// Inserts a pair of words given by their text, keyed on bytes.
+fn insert_text_pair(
+    proximity_caches: &mut BalancedCaches,
+    side: DelAdd,
+    (first, second): (&str, &str),
+    proximity: u8,
+    docid: u32,
+    key_buffer: &mut BumpVec<u8>,
+) -> Result<()> {
+    let key = build_key(proximity, first, second, key_buffer);
+    match side {
+        DelAdd::Deletion => proximity_caches.insert_del_u32(key, docid),
+        DelAdd::Addition => proximity_caches.insert_add_u32(key, docid),
+    }
 }
 
 /// Holds each occurrence of a word as its own reference-counted copy.
@@ -313,8 +344,17 @@ impl PairWords for RcWords {
         Rc::from(word)
     }
 
-    fn text<'s>(&'s self, word: &'s Rc<str>) -> &'s str {
-        word
+    fn insert_pair(
+        &self,
+        proximity_caches: &mut BalancedCaches,
+        side: DelAdd,
+        (first, second): (&Rc<str>, &Rc<str>),
+        proximity: u8,
+        docid: u32,
+        _interned: &[InternedWord],
+        key_buffer: &mut BumpVec<u8>,
+    ) -> Result<()> {
+        insert_text_pair(proximity_caches, side, (first, second), proximity, docid, key_buffer)
     }
 }
 
@@ -352,8 +392,53 @@ impl PairWords for WordIds<'_> {
         id
     }
 
-    fn text<'s>(&'s self, word: &'s u32) -> &'s str {
-        self.words[*word as usize]
+    fn insert_pair(
+        &self,
+        proximity_caches: &mut BalancedCaches,
+        side: DelAdd,
+        (first, second): (&u32, &u32),
+        proximity: u8,
+        docid: u32,
+        _interned: &[InternedWord],
+        key_buffer: &mut BumpVec<u8>,
+    ) -> Result<()> {
+        let words = (self.words[*first as usize], self.words[*second as usize]);
+        insert_text_pair(proximity_caches, side, words, proximity, docid, key_buffer)
+    }
+}
+
+/// Takes the numbers that the extraction thread gives to its words
+/// ([`crate::update::new::extract::numeric_keys::WordInterner`]).
+///
+/// The word caches number each token before its pairs are computed: they store the number
+/// in `last_word_id`, which [`PairWords::word`] then returns. The pairs are inserted in a
+/// numeric cache of [`NumericKeyKind::WordPair`] keys.
+pub(super) struct ThreadWordIds<'a> {
+    pub(super) last_word_id: &'a Cell<u32>,
+}
+
+impl PairWords for ThreadWordIds<'_> {
+    type Word = u32;
+
+    fn word(&mut self, _word: &str) -> u32 {
+        self.last_word_id.get()
+    }
+
+    fn insert_pair(
+        &self,
+        proximity_caches: &mut BalancedCaches,
+        side: DelAdd,
+        (first, second): (&u32, &u32),
+        proximity: u8,
+        docid: u32,
+        interned: &[InternedWord],
+        _key_buffer: &mut BumpVec<u8>,
+    ) -> Result<()> {
+        let key = NumericKey::word_pair(proximity, *first, *second);
+        match side {
+            DelAdd::Deletion => proximity_caches.insert_del_numeric(key, interned, docid),
+            DelAdd::Addition => proximity_caches.insert_add_numeric(key, interned, docid),
+        }
     }
 }
 

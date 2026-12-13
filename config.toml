@@ -134,6 +134,10 @@ experimental_reduce_indexing_memory_usage = false
 # document gets a number, and the word pairs of the proximity database are computed and
 # sorted on those numbers instead of on copies of the words.
 # experimental_word_pair_ids = false
+
+# Experimental (LIRA): during a document import, each indexing thread numbers the distinct words it
+# sees, and the caches of the word databases and the word pair proximities are keyed on these numbers.
+# experimental_numeric_cache_keys = false
 # Experimental parallel cache freeze: before a merge, the entries that the indexing threads spilled
 # to disk are sorted and written on all the indexing threads, instead of on one.
 # experimental_parallel_cache_freeze = false

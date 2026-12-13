@@ -68,6 +68,9 @@ pub struct GrenadParameters {
     /// Number the distinct words of each document and compute its word pairs on those
     /// numbers, instead of on reference-counted copies of the words.
     pub word_pair_ids: bool,
+    /// Key the caches of the word databases and of the word pair proximities on numbers that
+    /// each extraction thread gives to the words it sees, instead of on the bytes of the words.
+    pub numeric_cache_keys: bool,
     /// Sort and write the spilled entries of the extraction caches on the indexing
     /// thread pool before a merge, instead of one cache after the other.
     pub parallel_cache_freeze: bool,
@@ -84,6 +87,7 @@ impl Default for GrenadParameters {
             max_memory: None,
             max_nb_chunks: None,
             word_pair_ids: false,
+            numeric_cache_keys: false,
             parallel_cache_freeze: false,
             ordered_index_writes: false,
         }
