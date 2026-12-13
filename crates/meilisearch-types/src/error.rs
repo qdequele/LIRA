@@ -806,6 +806,9 @@ r#"This error occurs if:
 - The [`enabled`](/reference/api/settings/get-wordposition) field is invalid. It should either be a boolean or set to `null`
 "# ;
 
+InvalidSettingsWordAttributeIndex              , InvalidRequest       , BAD_REQUEST,
+"The [`wordAttributeIndex`](/reference/api/settings) index setting value is invalid. It should be `always` or `whenNeeded`." ;
+
 InvalidSettingsLocalizedAttributes             , InvalidRequest       , BAD_REQUEST,
 "The [`localizedAttributes`](/reference/api/settings/get-localizedattributes) index setting value is invalid." ;
 
@@ -1250,6 +1253,10 @@ impl ErrorCode for milli::Error {
                 UserError::NoSpaceLeftOnDevice => Code::NoSpaceLeftOnDevice,
                 UserError::MaxDatabaseSizeReached => Code::DatabaseSizeLimitReached,
                 UserError::AttributeLimitReached => Code::MaxFieldsLimitExceeded,
+                UserError::PhraseWithoutProximity => Code::InvalidSearchQ,
+                UserError::AttributesToSearchOnWithoutWordAttributeIndex => {
+                    Code::InvalidSearchAttributesToSearchOn
+                }
                 UserError::InvalidFilter(_)
                 | UserError::InvalidFilterExpression(..)
                 | UserError::FilterOperatorNotAllowed { .. }

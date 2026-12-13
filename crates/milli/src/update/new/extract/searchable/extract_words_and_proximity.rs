@@ -52,6 +52,8 @@ struct WordsAndProximityExtractorData<'a, 'extractor> {
     searchable_attributes: Option<Vec<&'a str>>,
     word_pair_ids: bool,
     numeric_cache_keys: bool,
+    /// Whether the index holds `word_fid_docids`.
+    word_fid: bool,
 }
 
 impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'extractor> {
@@ -80,7 +82,8 @@ impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'e
                 self.buckets,
                 self.max_memory_by_thread,
                 extractor_alloc,
-            ),
+            )
+            .with_word_fid(self.word_fid),
             proximity,
         })))
     }
@@ -144,6 +147,7 @@ impl WordsAndProximityExtractor {
             searchable_attributes: indexing_context.index.user_defined_searchable_fields(&rtxn)?,
             word_pair_ids: indexing_context.grenad_parameters.word_pair_ids,
             numeric_cache_keys: indexing_context.grenad_parameters.numeric_cache_keys,
+            word_fid: indexing_context.index.has_word_fid_docids(&rtxn)?,
         };
         let datastore = ThreadLocal::new();
         {

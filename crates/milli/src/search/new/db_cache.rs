@@ -15,6 +15,7 @@ use crate::proximity::ProximityPrecision;
 use crate::update::MergeCboRoaringBitmaps;
 use crate::{
     CboRoaringBitmapCodec, CboRoaringBitmapLenCodec, FieldId, Result, SearchContext, U8StrStrCodec,
+    UserError,
 };
 
 /// A cache storing pointers to values in the LMDB databases.
@@ -446,6 +447,8 @@ impl<'ctx> SearchContext<'ctx> {
             ProximityPrecision::ByPosition => {
                 self.positional_word_pair_proximity_docids(universe, word1, word2, proximity)
             }
+            // The callers do not ask for word pairs without proximity precision.
+            ProximityPrecision::None => Err(UserError::PhraseWithoutProximity.into()),
             ProximityPrecision::ByWord => DatabaseCache::get_value(
                 self.txn,
                 (proximity, word1, word2),
@@ -469,7 +472,9 @@ impl<'ctx> SearchContext<'ctx> {
         proximity: u8,
     ) -> Result<Option<u64>> {
         match self.index.proximity_precision(self.txn)?.unwrap_or_default() {
-            ProximityPrecision::ByAttribute | ProximityPrecision::ByPosition => Ok(self
+            ProximityPrecision::ByAttribute
+            | ProximityPrecision::ByPosition
+            | ProximityPrecision::None => Ok(self
                 .get_db_word_pair_proximity_docids(universe, word1, word2, proximity)?
                 .map(|d| d.len())),
             ProximityPrecision::ByWord => DatabaseCache::get_value_length::<_, _>(
@@ -494,6 +499,9 @@ impl<'ctx> SearchContext<'ctx> {
         mut proximity: u8,
     ) -> Result<Option<RoaringBitmap>> {
         let proximity_precision = self.index.proximity_precision(self.txn)?.unwrap_or_default();
+        if proximity_precision == ProximityPrecision::None {
+            return Err(UserError::PhraseWithoutProximity.into());
+        }
         if proximity_precision == ProximityPrecision::ByPosition {
             return self
                 .positional_word_prefix_pair_proximity_docids(universe, word1, prefix2, proximity);
@@ -530,7 +538,9 @@ impl<'ctx> SearchContext<'ctx> {
                     }
                     prefix_docids
                 }
-                ProximityPrecision::ByWord | ProximityPrecision::ByPosition => {
+                ProximityPrecision::ByWord
+                | ProximityPrecision::ByPosition
+                | ProximityPrecision::None => {
                     // compute docids using prefix iter and store the result in the cache.
                     let key = U8StrStrCodec::bytes_encode(&(
                         proximity,

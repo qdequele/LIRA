@@ -142,6 +142,14 @@ pub enum UserError {
     MalformedGeojson(serde_json::Error),
     #[error("A document cannot contain more than 65,535 fields.")]
     AttributeLimitReached,
+    #[error(
+        "Phrase search needs the proximity of the words, and this index does not store it: its `proximityPrecision` is `none`. Search the words without quotes, or set `proximityPrecision` to `byWord`, `byAttribute` or `byPosition`."
+    )]
+    PhraseWithoutProximity,
+    #[error(
+        "`attributesToSearchOn` needs the words of each attribute, and this index does not store them: its `wordAttributeIndex` is `whenNeeded` and none of its settings use them. Search all the searchable attributes, or set `wordAttributeIndex` to `always`."
+    )]
+    AttributesToSearchOnWithoutWordAttributeIndex,
     #[error(transparent)]
     CriterionError(#[from] CriterionError),
     #[error("Maximum number of documents reached.")]

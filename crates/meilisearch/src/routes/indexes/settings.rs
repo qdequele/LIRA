@@ -422,6 +422,18 @@ make_setting_routes!(
         analytics: ProximityPrecisionAnalytics
     },
     {
+        route: "/word-attribute-index",
+        update_verb: put,
+        value_type: meilisearch_types::settings::WordAttributeIndexView,
+        err_type: meilisearch_types::deserr::DeserrJsonError<
+            meilisearch_types::error::deserr_codes::InvalidSettingsWordAttributeIndex,
+        >,
+        attr: word_attribute_index,
+        camelcase_attr: "wordAttributeIndex",
+        body_example: json!("whenNeeded"),
+        analytics: WordAttributeIndexAnalytics
+    },
+    {
         route: "/localized-attributes",
         update_verb: put,
         value_type: Vec<meilisearch_types::locales::LocalizedAttributesRuleView>,
@@ -655,6 +667,9 @@ pub async fn update_all(
             ),
             proximity_precision: ProximityPrecisionAnalytics::new(
                 new_settings.proximity_precision.as_ref().set(),
+            ),
+            word_attribute_index: WordAttributeIndexAnalytics::new(
+                new_settings.word_attribute_index.as_ref().set(),
             ),
             typo_tolerance: TypoToleranceAnalytics::new(new_settings.typo_tolerance.as_ref().set()),
             word_position: WordPositionAnalytics::new(new_settings.word_position.as_ref().set()),

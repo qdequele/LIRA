@@ -10,12 +10,14 @@ pub mod language;
 pub mod ngram_split_words;
 pub mod proximity;
 pub mod proximity_by_position;
+pub mod proximity_none;
 pub mod proximity_typo;
 pub mod sort;
 pub mod stemming;
 pub mod stop_words;
 pub mod typo;
 pub mod typo_proximity;
+pub mod word_attribute_index;
 pub mod word_position;
 pub mod words_tms;
 

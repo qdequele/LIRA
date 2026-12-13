@@ -459,6 +459,26 @@ where
                 )?;
             }
 
+            // When the settings start to need the databases of the words by attribute,
+            // the word prefixes did not change: their `word_prefix_fid_docids` are computed
+            // from the `word_fid_docids` that this change built.
+            if !settings_delta.old_word_fid_docids()
+                && settings_delta.new_word_fid_docids()
+                && *settings_delta.new_prefix_search() == PrefixSearch::IndexingTime
+            {
+                let prefixes_fst = index.words_prefixes_fst(wtxn)?;
+                let mut modified = BTreeSet::new();
+                let mut prefix_stream = prefixes_fst.into_stream();
+                while let Some(prefix) = prefix_stream.next() {
+                    let Ok(prefix) = std::str::from_utf8(prefix) else { continue };
+                    let Some(prefix) = MiniString::new(prefix) else { continue };
+                    modified.insert(prefix);
+                }
+                post_processing::compute_word_prefix_fid_docids_from_sources(
+                    index, wtxn, &modified, progress,
+                )?;
+            }
+
             Ok::<_, crate::Error>(())
         })
         .unwrap()?;

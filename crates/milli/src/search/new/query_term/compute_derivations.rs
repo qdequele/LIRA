@@ -369,6 +369,13 @@ fn find_one_typo_stem_variants(
 }
 
 fn find_split_words(ctx: &mut SearchContext<'_>, word: &str) -> Result<Option<Interned<Phrase>>> {
+    // The split words are found and matched with the word pairs, which the index
+    // does not store without proximity precision.
+    if ctx.index.proximity_precision(ctx.txn)?.unwrap_or_default()
+        == crate::proximity::ProximityPrecision::None
+    {
+        return Ok(None);
+    }
     if let Some((l, r)) = split_best_frequency(ctx, word)? {
         Ok(Some(ctx.phrase_interner.insert(Phrase { words: vec![Some(l), Some(r)] })))
     } else {
