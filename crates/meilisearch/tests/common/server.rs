@@ -556,6 +556,7 @@ pub fn default_settings(dir: impl AsRef<Path>) -> Opt {
             experimental_ordered_index_writes: false,
             experimental_writer_leaf_finger: false,
             experimental_documents_compression: false,
+            experimental_ordered_document_writes: false,
             experimental_adaptive_indexing_threads: false,
             experimental_equality_only_number_levels: false,
             experimental_equality_only_facet_values: false,

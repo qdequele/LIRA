@@ -5,7 +5,8 @@ use bstr::ByteSlice as _;
 use hashbrown::HashMap;
 use rand::SeedableRng as _;
 use time::OffsetDateTime;
-use zerodb_typed::RwTxn;
+use zerodb_typed::types::Bytes;
+use zerodb_typed::{PutFlags, RwTxn};
 
 use super::super::channel::*;
 use crate::database_stats::DatabaseStats;
@@ -26,6 +27,7 @@ pub fn write_to_db(
     wtxn: &mut RwTxn<'_>,
     vector_stores: &HashMap<u8, (&str, &Embedder, VectorStore, usize)>,
     leaf_finger: bool,
+    append_documents: bool,
 ) -> Result<ChannelCongestion> {
     // The leaf finger is on for the databases that this transaction touches from here on,
     // and off again for later transactions once the writer returns, on error too.
@@ -33,6 +35,7 @@ pub fn write_to_db(
     // Used by the HannoySetVector to copy the embedding into an
     // aligned memory area, required by arroy to accept a new vector.
     let mut aligned_embedding = Vec::new();
+    let mut documents_append = DocumentsAppend::new(append_documents);
     let span = tracing::trace_span!(target: "indexing::write_db", "all");
     let _entered = span.enter();
     let span = tracing::trace_span!(target: "indexing::write_db", "post_merge");
@@ -47,16 +50,14 @@ pub fn write_to_db(
         match action {
             ReceiverAction::WakeUp => (),
             ReceiverAction::LargeEntry(LargeEntry { database, key, value }) => {
-                let database_name = database.database_name();
-                let database = database.database(index);
-                if let Err(error) = database.put(wtxn, &key, &value) {
-                    return Err(handle_store_mdb_error(
-                        database_name,
-                        &key,
-                        Some(value.len()),
-                        error,
-                    ));
-                }
+                apply_db_operation(
+                    index,
+                    wtxn,
+                    &mut documents_append,
+                    database,
+                    &key,
+                    Some(&value),
+                )?;
             }
             ReceiverAction::LargeVectors(large_vectors) => {
                 let LargeVectors { docid, embedder_id, .. } = large_vectors;
@@ -95,10 +96,18 @@ pub fn write_to_db(
             wtxn,
             vector_stores,
             &mut aligned_embedding,
+            &mut documents_append,
         )?;
     }
 
-    write_from_bbqueue(&mut writer_receiver, index, wtxn, vector_stores, &mut aligned_embedding)?;
+    write_from_bbqueue(
+        &mut writer_receiver,
+        index,
+        wtxn,
+        vector_stores,
+        &mut aligned_embedding,
+        &mut documents_append,
+    )?;
 
     Ok(ChannelCongestion {
         attempts: writer_receiver.sent_messages_attempts(),
@@ -226,16 +235,17 @@ pub fn write_from_bbqueue(
     wtxn: &mut RwTxn<'_>,
     vector_stores: &HashMap<u8, (&str, &crate::vector::Embedder, VectorStore, usize)>,
     aligned_embedding: &mut Vec<f32>,
+    documents_append: &mut DocumentsAppend,
 ) -> crate::Result<()> {
     while let Some(frame_with_header) = writer_receiver.recv_frame() {
         match frame_with_header.header() {
             EntryHeader::DbOperation(operation) => {
                 let (key, value) = operation.key_value(frame_with_header.frame());
-                apply_db_operation(index, wtxn, operation.database, key, value)?;
+                apply_db_operation(index, wtxn, documents_append, operation.database, key, value)?;
             }
             EntryHeader::DbOperations => {
                 for (database, key, value) in db_operations(frame_with_header.frame()) {
-                    apply_db_operation(index, wtxn, database, key, value)?;
+                    apply_db_operation(index, wtxn, documents_append, database, key, value)?;
                 }
             }
             EntryHeader::DeleteVector(DeleteVector { docid }) => {
@@ -299,19 +309,70 @@ pub fn write_from_bbqueue(
     Ok(())
 }
 
+/// Appends the documents whose id is greater than every id of the documents database
+/// (`--experimental-ordered-document-writes`).
+///
+/// ZeroDB splits a full leaf on an append by keeping every entry on the left page, and on
+/// a plain put at the end of the leaf by moving its last entry to the new page, as LMDB
+/// does. A leaf of the documents database holds a few entries only, so ascending plain
+/// puts leave each leaf one entry short of full; appends fill it.
+pub(crate) struct DocumentsAppend {
+    enabled: bool,
+    /// The greatest key of the documents database, or one that was deleted since, once read.
+    last_key: Option<Option<[u8; 4]>>,
+}
+
+impl DocumentsAppend {
+    pub(crate) fn new(enabled: bool) -> Self {
+        Self { enabled, last_key: None }
+    }
+
+    /// Whether the document can be appended: its key is greater than every key of the
+    /// documents database. Every key that this returns `true` for must then be put.
+    fn append(&mut self, index: &Index, wtxn: &RwTxn<'_>, key: &[u8]) -> crate::Result<bool> {
+        if !self.enabled {
+            return Ok(false);
+        }
+        let last_key = match self.last_key {
+            Some(last_key) => last_key,
+            None => {
+                let documents = index.documents.remap_types::<Bytes, Bytes>();
+                let last_key = documents.last(wtxn)?.and_then(|(key, _)| key.try_into().ok());
+                *self.last_key.insert(last_key)
+            }
+        };
+        let Ok(key) = <[u8; 4]>::try_from(key) else { return Ok(false) };
+        // A deleted greatest key stays recorded: a key above it is still above every key.
+        let append = last_key.is_none_or(|last_key| key > last_key);
+        if append {
+            self.last_key = Some(Some(key));
+        }
+        Ok(append)
+    }
+}
+
 /// Puts the value under the key, or deletes the key when there is no value.
 fn apply_db_operation(
     index: &Index,
     wtxn: &mut RwTxn<'_>,
+    documents_append: &mut DocumentsAppend,
     database: Database,
     key: &[u8],
     value: Option<&[u8]>,
 ) -> crate::Result<()> {
+    let append = value.is_some()
+        && matches!(database, Database::Documents)
+        && documents_append.append(index, wtxn, key)?;
     let database_name = database.database_name();
     let database = database.database(index);
     match value {
         Some(value) => {
-            if let Err(error) = database.put(wtxn, key, value) {
+            let result = if append {
+                database.put_with_flags(wtxn, PutFlags::APPEND, key, value)
+            } else {
+                database.put(wtxn, key, value)
+            };
+            if let Err(error) = result {
                 return Err(handle_store_mdb_error(database_name, key, Some(value.len()), error));
             }
         }
@@ -337,11 +398,13 @@ fn apply_db_operation(
 mod test {
     use std::collections::BTreeMap;
 
+    use meili_snap::snapshot;
     use zerodb_typed::types::Bytes;
 
     use crate::documents::mmap_from_objects;
     use crate::index::main_key;
     use crate::index::tests::TempIndex;
+    use crate::update::IndexDocumentsMethod;
     use crate::{FilterableAttributesRule, ThreadPoolNoAbortBuilder};
 
     type Entries = BTreeMap<&'static str, Vec<(Vec<u8>, Vec<u8>)>>;
@@ -391,6 +454,12 @@ mod test {
             assert!(!index.env.sequential_writes(&database));
         }
 
+        entries(&index)
+    }
+
+    /// Every entry of the databases that the writer and the post-processing fill, except
+    /// the main database's timestamps and documents stats (see [`indexed_entries`]).
+    fn entries(index: &TempIndex) -> Entries {
         let rtxn = index.read_txn().unwrap();
         let databases = [
             ("main", index.main.remap_types::<Bytes, Bytes>()),
@@ -453,5 +522,70 @@ mod test {
                 );
             }
         }
+    }
+
+    /// Imports documents of about 1 KiB, a few to a leaf of the documents database, then
+    /// deletes the greatest ids and others, adds documents that take the freed ids and new
+    /// ones, replaces some and updates others partially, on four threads. Returns the index
+    /// and the leaf pages of the documents database after the import.
+    fn index_with_ordered_document_writes(ordered_document_writes: bool) -> (TempIndex, usize) {
+        let mut index = TempIndex::new_with_map_size(4096 * 100_000);
+        index.indexer_config.thread_pool =
+            ThreadPoolNoAbortBuilder::new_for_indexing().num_threads(4).build().unwrap();
+        index.indexer_config.max_threads = Some(4);
+        index.indexer_config.ordered_document_writes = ordered_document_writes;
+
+        let text = |i: u32| -> String {
+            (0..150).map(|j| format!("w{}", (i * 7 + j * 13) % 997)).collect::<Vec<_>>().join(" ")
+        };
+        let batch = |ids: std::ops::Range<u32>, salt: u32| {
+            mmap_from_objects(ids.map(|i| {
+                let document = serde_json::json!({ "id": i, "text": text(i + salt) });
+                document.as_object().unwrap().clone()
+            }))
+        };
+        index.add_documents(batch(0..3_000, 0)).unwrap();
+        let rtxn = index.read_txn().unwrap();
+        let leaf_pages = index.documents.stat(&rtxn).unwrap().leaf_pages;
+        drop(rtxn);
+
+        // The greatest ids go, so the next batch appends after the new greatest id.
+        index.delete_documents((2_900..3_000).chain(100..200).map(|i| i.to_string()).collect());
+        // The 200 freed ids are taken again first, then new ids follow.
+        index.add_documents(batch(3_000..3_400, 0)).unwrap();
+        index.add_documents(batch(1_000..1_300, 3)).unwrap();
+        index.index_documents_config.update_method = IndexDocumentsMethod::UpdateDocuments;
+        index
+            .add_documents(mmap_from_objects((2_000..2_100).map(|i: u32| {
+                serde_json::json!({ "id": i, "title": format!("title {i}") })
+                    .as_object()
+                    .unwrap()
+                    .clone()
+            })))
+            .unwrap();
+        index.index_documents_config.update_method = IndexDocumentsMethod::ReplaceDocuments;
+        (index, leaf_pages)
+    }
+
+    #[test]
+    fn ordered_document_writes_store_the_same_entries() {
+        let (unordered, unordered_leaf_pages) = index_with_ordered_document_writes(false);
+        let (ordered, ordered_leaf_pages) = index_with_ordered_document_writes(true);
+
+        let unordered_entries = entries(&unordered);
+        let ordered_entries = entries(&ordered);
+        snapshot!(unordered_entries["documents"].len(), @"3200");
+        snapshot!(unordered_entries["external_documents_ids"].len(), @"3200");
+        for (name, entries) in &unordered_entries {
+            assert!(entries == &ordered_entries[name], "{name} differs");
+        }
+
+        // The documents reach the writer in id order and are appended: the leaves are full.
+        // The leaves of the import in arrival order vary from run to run.
+        snapshot!(ordered_leaf_pages, @"600");
+        assert!(
+            ordered_leaf_pages < unordered_leaf_pages,
+            "{ordered_leaf_pages} leaves in order, {unordered_leaf_pages} without"
+        );
     }
 }

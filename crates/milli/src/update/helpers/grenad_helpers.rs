@@ -82,6 +82,9 @@ pub struct GrenadParameters {
     /// Compress the documents with a zstd dictionary (see `crate::documents_compression`).
     /// When off, the batch decompresses the documents of an index that compresses them.
     pub documents_compression: bool,
+    /// Send the documents to the writer in document id order, and append the new ones at
+    /// the end of the documents database (see `extract_in_order`).
+    pub ordered_document_writes: bool,
     /// Build no number facet levels for the fields that are faceted only for equality
     /// filters, as for the string facets (see `Metadata::require_facet_level_database`).
     pub equality_only_number_levels: bool,
@@ -104,6 +107,7 @@ impl Default for GrenadParameters {
             ordered_index_writes: false,
             writer_leaf_finger: false,
             documents_compression: false,
+            ordered_document_writes: false,
             equality_only_number_levels: false,
             equality_only_facet_values: false,
         }

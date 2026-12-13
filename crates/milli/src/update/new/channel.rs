@@ -1263,7 +1263,7 @@ impl DocidWordPositionsSender<'_, '_> {
 #[derive(Clone, Copy)]
 pub struct DocumentsSender<'a, 'b>(&'a ExtractorBbqueueSender<'b>);
 
-impl DocumentsSender<'_, '_> {
+impl<'a, 'b> DocumentsSender<'a, 'b> {
     /// Writes a document, compressed with `compressor` when the index compresses its
     /// documents. `buffer` holds the compressed document and is reused between calls.
     pub fn write(
@@ -1293,6 +1293,139 @@ impl DocumentsSender<'_, '_> {
         self.0.delete_entry(Database::Documents, &docid.to_be_bytes())?;
         self.0.delete_vector(docid)?;
         self.0.delete_entry(Database::ExternalDocumentsIds, external_id.as_bytes())
+    }
+
+    /// A batch to send many entries at once, see [`DbOperationsBatch`].
+    pub fn batch(&self) -> DbOperationsBatch<'a, 'b> {
+        DbOperationsBatch::new(self.0, DB_OPERATIONS_BATCH_SIZE)
+    }
+
+    /// Sends the writes recorded in `writes` (see [`DocumentWrites`]), in the order they
+    /// were recorded, through `batch`. The caller flushes the batch.
+    pub fn send_writes(
+        &self,
+        writes: &[u8],
+        batch: &mut DbOperationsBatch<'_, '_>,
+    ) -> crate::Result<()> {
+        for write in DocumentWrites::iter(writes) {
+            let key = write.docid.to_be_bytes();
+            match write.document {
+                Some(document) => {
+                    batch.put(Database::Documents, &key, document)?;
+                    batch.put(Database::ExternalDocumentsIds, write.external_id, &key)?;
+                }
+                None => {
+                    batch.delete(Database::Documents, &key)?;
+                    // The vector deletion is a frame of its own, sent after the pending batch.
+                    batch.flush()?;
+                    self.0.delete_vector(write.docid)?;
+                    batch.delete(Database::ExternalDocumentsIds, write.external_id)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The writes of [`DocumentsSender::write`] and [`DocumentsSender::delete`], kept in
+/// memory to be sent later with [`DocumentsSender::send_writes`], in the same order.
+///
+/// Each write is a tag byte (`DOCUMENT_WRITE` or `DOCUMENT_DELETE`), the document id on
+/// four bytes, the length of the external id on four bytes and the external id, then for
+/// a write the length of the stored document on four bytes and the stored document. The
+/// lengths are little-endian.
+#[derive(Default)]
+pub struct DocumentWrites(Vec<u8>);
+
+const DOCUMENT_WRITE: u8 = 0;
+const DOCUMENT_DELETE: u8 = 1;
+
+/// One write read back from a [`DocumentWrites`]: no `document` means a deletion.
+struct DocumentWrite<'a> {
+    docid: DocumentId,
+    external_id: &'a [u8],
+    document: Option<&'a [u8]>,
+}
+
+impl DocumentWrites {
+    /// Records a document, compressed with `compressor` when the index compresses its
+    /// documents. `buffer` holds the compressed document and is reused between calls.
+    pub fn write(
+        &mut self,
+        docid: DocumentId,
+        external_id: &str,
+        document: &KvReaderFieldId,
+        compressor: Option<&DocumentCompressor>,
+        buffer: &mut Vec<u8>,
+    ) -> crate::Result<()> {
+        let entry = match compressor {
+            Some(compressor) => {
+                compressor.compress_into(document.as_bytes(), buffer)?;
+                buffer.as_slice()
+            }
+            None => document.as_bytes(),
+        };
+        self.push_header(DOCUMENT_WRITE, docid, external_id);
+        self.0.extend_from_slice(&Self::length(entry.len())?.to_le_bytes());
+        self.0.extend_from_slice(entry);
+        Ok(())
+    }
+
+    pub fn delete(&mut self, docid: DocumentId, external_id: &str) {
+        self.push_header(DOCUMENT_DELETE, docid, external_id);
+    }
+
+    /// Takes the recorded writes out, leaving an empty buffer.
+    pub fn take(&mut self) -> Vec<u8> {
+        mem::take(&mut self.0)
+    }
+
+    fn push_header(&mut self, tag: u8, docid: DocumentId, external_id: &str) {
+        // An external id is at most 511 bytes long, its length always fits.
+        let external_id_length = external_id.len() as u32;
+        self.0.push(tag);
+        self.0.extend_from_slice(&docid.to_be_bytes());
+        self.0.extend_from_slice(&external_id_length.to_le_bytes());
+        self.0.extend_from_slice(external_id.as_bytes());
+    }
+
+    fn length(length: usize) -> crate::Result<u32> {
+        u32::try_from(length).map_err(|_| {
+            InternalError::StorePut {
+                database_name: db_name::DOCUMENTS,
+                key: Default::default(),
+                value_length: length,
+                error: MdbError::BadValSize.into(),
+            }
+            .into()
+        })
+    }
+
+    fn iter(mut bytes: &[u8]) -> impl Iterator<Item = DocumentWrite<'_>> {
+        fn take<'a>(bytes: &mut &'a [u8], length: usize) -> &'a [u8] {
+            let (head, tail) = bytes.split_at(length);
+            *bytes = tail;
+            head
+        }
+        fn take_u32(bytes: &mut &[u8]) -> u32 {
+            u32::from_le_bytes(take(bytes, 4).try_into().unwrap())
+        }
+
+        std::iter::from_fn(move || {
+            let (&tag, rest) = bytes.split_first()?;
+            bytes = rest;
+            let docid = DocumentId::from_be_bytes(take(&mut bytes, 4).try_into().unwrap());
+            let external_id_length = take_u32(&mut bytes) as usize;
+            let external_id = take(&mut bytes, external_id_length);
+            let document = match tag {
+                DOCUMENT_WRITE => {
+                    let length = take_u32(&mut bytes) as usize;
+                    Some(take(&mut bytes, length))
+                }
+                _ => None,
+            };
+            Some(DocumentWrite { docid, external_id, document })
+        })
     }
 }
 

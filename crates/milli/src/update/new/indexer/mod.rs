@@ -216,6 +216,7 @@ where
             wtxn,
             &vector_stores,
             grenad_parameters.writer_leaf_finger,
+            grenad_parameters.ordered_document_writes,
         )?;
 
         indexing_context.progress.update_progress(IndexingStep::WaitingForExtractors);
@@ -437,6 +438,7 @@ where
             wtxn,
             &vector_stores,
             grenad_parameters.writer_leaf_finger,
+            grenad_parameters.ordered_document_writes,
         )?;
 
         indexing_context.progress.update_progress(IndexingStep::WaitingForExtractors);

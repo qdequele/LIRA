@@ -163,6 +163,11 @@ experimental_reduce_indexing_memory_usage = false
 # this option. See CHANGES.md.
 # experimental_documents_compression = false
 
+# Experimental (LIRA): sends the documents of a batch to the database in document id order and
+# appends the new documents at the end of the documents database, which leaves its pages full.
+# See CHANGES.md.
+# experimental_ordered_document_writes = false
+
 # Experimental (LIRA): each indexing batch chooses its number of indexing threads from the search
 # load of the last 60 seconds, up to `max_indexing_threads` or all the cores. See CHANGES.md, entry 17.
 # experimental_adaptive_indexing_threads = false

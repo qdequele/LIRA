@@ -7,7 +7,7 @@ use hashbrown::HashMap;
 use super::DelAddRoaringBitmap;
 use crate::constants::{RESERVED_GEOJSON_FIELD_NAME, RESERVED_GEO_FIELD_NAME};
 use crate::documents_compression::DocumentCompressor;
-use crate::update::new::channel::{DocumentsSender, ExtractorBbqueueSender};
+use crate::update::new::channel::{DocumentWrites, DocumentsSender, ExtractorBbqueueSender};
 use crate::update::new::document::{write_to_obkv, Document, DocumentContext, DocumentIdentifiers};
 use crate::update::new::indexer::document_changes::{Extractor, IndexingContext};
 use crate::update::new::indexer::settings_changes::{
@@ -26,6 +26,9 @@ pub struct DocumentsExtractor<'a, 'b> {
     document_sender: DocumentsSender<'a, 'b>,
     embedders: &'a RuntimeEmbedders,
     compressor: Option<&'a DocumentCompressor>,
+    /// Record the writes in [`DocumentExtractorData::writes`] instead of sending them, so
+    /// that the caller sends them in document order (`--experimental-ordered-document-writes`).
+    record_writes: bool,
 }
 
 impl<'a, 'b> DocumentsExtractor<'a, 'b> {
@@ -33,8 +36,9 @@ impl<'a, 'b> DocumentsExtractor<'a, 'b> {
         document_sender: DocumentsSender<'a, 'b>,
         embedders: &'a RuntimeEmbedders,
         compressor: Option<&'a DocumentCompressor>,
+        record_writes: bool,
     ) -> Self {
-        Self { document_sender, embedders, compressor }
+        Self { document_sender, embedders, compressor, record_writes }
     }
 }
 
@@ -42,6 +46,8 @@ impl<'a, 'b> DocumentsExtractor<'a, 'b> {
 pub struct DocumentExtractorData {
     pub docids_delta: DelAddRoaringBitmap,
     pub field_distribution_delta: HashMap<String, i64>,
+    /// The writes of the last processed chunk, when the extractor records them.
+    pub writes: DocumentWrites,
 }
 
 impl<'extractor> Extractor<'extractor> for DocumentsExtractor<'_, '_> {
@@ -95,7 +101,11 @@ impl<'extractor> Extractor<'extractor> for DocumentsExtractor<'_, '_> {
                         *entry -= 1;
                     }
                     document_extractor_data.docids_delta.insert_del_u32(docid);
-                    self.document_sender.delete(docid, external_docid).unwrap();
+                    if self.record_writes {
+                        document_extractor_data.writes.delete(docid, &external_docid);
+                    } else {
+                        self.document_sender.delete(docid, external_docid).unwrap();
+                    }
                 }
                 DocumentChange::Update(update) => {
                     let docid = update.docid();
@@ -154,15 +164,25 @@ impl<'extractor> Extractor<'extractor> for DocumentsExtractor<'_, '_> {
                         &mut document_buffer,
                     )?;
 
-                    self.document_sender
-                        .write(
+                    if self.record_writes {
+                        document_extractor_data.writes.write(
                             docid,
-                            external_docid,
+                            &external_docid,
                             content,
                             self.compressor,
                             &mut compressed_buffer,
-                        )
-                        .unwrap();
+                        )?;
+                    } else {
+                        self.document_sender
+                            .write(
+                                docid,
+                                external_docid,
+                                content,
+                                self.compressor,
+                                &mut compressed_buffer,
+                            )
+                            .unwrap();
+                    }
                 }
                 DocumentChange::Insertion(insertion) => {
                     let docid = insertion.docid();
@@ -194,15 +214,25 @@ impl<'extractor> Extractor<'extractor> for DocumentsExtractor<'_, '_> {
                         &mut document_buffer,
                     )?;
                     document_extractor_data.docids_delta.insert_add_u32(docid);
-                    self.document_sender
-                        .write(
+                    if self.record_writes {
+                        document_extractor_data.writes.write(
                             docid,
-                            external_docid,
+                            &external_docid,
                             content,
                             self.compressor,
                             &mut compressed_buffer,
-                        )
-                        .unwrap();
+                        )?;
+                    } else {
+                        self.document_sender
+                            .write(
+                                docid,
+                                external_docid,
+                                content,
+                                self.compressor,
+                                &mut compressed_buffer,
+                            )
+                            .unwrap();
+                    }
                 }
             }
         }

@@ -30,6 +30,7 @@ pub struct StaticIndexerConfig {
     pub ordered_index_writes: bool,
     pub writer_leaf_finger: bool,
     pub documents_compression: bool,
+    pub ordered_document_writes: bool,
     pub equality_only_number_levels: bool,
     pub equality_only_facet_values: bool,
     pub s3_snapshot_options: Option<S3SnapshotOptions>,
@@ -52,6 +53,7 @@ impl StaticIndexerConfig {
             ordered_index_writes: self.ordered_index_writes,
             writer_leaf_finger: self.writer_leaf_finger,
             documents_compression: self.documents_compression,
+            ordered_document_writes: self.ordered_document_writes,
             equality_only_number_levels: self.equality_only_number_levels,
             equality_only_facet_values: self.equality_only_facet_values,
         }
@@ -227,6 +229,7 @@ impl Default for StaticIndexerConfig {
             ordered_index_writes: false,
             writer_leaf_finger: false,
             documents_compression: false,
+            ordered_document_writes: false,
             equality_only_number_levels: false,
             equality_only_facet_values: false,
             s3_snapshot_options: None,
