@@ -551,6 +551,7 @@ pub fn default_settings(dir: impl AsRef<Path>) -> Opt {
             max_indexing_threads: MaxThreads::from_str("2").unwrap(),
             experimental_config_embedder_failure_modes: Default::default(),
             experimental_word_pair_ids: false,
+            experimental_numeric_cache_keys: false,
             experimental_parallel_cache_freeze: false,
             experimental_ordered_index_writes: false,
             experimental_writer_leaf_finger: false,

@@ -52,6 +52,7 @@
 //! For now we can use a grenad sorter for spilling even thought I think
 //! it's not the most efficient way (too many files open, sorting entries).
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::binary_heap::PeekMut;
 use std::collections::BinaryHeap;
@@ -72,6 +73,9 @@ use rayon::iter::{IntoParallelIterator, ParallelIterator};
 use roaring::RoaringBitmap;
 use rustc_hash::FxBuildHasher;
 
+use super::numeric_keys::{
+    bucket_hash, cmp_keys, render_key, InternedWord, NumericKey, NumericKeyKind,
+};
 use crate::update::del_add::{DelAdd, KvWriterDelAdd};
 use crate::update::new::thread_local::MostlySend;
 use crate::update::new::KvReaderDelAdd;
@@ -91,6 +95,8 @@ pub struct BalancedCaches<'extractor> {
 enum InnerCaches<'extractor> {
     Normal(NormalCaches<'extractor>),
     Spilling(SpillingCaches<'extractor>),
+    /// Keyed on word numbers, see [`super::numeric_keys`].
+    Numeric(NumericCaches<'extractor>),
 }
 
 impl<'extractor> BalancedCaches<'extractor> {
@@ -107,11 +113,86 @@ impl<'extractor> BalancedCaches<'extractor> {
         }
     }
 
+    /// A cache keyed on the word numbers of its extraction thread, whose keys have the
+    /// layout of `kind`. Its entries are added with [`Self::insert_add_numeric`] and
+    /// [`Self::insert_del_numeric`], and the words must be given with [`Self::set_words`]
+    /// before the cache is frozen.
+    pub fn new_numeric_in(
+        kind: NumericKeyKind,
+        buckets: usize,
+        max_memory: Option<usize>,
+        alloc: &'extractor Bump,
+    ) -> Self {
+        Self {
+            hasher: FxBuildHasher,
+            max_memory,
+            caches: InnerCaches::Numeric(NumericCaches {
+                kind,
+                maps: iter::repeat_with(|| HashMap::with_hasher_in(FxBuildHasher, alloc))
+                    .take(buckets)
+                    .collect(),
+                spilled_entries: Vec::new(),
+                words: &[],
+                key_buffer: Vec::new(),
+                deladd_buffer: Vec::new(),
+                cbo_buffer: Vec::new(),
+            }),
+            alloc,
+        }
+    }
+
     fn buckets(&self) -> usize {
         match &self.caches {
             InnerCaches::Normal(caches) => caches.caches.len(),
             InnerCaches::Spilling(caches) => caches.caches.len(),
+            InnerCaches::Numeric(caches) => caches.maps.len(),
         }
+    }
+
+    /// Gives a numeric cache the words its keys are numbered with, once the extraction
+    /// of its thread is over. Does nothing on a cache keyed on bytes.
+    pub fn set_words(&mut self, words: &'extractor [InternedWord<'extractor>]) {
+        if let InnerCaches::Numeric(caches) = &mut self.caches {
+            caches.words = words;
+        }
+    }
+
+    /// Adds `n` to the deletions of `key`, a key of a numeric cache whose words are `words`.
+    pub fn insert_del_numeric(
+        &mut self,
+        key: NumericKey,
+        words: &[InternedWord],
+        n: u32,
+    ) -> Result<()> {
+        self.insert_numeric(key, words, DelAdd::Deletion, n)
+    }
+
+    /// Adds `n` to the additions of `key`, a key of a numeric cache whose words are `words`.
+    pub fn insert_add_numeric(
+        &mut self,
+        key: NumericKey,
+        words: &[InternedWord],
+        n: u32,
+    ) -> Result<()> {
+        self.insert_numeric(key, words, DelAdd::Addition, n)
+    }
+
+    fn insert_numeric(
+        &mut self,
+        key: NumericKey,
+        words: &[InternedWord],
+        side: DelAdd,
+        n: u32,
+    ) -> Result<()> {
+        let InnerCaches::Numeric(caches) = &mut self.caches else {
+            unreachable!("a numeric key inserted in a cache keyed on bytes")
+        };
+        if caches.spilled_entries.is_empty()
+            && self.max_memory.is_some_and(|mm| self.alloc.allocated_bytes() >= mm)
+        {
+            caches.start_spilling();
+        }
+        caches.insert(&self.hasher, self.alloc, key, words, side, n)
     }
 
     pub fn insert_del_u32(&mut self, key: &[u8], n: u32) -> Result<()> {
@@ -128,6 +209,7 @@ impl<'extractor> BalancedCaches<'extractor> {
             InnerCaches::Spilling(spilling) => {
                 spilling.insert_del_u32(&self.hasher, self.alloc, buckets, key, n)
             }
+            InnerCaches::Numeric(_) => unreachable!("a byte key inserted in a numeric cache"),
         }
     }
 
@@ -145,6 +227,7 @@ impl<'extractor> BalancedCaches<'extractor> {
             InnerCaches::Spilling(spilling) => {
                 spilling.insert_add_u32(&self.hasher, self.alloc, buckets, key, n)
             }
+            InnerCaches::Numeric(_) => unreachable!("a byte key inserted in a numeric cache"),
         }
     }
 
@@ -177,7 +260,8 @@ impl<'extractor> BalancedCaches<'extractor> {
     fn take_spilled_entries(&mut self) -> Vec<grenad::Sorter<MergeDeladdCboRoaringBitmaps>> {
         match &mut self.caches {
             InnerCaches::Normal(_) => Vec::new(),
-            InnerCaches::Spilling(SpillingCaches { spilled_entries, .. }) => {
+            InnerCaches::Spilling(SpillingCaches { spilled_entries, .. })
+            | InnerCaches::Numeric(NumericCaches { spilled_entries, .. }) => {
                 mem::take(spilled_entries)
             }
         }
@@ -190,18 +274,35 @@ impl<'extractor> BalancedCaches<'extractor> {
         source_id: usize,
         spilled: Vec<Vec<grenad::Reader<BufReader<File>>>>,
     ) -> Vec<FrozenCache<'_, 'extractor>> {
+        let mut spilled = spilled.into_iter();
         let maps = match &mut self.caches {
             InnerCaches::Normal(NormalCaches { caches }) => caches,
             InnerCaches::Spilling(SpillingCaches { caches, .. }) => caches,
+            InnerCaches::Numeric(NumericCaches { kind, maps, words, .. }) => {
+                let (kind, words) = (*kind, *words);
+                debug_assert!(
+                    !words.is_empty() || maps.iter().all(|map| map.is_empty()),
+                    "a numeric cache frozen before it was given its words"
+                );
+                return maps
+                    .iter_mut()
+                    .enumerate()
+                    .map(|(bucket_id, map)| FrozenCache {
+                        source_id,
+                        bucket_id,
+                        cache: FrozenMapOf::Numeric { map: FrozenMap::new(map), kind, words },
+                        spilled: spilled.next().unwrap_or_default(),
+                    })
+                    .collect();
+            }
         };
 
-        let mut spilled = spilled.into_iter();
         maps.iter_mut()
             .enumerate()
             .map(|(bucket_id, map)| FrozenCache {
                 source_id,
                 bucket_id,
-                cache: FrozenMap::new(map),
+                cache: FrozenMapOf::Bytes(FrozenMap::new(map)),
                 spilled: spilled.next().unwrap_or_default(),
             })
             .collect()
@@ -378,6 +479,89 @@ impl<'extractor> SpillingCaches<'extractor> {
     }
 }
 
+type NumericCacheHashMap<'extractor> =
+    HashMap<NumericKey, DelAddBbbul<'extractor, BitPacker4x>, FxBuildHasher, &'extractor Bump>;
+
+/// The maps of a cache keyed on word numbers, and its spilled entries once it spills.
+///
+/// The maps hash the numbers. The bucket of a key is chosen from the bytes of its words
+/// ([`bucket_hash`]), so that it is the same on every thread, and a spilled entry is
+/// written with the bytes of its key.
+struct NumericCaches<'extractor> {
+    kind: NumericKeyKind,
+    maps: Vec<NumericCacheHashMap<'extractor>>,
+    /// Empty until the cache spills, then one sorter per bucket.
+    spilled_entries: Vec<grenad::Sorter<MergeDeladdCboRoaringBitmaps>>,
+    /// The words of the keys, given once the extraction is over.
+    words: &'extractor [InternedWord<'extractor>],
+    key_buffer: Vec<u8>,
+    deladd_buffer: Vec<u8>,
+    cbo_buffer: Vec<u8>,
+}
+
+impl<'extractor> NumericCaches<'extractor> {
+    fn start_spilling(&mut self) {
+        tracing::trace!(
+            "A numeric cache spills on thread #{}",
+            rayon::current_thread_index().unwrap_or(0)
+        );
+        self.spilled_entries = iter::repeat_with(|| {
+            let mut builder = grenad::SorterBuilder::new(MergeDeladdCboRoaringBitmaps);
+            builder.dump_threshold(0);
+            builder.allow_realloc(false);
+            builder.build()
+        })
+        .take(self.maps.len())
+        .collect();
+    }
+
+    fn insert(
+        &mut self,
+        hasher: &FxBuildHasher,
+        alloc: &'extractor Bump,
+        key: NumericKey,
+        words: &[InternedWord],
+        side: DelAdd,
+        n: u32,
+    ) -> Result<()> {
+        let bucket = compute_bucket_from_hash(self.maps.len(), bucket_hash(self.kind, words, key));
+        let hash = hasher.hash_one(key);
+        match self.maps[bucket].raw_entry_mut().from_key_hashed_nocheck(hash, &key) {
+            RawEntryMut::Occupied(mut entry) => {
+                let deladd = entry.get_mut();
+                let bbbul = match side {
+                    DelAdd::Deletion => &mut deladd.del,
+                    DelAdd::Addition => &mut deladd.add,
+                };
+                bbbul.get_or_insert_with(|| Bbbul::new_in(alloc)).insert(n);
+                Ok(())
+            }
+            RawEntryMut::Vacant(entry) if self.spilled_entries.is_empty() => {
+                let value = match side {
+                    DelAdd::Deletion => DelAddBbbul::new_del_u32_in(n, alloc),
+                    DelAdd::Addition => DelAddBbbul::new_add_u32_in(n, alloc),
+                };
+                entry.insert_hashed_nocheck(hash, key, value);
+                Ok(())
+            }
+            RawEntryMut::Vacant(_entry) => {
+                let deladd = match side {
+                    DelAdd::Deletion => DelAddRoaringBitmap::new_del_u32(n),
+                    DelAdd::Addition => DelAddRoaringBitmap::new_add_u32(n),
+                };
+                let key = render_key(self.kind, words, key, &mut self.key_buffer);
+                spill_entry_to_sorter(
+                    &mut self.spilled_entries[bucket],
+                    &mut self.deladd_buffer,
+                    &mut self.cbo_buffer,
+                    key,
+                    deladd,
+                )
+            }
+        }
+    }
+}
+
 #[inline]
 fn compute_bucket_from_hash(buckets: usize, hash: u64) -> usize {
     hash as usize % buckets
@@ -423,8 +607,41 @@ fn spill_entry_to_sorter(
 pub struct FrozenCache<'a, 'extractor> {
     bucket_id: usize,
     source_id: usize,
-    cache: CacheMap<'a, 'extractor>,
+    cache: FrozenMapOf<'a, 'extractor>,
     spilled: Vec<grenad::Reader<BufReader<File>>>,
+}
+
+/// The frozen map of one bucket of a cache, keyed on bytes or on word numbers.
+enum FrozenMapOf<'a, 'extractor> {
+    Bytes(CacheMap<'a, 'extractor>),
+    Numeric {
+        map: NumericCacheMap<'a, 'extractor>,
+        kind: NumericKeyKind,
+        words: &'extractor [InternedWord<'extractor>],
+    },
+}
+
+impl FrozenMapOf<'_, '_> {
+    fn len(&self) -> usize {
+        match self {
+            FrozenMapOf::Bytes(map) => map.len(),
+            FrozenMapOf::Numeric { map, .. } => map.len(),
+        }
+    }
+
+    /// The bytes of the first `n` keys the map iterates over.
+    fn sample_keys(&self, n: usize) -> Vec<Cow<'_, [u8]>> {
+        match self {
+            FrozenMapOf::Bytes(map) => map.keys().take(n).map(|key| Cow::Borrowed(*key)).collect(),
+            FrozenMapOf::Numeric { map, kind, words } => {
+                let mut buffer = Vec::new();
+                map.keys()
+                    .take(n)
+                    .map(|key| Cow::Owned(render_key(*kind, words, *key, &mut buffer).to_vec()))
+                    .collect()
+            }
+        }
+    }
 }
 
 /// Freezes the caches of every extraction thread and groups them by bucket.
@@ -492,19 +709,61 @@ where
     }
 
     let upper_bounds = map_key_ranges(&maps);
+    // The range of each key of the numeric maps, in the order the maps iterate, so that
+    // their keys are rendered once to be placed in a range instead of once per range.
+    let numeric_key_ranges: Vec<Vec<u32>> = maps
+        .iter()
+        .map(|(_, map)| match map {
+            FrozenMapOf::Numeric { map, kind, words } if !upper_bounds.is_empty() => {
+                let mut buffer = Vec::new();
+                map.keys()
+                    .map(|key| {
+                        let key = render_key(*kind, words, *key, &mut buffer);
+                        upper_bounds.partition_point(|bound| bound.as_slice() <= key) as u32
+                    })
+                    .collect()
+            }
+            _ => Vec::new(),
+        })
+        .collect();
     let mut lower_bound: Option<&[u8]> = None;
-    for upper_bound in upper_bounds.iter().map(Some).chain(iter::once(None)) {
+    for (range, upper_bound) in upper_bounds.iter().map(Some).chain(iter::once(None)).enumerate() {
         let in_range = |key: &[u8]| {
             lower_bound.is_none_or(|lower| key >= lower)
                 && upper_bound.is_none_or(|upper| key < upper.as_slice())
         };
         for (map_index, (source_id, map)) in maps.iter().enumerate() {
-            let mut keys: Vec<&[u8]> = map.keys().copied().filter(|key| in_range(key)).collect();
-            if !keys.is_empty() {
-                keys.sort_unstable();
-                let source = Source::Map { keys, position: 0, map_index };
-                heap.push(Entry { source, source_id: *source_id });
-            }
+            let source = match map {
+                FrozenMapOf::Bytes(map) => {
+                    let mut keys: Vec<&[u8]> =
+                        map.keys().copied().filter(|key| in_range(key)).collect();
+                    if keys.is_empty() {
+                        continue;
+                    }
+                    keys.sort_unstable();
+                    Source::Map { keys, position: 0, map_index }
+                }
+                FrozenMapOf::Numeric { map, kind, words } => {
+                    let ranges = &numeric_key_ranges[map_index];
+                    let mut keys: Vec<NumericKey> = if ranges.is_empty() {
+                        map.keys().copied().collect()
+                    } else {
+                        map.keys()
+                            .zip(ranges)
+                            .filter(|(_, &key_range)| key_range as usize == range)
+                            .map(|(key, _)| *key)
+                            .collect()
+                    };
+                    if keys.is_empty() {
+                        continue;
+                    }
+                    keys.sort_unstable_by(|a, b| cmp_keys(*kind, words, *a, *b));
+                    let mut current = Vec::new();
+                    render_key(*kind, words, keys[0], &mut current);
+                    Source::NumericMap { keys, position: 0, map_index, kind: *kind, words, current }
+                }
+            };
+            heap.push(Entry { source, source_id: *source_id });
         }
 
         // The spilled entries stay in the heap from one range to the next,
@@ -546,7 +805,9 @@ where
 }
 
 /// How many keys of the maps of a bucket are sorted at a time, at most, roughly.
-const MAP_KEYS_PER_RANGE: usize = 1 << 17;
+///
+/// The tests use small ranges, so that their few keys are split into several ranges.
+const MAP_KEYS_PER_RANGE: usize = if cfg!(test) { 1 << 10 } else { 1 << 17 };
 /// How many keys are sampled per range to choose the bounds of the ranges.
 const SAMPLES_PER_RANGE: usize = 32;
 
@@ -555,15 +816,15 @@ const SAMPLES_PER_RANGE: usize = 32;
 ///
 /// The bounds are taken from a sample of the keys. The maps iterate in hash order,
 /// so the first keys of every map are a fair sample of all of them.
-fn map_key_ranges(maps: &[(usize, CacheMap<'_, '_>)]) -> Vec<Vec<u8>> {
+fn map_key_ranges(maps: &[(usize, FrozenMapOf<'_, '_>)]) -> Vec<Vec<u8>> {
     let total: usize = maps.iter().map(|(_, map)| map.len()).sum();
     let ranges = total.div_ceil(MAP_KEYS_PER_RANGE);
     if ranges <= 1 {
         return Vec::new();
     }
     let samples_per_map = (ranges * SAMPLES_PER_RANGE).div_ceil(maps.len());
-    let mut samples: Vec<&[u8]> =
-        maps.iter().flat_map(|(_, map)| map.keys().copied().take(samples_per_map)).collect();
+    let mut samples: Vec<Cow<'_, [u8]>> =
+        maps.iter().flat_map(|(_, map)| map.sample_keys(samples_per_map)).collect();
     samples.sort_unstable();
     samples.dedup();
     let mut bounds: Vec<Vec<u8>> =
@@ -580,11 +841,27 @@ type CacheMap<'a, 'extractor> = FrozenMap<
     FxBuildHasher,
 >;
 
+type NumericCacheMap<'a, 'extractor> =
+    FrozenMap<'a, 'extractor, NumericKey, DelAddBbbul<'extractor, BitPacker4x>, FxBuildHasher>;
+
 /// A sorted input of [`merge_caches_sorted`]: the entries one source spilled
 /// to disk, or the keys of its in-memory map, sorted beforehand.
 enum Source<'extractor> {
     Spilled(ReaderCursor<BufReader<File>>),
-    Map { keys: Vec<&'extractor [u8]>, position: usize, map_index: usize },
+    Map {
+        keys: Vec<&'extractor [u8]>,
+        position: usize,
+        map_index: usize,
+    },
+    /// The keys of a numeric map, sorted by their bytes, with the bytes of the current key.
+    NumericMap {
+        keys: Vec<NumericKey>,
+        position: usize,
+        map_index: usize,
+        kind: NumericKeyKind,
+        words: &'extractor [InternedWord<'extractor>],
+        current: Vec<u8>,
+    },
 }
 
 impl<'extractor> Source<'extractor> {
@@ -592,13 +869,16 @@ impl<'extractor> Source<'extractor> {
         match self {
             Source::Spilled(cursor) => cursor.current().map(|(key, _)| key),
             Source::Map { keys, position, .. } => keys.get(*position).copied(),
+            Source::NumericMap { keys, position, current, .. } => {
+                (*position < keys.len()).then_some(current.as_slice())
+            }
         }
     }
 
     fn merge_current_into(
         &self,
         output: &mut DelAddRoaringBitmap,
-        maps: &mut [(usize, CacheMap<'_, 'extractor>)],
+        maps: &mut [(usize, FrozenMapOf<'_, 'extractor>)],
     ) -> Result<()> {
         match self {
             Source::Spilled(cursor) => {
@@ -608,8 +888,17 @@ impl<'extractor> Source<'extractor> {
                 }
             }
             Source::Map { keys, position, map_index } => {
-                if let Some(bbbul) = maps[*map_index].1.get_mut(keys[*position]) {
-                    output.union_and_clear_bbbul(bbbul);
+                if let FrozenMapOf::Bytes(map) = &mut maps[*map_index].1 {
+                    if let Some(bbbul) = map.get_mut(keys[*position]) {
+                        output.union_and_clear_bbbul(bbbul);
+                    }
+                }
+            }
+            Source::NumericMap { keys, position, map_index, .. } => {
+                if let FrozenMapOf::Numeric { map, .. } = &mut maps[*map_index].1 {
+                    if let Some(bbbul) = map.get_mut(&keys[*position]) {
+                        output.union_and_clear_bbbul(bbbul);
+                    }
                 }
             }
         }
@@ -623,6 +912,16 @@ impl<'extractor> Source<'extractor> {
             Source::Map { keys, position, .. } => {
                 *position += 1;
                 Ok(*position < keys.len())
+            }
+            Source::NumericMap { keys, position, kind, words, current, .. } => {
+                *position += 1;
+                match keys.get(*position) {
+                    Some(key) => {
+                        render_key(*kind, words, *key, current);
+                        Ok(true)
+                    }
+                    None => Ok(false),
+                }
             }
         }
     }
@@ -664,15 +963,23 @@ impl PartialOrd for Entry<'_> {
 /// # Panics
 ///
 /// - If the bucket IDs in these frozen caches are not exactly the same.
+///
+/// The numeric caches cannot look up a key by its bytes: their buckets are merged with
+/// [`merge_caches_sorted`], which gives the same entries in ascending key order.
 pub fn merge_caches_by_source<F>(frozen: Vec<FrozenCache>, mut f: F) -> Result<()>
 where
     F: for<'a> FnMut(&'a [u8], DelAddRoaringBitmap) -> Result<()>,
 {
+    if frozen.iter().any(|cache| matches!(cache.cache, FrozenMapOf::Numeric { .. })) {
+        return merge_caches_sorted(frozen, f);
+    }
+
     let mut maps = Vec::new();
     let mut heap = BinaryHeap::new();
     let mut current_bucket = None;
     for FrozenCache { source_id, bucket_id, cache, spilled } in frozen {
         assert_eq!(*current_bucket.get_or_insert(bucket_id), bucket_id);
+        let FrozenMapOf::Bytes(cache) = cache else { unreachable!("checked above") };
         maps.push((source_id, cache));
         for reader in spilled {
             let mut cursor = reader.into_cursor()?;
@@ -1026,5 +1333,120 @@ mod tests {
 
         assert_eq!(merged.len(), expected.len());
         assert!(merged == expected);
+    }
+
+    /// Fills one numeric cache and one cache keyed on bytes per thread with the same entries,
+    /// each thread numbering its words in its own order, and merges them. Each thread spills
+    /// after `max_memory` bytes, and the first merge splits the keys into several ranges.
+    fn numeric_and_byte_entries(
+        kind: NumericKeyKind,
+        max_memory: Option<usize>,
+        sorted: bool,
+    ) -> [BTreeMap<Vec<u8>, (Vec<u32>, Vec<u32>)>; 2] {
+        use super::super::numeric_keys::WordInterner;
+
+        const THREADS: usize = 3;
+        const BUCKETS: usize = 2;
+        // Words that are prefixes of one another, or contain zero bytes, test the order.
+        let vocabulary: Vec<Vec<u8>> = (0..400u32)
+            .map(|i| match i % 4 {
+                0 => format!("w{}", i / 4).into_bytes(),
+                1 => format!("w{}x", i / 4).into_bytes(),
+                2 => [b"w".as_slice(), &(i / 4).to_string().into_bytes(), b"\0z"].concat(),
+                _ => format!("{}", i * 7919).into_bytes(),
+            })
+            .collect();
+
+        let mut results = Vec::new();
+        for numeric in [true, false] {
+            let allocs: Vec<Bump> = iter::repeat_with(Bump::new).take(THREADS).collect();
+            let mut interners: Vec<_> = allocs.iter().map(WordInterner::new_in).collect();
+            let mut caches: Vec<BalancedCaches> = allocs
+                .iter()
+                .map(|alloc| match numeric {
+                    true => BalancedCaches::new_numeric_in(kind, BUCKETS, max_memory, alloc),
+                    false => BalancedCaches::new_in(BUCKETS, max_memory, alloc),
+                })
+                .collect();
+
+            for (thread, (cache, interner)) in caches.iter_mut().zip(&mut interners).enumerate() {
+                for docid in 0..3_000u32 {
+                    // Each thread sees the words in a different order.
+                    let pick = |salt: u32| {
+                        let i = (docid.wrapping_mul(2_654_435_761) ^ salt) as usize;
+                        &vocabulary[(i + thread * 131) % vocabulary.len()]
+                    };
+                    let (first, second) = (pick(1), pick(2));
+                    let suffix = (docid % 5) as u16 * 300;
+                    let proximity = (docid % 7) as u8 + 1;
+                    let key = if numeric {
+                        let (a, b) = (interner.intern(first), interner.intern(second));
+                        match kind {
+                            NumericKeyKind::Word => NumericKey::word(a),
+                            NumericKeyKind::WordSuffix => NumericKey::word_suffix(a, suffix),
+                            NumericKeyKind::WordPair => NumericKey::word_pair(proximity, a, b),
+                        }
+                    } else {
+                        NumericKey::word(0)
+                    };
+                    let bytes = match kind {
+                        NumericKeyKind::Word => first.clone(),
+                        NumericKeyKind::WordSuffix => {
+                            [first.as_slice(), &[0], &suffix.to_be_bytes()].concat()
+                        }
+                        NumericKeyKind::WordPair => {
+                            [&[proximity][..], first, &[0], second].concat()
+                        }
+                    };
+                    let n = docid * THREADS as u32 + thread as u32;
+                    let del = docid % 11 == 0;
+                    match (numeric, del) {
+                        (true, true) => cache.insert_del_numeric(key, interner.words(), n),
+                        (true, false) => cache.insert_add_numeric(key, interner.words(), n),
+                        (false, true) => cache.insert_del_u32(&bytes, n),
+                        (false, false) => cache.insert_add_u32(&bytes, n),
+                    }
+                    .unwrap();
+                }
+            }
+            for (cache, interner) in caches.iter_mut().zip(interners) {
+                cache.set_words(interner.into_words());
+            }
+
+            let mut entries = BTreeMap::new();
+            for frozen in transpose_and_freeze_caches(&mut caches, false).unwrap() {
+                let mut previous: Option<Vec<u8>> = None;
+                let mut record = |key: &[u8], bitmap: DelAddRoaringBitmap| {
+                    if sorted {
+                        assert!(previous.as_deref().is_none_or(|previous| previous < key));
+                        previous = Some(key.to_vec());
+                    }
+                    let del = bitmap.del.unwrap_or_default().into_iter().collect();
+                    let add = bitmap.add.unwrap_or_default().into_iter().collect();
+                    assert!(entries.insert(key.to_vec(), (del, add)).is_none());
+                    Ok(())
+                };
+                if sorted {
+                    merge_caches_sorted(frozen, &mut record).unwrap();
+                } else {
+                    merge_caches_by_source(frozen, &mut record).unwrap();
+                }
+            }
+            results.push(entries);
+        }
+        results.try_into().unwrap()
+    }
+
+    #[test]
+    fn numeric_caches_merge_the_same_entries() {
+        for kind in [NumericKeyKind::Word, NumericKeyKind::WordSuffix, NumericKeyKind::WordPair] {
+            for max_memory in [None, Some(0), Some(32 * 1024)] {
+                for sorted in [true, false] {
+                    let [numeric, bytes] = numeric_and_byte_entries(kind, max_memory, sorted);
+                    assert!(numeric.len() > 100, "{kind:?}: {} keys", numeric.len());
+                    assert!(numeric == bytes, "{kind:?} {max_memory:?} sorted {sorted}");
+                }
+            }
+        }
     }
 }

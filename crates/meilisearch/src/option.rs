@@ -67,6 +67,7 @@ const MEILI_EXPERIMENTAL_DROP_SEARCH_AFTER: &str = "MEILI_EXPERIMENTAL_DROP_SEAR
 const MEILI_EXPERIMENTAL_NB_SEARCHES_PER_CORE: &str = "MEILI_EXPERIMENTAL_NB_SEARCHES_PER_CORE";
 const MEILI_EXPERIMENTAL_SEARCH_THREADS: &str = "MEILI_EXPERIMENTAL_SEARCH_THREADS";
 const MEILI_EXPERIMENTAL_WORD_PAIR_IDS: &str = "MEILI_EXPERIMENTAL_WORD_PAIR_IDS";
+const MEILI_EXPERIMENTAL_NUMERIC_CACHE_KEYS: &str = "MEILI_EXPERIMENTAL_NUMERIC_CACHE_KEYS";
 const MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE: &str = "MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE";
 const MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES: &str = "MEILI_EXPERIMENTAL_ORDERED_INDEX_WRITES";
 const MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER: &str = "MEILI_EXPERIMENTAL_WRITER_LEAF_FINGER";
@@ -893,6 +894,13 @@ pub struct IndexerOpts {
     #[clap(long, env = MEILI_EXPERIMENTAL_WORD_PAIR_IDS)]
     #[serde(default)]
     pub experimental_word_pair_ids: bool,
+    /// Experimental numeric cache keys. During a document import, each indexing thread gives
+    /// each distinct word a number, and the caches of the word databases and of the word pair
+    /// proximities are keyed on these numbers instead of on the bytes of the words. The numbers
+    /// are turned back into the same bytes before the caches are written to the database.
+    #[clap(long, env = MEILI_EXPERIMENTAL_NUMERIC_CACHE_KEYS)]
+    #[serde(default)]
+    pub experimental_numeric_cache_keys: bool,
     /// Experimental parallel cache freeze. Before a merge, the entries that the indexing threads
     /// spilled to disk are sorted and written on all the indexing threads, instead of on one.
     /// It shortens document imports that use many indexing threads.
@@ -934,6 +942,7 @@ impl IndexerOpts {
             skip_index_budget: _,
             experimental_config_embedder_failure_modes,
             experimental_word_pair_ids,
+            experimental_numeric_cache_keys,
             experimental_parallel_cache_freeze,
             experimental_ordered_index_writes,
             experimental_writer_leaf_finger,
@@ -964,6 +973,10 @@ impl IndexerOpts {
             experimental_word_pair_ids.to_string(),
         );
         export_to_env_if_not_present(
+            MEILI_EXPERIMENTAL_NUMERIC_CACHE_KEYS,
+            experimental_numeric_cache_keys.to_string(),
+        );
+        export_to_env_if_not_present(
             MEILI_EXPERIMENTAL_PARALLEL_CACHE_FREEZE,
             experimental_parallel_cache_freeze.to_string(),
         );
@@ -992,6 +1005,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             skip_index_budget,
             experimental_config_embedder_failure_modes,
             experimental_word_pair_ids,
+            experimental_numeric_cache_keys,
             experimental_parallel_cache_freeze,
             experimental_ordered_index_writes,
             experimental_writer_leaf_finger,
@@ -1014,6 +1028,7 @@ impl TryFrom<&IndexerOpts> for StaticIndexerConfig {
             max_positions_per_attributes: None,
             skip_index_budget: *skip_index_budget,
             word_pair_ids: *experimental_word_pair_ids,
+            numeric_cache_keys: *experimental_numeric_cache_keys,
             parallel_cache_freeze: *experimental_parallel_cache_freeze,
             ordered_index_writes: *experimental_ordered_index_writes,
             writer_leaf_finger: *experimental_writer_leaf_finger,

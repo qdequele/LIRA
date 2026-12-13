@@ -11,9 +11,13 @@ use super::tokenize_document::{tokenizer_builder, DocumentTokenizer};
 use super::{match_searchable_field, OneOrTwoTokenizers};
 use crate::docid_word_positions::{self, absolute_position};
 use crate::fields_ids_map::metadata::Metadata;
+use crate::update::del_add::DelAdd;
 use crate::update::new::channel::DocidWordPositionsSender;
 use crate::update::new::document::DocumentContext;
 use crate::update::new::extract::cache::BalancedCaches;
+use crate::update::new::extract::numeric_keys::{
+    InternedWord, NumericKey, NumericKeyKind, WordInterner,
+};
 use crate::update::new::indexer::document_changes::{
     extract, DocumentChanges, Extractor, IndexingContext,
 };
@@ -38,6 +42,10 @@ pub struct WordDocidsBalancedCaches<'extractor> {
     fid_word_count_docids: BalancedCaches<'extractor>,
     fid_word_count: HashMap<FieldId, (Option<usize>, Option<usize>)>,
     current_docid: Option<DocumentId>,
+    /// Set when the caches of the words are keyed on word numbers.
+    interner: Option<WordInterner<'extractor>>,
+    /// The number of the word of the last insertion, with an interner.
+    last_word_id: u32,
 }
 
 unsafe impl MostlySend for WordDocidsBalancedCaches<'_> {}
@@ -70,7 +78,117 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             fid_word_count_docids: BalancedCaches::new_in(buckets, max_memory, alloc),
             fid_word_count: HashMap::new(),
             current_docid: None,
+            interner: None,
+            last_word_id: 0,
         }
+    }
+
+    /// Caches whose word databases are keyed on the numbers this thread gives to its words.
+    /// The field word counts stay keyed on bytes.
+    pub fn new_numeric_in(
+        buckets: usize,
+        max_memory: Option<usize>,
+        alloc: &'extractor Bump,
+    ) -> Self {
+        use NumericKeyKind::{Word, WordSuffix};
+        Self {
+            word_fid_docids: BalancedCaches::new_numeric_in(WordSuffix, buckets, max_memory, alloc),
+            word_docids: BalancedCaches::new_numeric_in(Word, buckets, max_memory, alloc),
+            exact_word_docids: BalancedCaches::new_numeric_in(Word, buckets, max_memory, alloc),
+            word_position_docids: BalancedCaches::new_numeric_in(
+                WordSuffix, buckets, max_memory, alloc,
+            ),
+            fid_word_count_docids: BalancedCaches::new_in(buckets, max_memory, alloc),
+            fid_word_count: HashMap::new(),
+            current_docid: None,
+            interner: Some(WordInterner::new_in(alloc)),
+            last_word_id: 0,
+        }
+    }
+
+    /// Creates numeric caches when `numeric` is set, caches keyed on bytes otherwise.
+    pub fn new_maybe_numeric_in(
+        numeric: bool,
+        buckets: usize,
+        max_memory: Option<usize>,
+        alloc: &'extractor Bump,
+    ) -> Self {
+        if numeric {
+            Self::new_numeric_in(buckets, max_memory, alloc)
+        } else {
+            Self::new_in(buckets, max_memory, alloc)
+        }
+    }
+
+    /// The number of the word of the last insertion. Only meaningful for numeric caches.
+    pub(super) fn last_word_id(&self) -> u32 {
+        self.last_word_id
+    }
+
+    /// The words numbered so far, empty for caches keyed on bytes.
+    pub(super) fn interned_words(&self) -> &[InternedWord<'extractor>] {
+        self.interner.as_ref().map_or(&[], WordInterner::words)
+    }
+
+    /// The numeric counterpart of [`Self::insert_add_u32`] and [`Self::insert_del_u32`].
+    #[allow(clippy::too_many_arguments)]
+    fn insert_numeric(
+        &mut self,
+        side: DelAdd,
+        field_id: FieldId,
+        position: u16,
+        word: &str,
+        exact: bool,
+        field_db_extraction: FieldDbExtraction,
+        word_position_extraction: WordPositionExtraction,
+        docid: u32,
+        bump: &Bump,
+    ) -> Result<()> {
+        let interner = self.interner.as_mut().unwrap();
+        let id = interner.intern(word.as_bytes());
+        self.last_word_id = id;
+        let words = interner.words();
+        let insert = |cache: &mut BalancedCaches, key| match side {
+            DelAdd::Deletion => cache.insert_del_numeric(key, words, docid),
+            DelAdd::Addition => cache.insert_add_numeric(key, words, docid),
+        };
+
+        if exact {
+            insert(&mut self.exact_word_docids, NumericKey::word(id))?;
+        } else {
+            insert(&mut self.word_docids, NumericKey::word(id))?;
+        }
+
+        if field_db_extraction == FieldDbExtraction::Extract {
+            insert(&mut self.word_fid_docids, NumericKey::word_suffix(id, field_id))?;
+        }
+
+        if word_position_extraction == WordPositionExtraction::Extract {
+            let position = bucketed_position(position);
+            insert(&mut self.word_position_docids, NumericKey::word_suffix(id, position))?;
+        }
+
+        if self.current_docid.is_some_and(|id| docid != id) {
+            let mut buffer = BumpVec::with_capacity_in(size_of::<FieldId>() + 1, bump);
+            self.flush_fid_word_count(&mut buffer)?;
+        }
+
+        if field_db_extraction == FieldDbExtraction::Extract {
+            self.fid_word_count
+                .entry(field_id)
+                .and_modify(|(current_count, new_count)| match side {
+                    DelAdd::Deletion => *current_count.get_or_insert(0) += 1,
+                    DelAdd::Addition => *new_count.get_or_insert(0) += 1,
+                })
+                .or_insert(match side {
+                    DelAdd::Deletion => (Some(1), None),
+                    DelAdd::Addition => (None, Some(1)),
+                });
+        }
+
+        self.current_docid = Some(docid);
+
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -85,6 +203,19 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
         docid: u32,
         bump: &Bump,
     ) -> Result<()> {
+        if self.interner.is_some() {
+            return self.insert_numeric(
+                DelAdd::Addition,
+                field_id,
+                position,
+                word,
+                exact,
+                field_db_extraction,
+                word_position_extraction,
+                docid,
+                bump,
+            );
+        }
         let word_bytes = word.as_bytes();
         if exact {
             self.exact_word_docids.insert_add_u32(word_bytes, docid)?;
@@ -140,6 +271,19 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
         docid: u32,
         bump: &Bump,
     ) -> Result<()> {
+        if self.interner.is_some() {
+            return self.insert_numeric(
+                DelAdd::Deletion,
+                field_id,
+                position,
+                word,
+                exact,
+                field_db_extraction,
+                word_position_extraction,
+                docid,
+                bump,
+            );
+        }
         let word_bytes = word.as_bytes();
         if exact {
             self.exact_word_docids.insert_del_u32(word_bytes, docid)?;
@@ -230,16 +374,31 @@ impl<'extractor> WordDocidsCaches<'extractor> {
         }
     }
 
-    pub(super) fn push(&mut self, other: WordDocidsBalancedCaches<'extractor>) -> Result<()> {
+    /// Adds the caches of one thread, and returns the words their keys are numbered with
+    /// when they are numeric.
+    pub(super) fn push(
+        &mut self,
+        other: WordDocidsBalancedCaches<'extractor>,
+    ) -> Result<Option<&'extractor [InternedWord<'extractor>]>> {
         let WordDocidsBalancedCaches {
-            word_docids,
-            word_fid_docids,
-            exact_word_docids,
-            word_position_docids,
+            mut word_docids,
+            mut word_fid_docids,
+            mut exact_word_docids,
+            mut word_position_docids,
             fid_word_count_docids,
             fid_word_count: _,
             current_docid: _,
+            interner,
+            last_word_id: _,
         } = other;
+
+        let words = interner.map(WordInterner::into_words);
+        if let Some(words) = words {
+            word_docids.set_words(words);
+            word_fid_docids.set_words(words);
+            exact_word_docids.set_words(words);
+            word_position_docids.set_words(words);
+        }
 
         self.word_docids.push(word_docids);
         self.word_fid_docids.push(word_fid_docids);
@@ -247,7 +406,7 @@ impl<'extractor> WordDocidsCaches<'extractor> {
         self.word_position_docids.push(word_position_docids);
         self.fid_word_count_docids.push(fid_word_count_docids);
 
-        Ok(())
+        Ok(words)
     }
 }
 
@@ -259,13 +418,15 @@ pub struct WordDocidsExtractorData<'a, 'b> {
     max_memory_by_thread: Option<usize>,
     buckets: usize,
     searchable_attributes: Option<Vec<&'a str>>,
+    numeric_cache_keys: bool,
 }
 
 impl<'extractor> Extractor<'extractor> for WordDocidsExtractorData<'_, '_> {
     type Data = RefCell<Option<WordDocidsBalancedCaches<'extractor>>>;
 
     fn init_data(&self, extractor_alloc: &'extractor Bump) -> Result<Self::Data> {
-        Ok(RefCell::new(Some(WordDocidsBalancedCaches::new_in(
+        Ok(RefCell::new(Some(WordDocidsBalancedCaches::new_maybe_numeric_in(
+            self.numeric_cache_keys,
             self.buckets,
             self.max_memory_by_thread,
             extractor_alloc,
@@ -329,6 +490,7 @@ impl WordDocidsExtractors {
             max_memory_by_thread: indexing_context.grenad_parameters.max_memory_by_thread(),
             buckets: rayon::current_num_threads(),
             searchable_attributes: indexing_context.index.user_defined_searchable_fields(&rtxn)?,
+            numeric_cache_keys: indexing_context.grenad_parameters.numeric_cache_keys,
         };
         let datastore = ThreadLocal::new();
         {

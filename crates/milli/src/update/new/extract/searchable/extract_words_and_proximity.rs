@@ -4,7 +4,7 @@
 //! tokenizes every document twice; this extractor tokenizes once and feeds
 //! the two sets of caches.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::mem::size_of;
 
@@ -16,13 +16,15 @@ use super::extract_word_docids::{
     FieldDbExtraction, WordDocidsBalancedCaches, WordDocidsCaches, WordPositionExtraction,
 };
 use super::extract_word_pair_proximity_docids::{
-    build_key, process_document_tokens_with, PairWords, RcWords, WordIds,
+    process_document_tokens_with, PairWords, RcWords, ThreadWordIds, WordIds,
 };
 use super::match_searchable_field;
 use super::tokenize_document::{tokenizer_builder, DocumentTokenizer};
 use crate::proximity::MAX_DISTANCE;
+use crate::update::del_add::DelAdd;
 use crate::update::new::document::DocumentContext;
 use crate::update::new::extract::cache::BalancedCaches;
+use crate::update::new::extract::numeric_keys::NumericKeyKind;
 use crate::update::new::indexer::document_changes::{
     extract, DocumentChanges, Extractor, IndexingContext,
 };
@@ -49,6 +51,7 @@ struct WordsAndProximityExtractorData<'a, 'extractor> {
     buckets: usize,
     searchable_attributes: Option<Vec<&'a str>>,
     word_pair_ids: bool,
+    numeric_cache_keys: bool,
 }
 
 impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'extractor> {
@@ -61,17 +64,24 @@ impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'e
         // is on what an allocator holds, so each of the two sets of caches has the limit
         // that it had as a separate extraction.
         let proximity_alloc = &self.proximity_allocs.get_or_default().0;
+        let proximity = if self.numeric_cache_keys {
+            BalancedCaches::new_numeric_in(
+                NumericKeyKind::WordPair,
+                self.buckets,
+                self.max_memory_by_thread,
+                proximity_alloc,
+            )
+        } else {
+            BalancedCaches::new_in(self.buckets, self.max_memory_by_thread, proximity_alloc)
+        };
         Ok(RefCell::new(Some(WordsAndProximityBalancedCaches {
-            words: WordDocidsBalancedCaches::new_in(
+            words: WordDocidsBalancedCaches::new_maybe_numeric_in(
+                self.numeric_cache_keys,
                 self.buckets,
                 self.max_memory_by_thread,
                 extractor_alloc,
             ),
-            proximity: BalancedCaches::new_in(
-                self.buckets,
-                self.max_memory_by_thread,
-                proximity_alloc,
-            ),
+            proximity,
         })))
     }
 
@@ -86,6 +96,7 @@ impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'e
                 &self.tokenizer,
                 self.searchable_attributes.as_deref(),
                 self.word_pair_ids,
+                self.numeric_cache_keys,
                 change?,
             )?;
         }
@@ -132,6 +143,7 @@ impl WordsAndProximityExtractor {
             buckets: rayon::current_num_threads(),
             searchable_attributes: indexing_context.index.user_defined_searchable_fields(&rtxn)?,
             word_pair_ids: indexing_context.grenad_parameters.word_pair_ids,
+            numeric_cache_keys: indexing_context.grenad_parameters.numeric_cache_keys,
         };
         let datastore = ThreadLocal::new();
         {
@@ -150,8 +162,11 @@ impl WordsAndProximityExtractor {
 
         let mut words = WordDocidsCaches::new();
         let mut proximity = Vec::new();
-        for caches in datastore.into_iter().flat_map(RefCell::into_inner) {
-            words.push(caches.words)?;
+        for mut caches in datastore.into_iter().flat_map(RefCell::into_inner) {
+            // The pairs are numbered with the words of the same thread.
+            if let Some(interned) = words.push(caches.words)? {
+                caches.proximity.set_words(interned);
+            }
             proximity.push(caches.proximity);
         }
 
@@ -159,27 +174,33 @@ impl WordsAndProximityExtractor {
     }
 }
 
-/// Whether the tokens of a version of a document are removed from or added to the index.
-#[derive(Clone, Copy)]
-enum Side {
-    Del,
-    Add,
-}
-
 fn extract_document_change(
     context: &DocumentContext<RefCell<Option<WordsAndProximityBalancedCaches<'_>>>>,
     document_tokenizer: &DocumentTokenizer,
     searchable_attributes: Option<&[&str]>,
     word_pair_ids: bool,
+    numeric_cache_keys: bool,
     document_change: DocumentChange,
 ) -> Result<()> {
-    if word_pair_ids {
+    if numeric_cache_keys {
+        // The word caches number the words of the thread: the pairs reuse these numbers.
+        let last_word_id = Cell::new(0);
+        extract_document_change_with(
+            context,
+            document_tokenizer,
+            searchable_attributes,
+            &mut ThreadWordIds { last_word_id: &last_word_id },
+            Some(&last_word_id),
+            document_change,
+        )
+    } else if word_pair_ids {
         let mut pair_words = WordIds::new_in(&context.doc_alloc);
         extract_document_change_with(
             context,
             document_tokenizer,
             searchable_attributes,
             &mut pair_words,
+            None,
             document_change,
         )
     } else {
@@ -188,6 +209,7 @@ fn extract_document_change(
             document_tokenizer,
             searchable_attributes,
             &mut RcWords,
+            None,
             document_change,
         )
     }
@@ -198,6 +220,8 @@ fn extract_document_change_with<W: PairWords>(
     document_tokenizer: &DocumentTokenizer,
     searchable_attributes: Option<&[&str]>,
     pair_words: &mut W,
+    // Where the word caches put the number of each token, when they number the words.
+    last_word_id: Option<&Cell<u32>>,
     document_change: DocumentChange,
 ) -> Result<()> {
     let index = context.index;
@@ -232,7 +256,7 @@ fn extract_document_change_with<W: PairWords>(
 
     macro_rules! process {
         ($document:expr, $side:expr) => {{
-            let side: Side = $side;
+            let side: DelAdd = $side;
             process_document_tokens_with(
                 $document,
                 document_tokenizer,
@@ -243,31 +267,37 @@ fn extract_document_change_with<W: PairWords>(
                         .id_with_metadata_or_insert(field_name)
                         .ok_or(UserError::AttributeLimitReached.into())
                 },
-                &mut |fname: &str, fid: FieldId, pos: u16, word: &str| match side {
-                    Side::Del => words.insert_del_u32(
-                        fid,
-                        pos,
-                        word,
-                        is_exact(fname, word),
-                        FieldDbExtraction::Extract,
-                        word_position_enabled,
-                        docid,
-                        doc_alloc,
-                    ),
-                    Side::Add => words.insert_add_u32(
-                        fid,
-                        pos,
-                        word,
-                        is_exact(fname, word),
-                        FieldDbExtraction::Extract,
-                        word_position_enabled,
-                        docid,
-                        doc_alloc,
-                    ),
+                &mut |fname: &str, fid: FieldId, pos: u16, word: &str| {
+                    let inserted = match side {
+                        DelAdd::Deletion => words.insert_del_u32(
+                            fid,
+                            pos,
+                            word,
+                            is_exact(fname, word),
+                            FieldDbExtraction::Extract,
+                            word_position_enabled,
+                            docid,
+                            doc_alloc,
+                        ),
+                        DelAdd::Addition => words.insert_add_u32(
+                            fid,
+                            pos,
+                            word,
+                            is_exact(fname, word),
+                            FieldDbExtraction::Extract,
+                            word_position_enabled,
+                            docid,
+                            doc_alloc,
+                        ),
+                    };
+                    if let Some(last_word_id) = last_word_id {
+                        last_word_id.set(words.last_word_id());
+                    }
+                    inserted
                 },
                 &mut |(w1, w2), prox| match side {
-                    Side::Del => del_word_pair_proximity.push(((w1, w2), prox)),
-                    Side::Add => add_word_pair_proximity.push(((w1, w2), prox)),
+                    DelAdd::Deletion => del_word_pair_proximity.push(((w1, w2), prox)),
+                    DelAdd::Addition => add_word_pair_proximity.push(((w1, w2), prox)),
                 },
             )?
         }};
@@ -275,7 +305,7 @@ fn extract_document_change_with<W: PairWords>(
 
     match document_change {
         DocumentChange::Deletion(inner) => {
-            process!(inner.current(rtxn, index, context.db_fields_ids_map)?, Side::Del);
+            process!(inner.current(rtxn, index, context.db_fields_ids_map)?, DelAdd::Deletion);
         }
         DocumentChange::Update(inner) => {
             if !inner.has_changed_for_fields(
@@ -287,26 +317,32 @@ fn extract_document_change_with<W: PairWords>(
                 return Ok(());
             }
 
-            process!(inner.current(rtxn, index, context.db_fields_ids_map)?, Side::Del);
-            process!(inner.merged(rtxn, index, context.db_fields_ids_map)?, Side::Add);
+            process!(inner.current(rtxn, index, context.db_fields_ids_map)?, DelAdd::Deletion);
+            process!(inner.merged(rtxn, index, context.db_fields_ids_map)?, DelAdd::Addition);
         }
         DocumentChange::Insertion(inner) => {
-            process!(inner.inserted(), Side::Add);
+            process!(inner.inserted(), DelAdd::Addition);
         }
     }
 
-    del_word_pair_proximity.sort_unstable();
-    del_word_pair_proximity.dedup_by(|(k1, _), (k2, _)| k1 == k2);
-    for ((w1, w2), prox) in del_word_pair_proximity.iter() {
-        let key = build_key(*prox, pair_words.text(w1), pair_words.text(w2), &mut key_buffer);
-        proximity.insert_del_u32(key, docid)?;
-    }
-
-    add_word_pair_proximity.sort_unstable();
-    add_word_pair_proximity.dedup_by(|(k1, _), (k2, _)| k1 == k2);
-    for ((w1, w2), prox) in add_word_pair_proximity.iter() {
-        let key = build_key(*prox, pair_words.text(w1), pair_words.text(w2), &mut key_buffer);
-        proximity.insert_add_u32(key, docid)?;
+    let interned = words.interned_words();
+    for (side, pairs) in [
+        (DelAdd::Deletion, &mut del_word_pair_proximity),
+        (DelAdd::Addition, &mut add_word_pair_proximity),
+    ] {
+        pairs.sort_unstable();
+        pairs.dedup_by(|(k1, _), (k2, _)| k1 == k2);
+        for ((w1, w2), prox) in pairs.iter() {
+            pair_words.insert_pair(
+                proximity,
+                side,
+                (w1, w2),
+                *prox,
+                docid,
+                interned,
+                &mut key_buffer,
+            )?;
+        }
     }
 
     let buffer_size = size_of::<FieldId>();
@@ -407,5 +443,126 @@ mod tests {
         let on = word_databases(&indexes[1]);
         assert!(off[2].len() > 1000, "too few word pairs: {}", off[2].len());
         assert_eq!(off, on);
+    }
+
+    /// Every entry of every named database, except the creation and update dates and the
+    /// documents stats. These stats are estimated from the number of pages of the documents
+    /// database, which depends on the order in which the threads write the documents.
+    fn all_databases(index: &Index) -> Vec<(&'static str, Vec<(Vec<u8>, Vec<u8>)>)> {
+        use crate::index::db_name::*;
+        use crate::index::main_key::{CREATED_AT_KEY, DOCUMENTS_STATS, UPDATED_AT_KEY};
+
+        let names = [
+            MAIN,
+            WORD_DOCIDS,
+            EXACT_WORD_DOCIDS,
+            SYNONYMS,
+            WORD_PREFIX_DOCIDS,
+            EXACT_WORD_PREFIX_DOCIDS,
+            EXTERNAL_DOCUMENTS_IDS,
+            DOCID_WORD_POSITIONS,
+            WORD_PAIR_PROXIMITY_DOCIDS,
+            WORD_POSITION_DOCIDS,
+            WORD_FIELD_ID_DOCIDS,
+            WORD_PREFIX_POSITION_DOCIDS,
+            WORD_PREFIX_FIELD_ID_DOCIDS,
+            FIELD_ID_WORD_COUNT_DOCIDS,
+            FACET_ID_F64_DOCIDS,
+            FACET_ID_EXISTS_DOCIDS,
+            FACET_ID_IS_NULL_DOCIDS,
+            FACET_ID_IS_EMPTY_DOCIDS,
+            FACET_ID_STRING_DOCIDS,
+            FACET_ID_NORMALIZED_STRING_STRINGS,
+            FACET_ID_STRING_FST,
+            FIELD_ID_DOCID_FACET_F64S,
+            FIELD_ID_DOCID_FACET_STRINGS,
+            VECTOR_EMBEDDER_CATEGORY_ID,
+            SHARD_DOCIDS,
+            DOCUMENTS,
+        ];
+        let rtxn = index.read_txn().unwrap();
+        names
+            .into_iter()
+            .map(|name| {
+                let db =
+                    zerodb_typed::Database::<Bytes, Bytes>::open(&index.env, &rtxn, Some(name))
+                        .unwrap()
+                        .unwrap_or_else(|| panic!("no database {name}"));
+                let entries = db
+                    .iter(&rtxn)
+                    .unwrap()
+                    .map(|e| e.map(|(k, v)| (k.to_vec(), v.to_vec())).unwrap())
+                    .filter(|(k, _)| {
+                        name != MAIN
+                            || ![CREATED_AT_KEY, UPDATED_AT_KEY, DOCUMENTS_STATS]
+                                .iter()
+                                .any(|skipped| k == skipped.as_bytes())
+                    })
+                    .collect();
+                (name, entries)
+            })
+            .collect()
+    }
+
+    /// Indexes, updates and deletes documents with the given options and proximity precision.
+    fn index_with(
+        numeric_cache_keys: bool,
+        word_pair_ids: bool,
+        ordered_index_writes: bool,
+        proximity_precision: crate::proximity::ProximityPrecision,
+    ) -> TempIndex {
+        let mut index = TempIndex::new();
+        index.indexer_config.numeric_cache_keys = numeric_cache_keys;
+        index.indexer_config.word_pair_ids = word_pair_ids;
+        index.indexer_config.ordered_index_writes = ordered_index_writes;
+        index
+            .update_settings(|settings| {
+                settings.set_exact_attributes(["title".to_string()].into_iter().collect());
+                settings.set_proximity_precision(proximity_precision);
+            })
+            .unwrap();
+        let first = documents(0..300, 0);
+        index.add_documents(documents!(first)).unwrap();
+        let second = documents(150..450, 1);
+        index.add_documents(documents!(second)).unwrap();
+        index.delete_documents((0..300).step_by(7).map(|i| i.to_string()).collect());
+        index
+    }
+
+    /// The caches keyed on word numbers write the same bytes in every database as the caches
+    /// keyed on the bytes of the words, for insertions, updates and deletions, with either
+    /// merge of the caches and either proximity precision.
+    #[test]
+    fn numeric_cache_keys_write_the_same_databases() {
+        use crate::proximity::ProximityPrecision::{ByAttribute, ByWord};
+
+        for (precision, ordered_index_writes) in
+            [(ByWord, false), (ByWord, true), (ByAttribute, false), (ByAttribute, true)]
+        {
+            let off = all_databases(&index_with(false, false, ordered_index_writes, precision));
+            for word_pair_ids in [false, true] {
+                let on = all_databases(&index_with(
+                    true,
+                    word_pair_ids,
+                    ordered_index_writes,
+                    precision,
+                ));
+                for ((name, off), (_, on)) in off.iter().zip(&on) {
+                    assert!(
+                        off == on,
+                        "{name} differs ({precision:?}, ordered writes {ordered_index_writes}, \
+                         word pair ids {word_pair_ids}): {} entries off, {} on",
+                        off.len(),
+                        on.len()
+                    );
+                }
+            }
+            let entries = |name| off.iter().find(|(n, _)| *n == name).unwrap().1.len();
+            assert!(entries(crate::index::db_name::WORD_DOCIDS) > 10);
+            assert!(entries(crate::index::db_name::EXACT_WORD_DOCIDS) > 10);
+            if precision == ByWord {
+                assert!(entries(crate::index::db_name::WORD_PAIR_PROXIMITY_DOCIDS) > 1000);
+            }
+        }
     }
 }
