@@ -1179,7 +1179,7 @@ Measured on 2026-12-13 on an AWS `c8gd.8xlarge` in `eu-west-1` (32 vCPU, Gravito
 
 ## 20. Fields filtered only for equality keep only what equality needs, behind two options
 
-Status: open (PR to come). Off by default.
+Status: open in [#60](https://github.com/qdequele/LIRA/pull/60). Off by default.
 
 ### What
 
