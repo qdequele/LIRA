@@ -1179,7 +1179,7 @@ Measured on 2026-12-13 on an AWS `c8gd.8xlarge` in `eu-west-1` (32 vCPU, Gravito
 
 ## 22. `proximityPrecision: none` and `wordAttributeIndex: whenNeeded`: an index without proximity or words by attribute
 
-Status: open. Opt-in: the defaults stay `byWord` and `always`.
+Status: open ([#62](https://github.com/qdequele/LIRA/pull/62)). Opt-in: the defaults stay `byWord` and `always`.
 
 ### What
 
