@@ -8629,7 +8629,7 @@ dependencies = [
 [[package]]
 name = "zerodb"
 version = "0.2.0"
-source = "git+https://github.com/qdequele/ZeroDB.git?rev=8372b981b071f5a0cbaf077885f84cc2c717757e#8372b981b071f5a0cbaf077885f84cc2c717757e"
+source = "git+https://github.com/qdequele/ZeroDB.git?rev=3e1a34bcb8953fa7f77cd8c92666559fc22d4359#3e1a34bcb8953fa7f77cd8c92666559fc22d4359"
 dependencies = [
  "libc",
  "zerodb-core",
@@ -8639,7 +8639,7 @@ dependencies = [
 [[package]]
 name = "zerodb-core"
 version = "0.2.0"
-source = "git+https://github.com/qdequele/ZeroDB.git?rev=8372b981b071f5a0cbaf077885f84cc2c717757e#8372b981b071f5a0cbaf077885f84cc2c717757e"
+source = "git+https://github.com/qdequele/ZeroDB.git?rev=3e1a34bcb8953fa7f77cd8c92666559fc22d4359#3e1a34bcb8953fa7f77cd8c92666559fc22d4359"
 dependencies = [
  "loom 0.7.3",
  "thiserror 2.0.21",
@@ -8648,7 +8648,7 @@ dependencies = [
 [[package]]
 name = "zerodb-io"
 version = "0.2.0"
-source = "git+https://github.com/qdequele/ZeroDB.git?rev=8372b981b071f5a0cbaf077885f84cc2c717757e#8372b981b071f5a0cbaf077885f84cc2c717757e"
+source = "git+https://github.com/qdequele/ZeroDB.git?rev=3e1a34bcb8953fa7f77cd8c92666559fc22d4359#3e1a34bcb8953fa7f77cd8c92666559fc22d4359"
 dependencies = [
  "libc",
  "memmap2",
@@ -8659,7 +8659,7 @@ dependencies = [
 [[package]]
 name = "zerodb-typed"
 version = "0.2.0"
-source = "git+https://github.com/qdequele/ZeroDB.git?rev=8372b981b071f5a0cbaf077885f84cc2c717757e#8372b981b071f5a0cbaf077885f84cc2c717757e"
+source = "git+https://github.com/qdequele/ZeroDB.git?rev=3e1a34bcb8953fa7f77cd8c92666559fc22d4359#3e1a34bcb8953fa7f77cd8c92666559fc22d4359"
 dependencies = [
  "bincode",
  "byteorder",

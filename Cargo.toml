@@ -43,8 +43,9 @@ license = "MIT"
 
 [workspace.dependencies]
 # Storage: ZeroDB's typed API (IRBench design 05), pinned to a commit of
-# ZeroDB's branch qdequele/zerodb-typed-spike.
-zerodb-typed = { git = "https://github.com/qdequele/ZeroDB.git", rev = "8372b981b071f5a0cbaf077885f84cc2c717757e" }
+# ZeroDB's main branch (the merge of ZeroDB#203: the any-leaf finger of ADR-0053
+# with its back-off).
+zerodb-typed = { git = "https://github.com/qdequele/ZeroDB.git", rev = "3e1a34bcb8953fa7f77cd8c92666559fc22d4359" }
 tikv-jemallocator = {version = "0.7.0", features = ["override_allocator_on_supported_platforms"]}
 
 [profile.release]
