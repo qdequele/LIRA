@@ -49,6 +49,9 @@ pub struct WordDocidsBalancedCaches<'extractor> {
     /// Whether the words go in `word_fid_docids`. The index skips this database when its
     /// settings cannot use it.
     word_fid: bool,
+    /// Whether the word positions go in `word_position_docids`. The index skips this database
+    /// when its settings cannot use it.
+    word_position: bool,
 }
 
 unsafe impl MostlySend for WordDocidsBalancedCaches<'_> {}
@@ -97,6 +100,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             interner: None,
             last_word_id: 0,
             word_fid: true,
+            word_position: true,
         }
     }
 
@@ -121,12 +125,19 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             interner: Some(WordInterner::new_in(alloc)),
             last_word_id: 0,
             word_fid: true,
+            word_position: true,
         }
     }
 
     /// Sets whether the words go in `word_fid_docids`.
     pub fn with_word_fid(mut self, word_fid: bool) -> Self {
         self.word_fid = word_fid;
+        self
+    }
+
+    /// Sets whether the word positions go in `word_position_docids`.
+    pub fn with_word_position(mut self, word_position: bool) -> Self {
+        self.word_position = word_position;
         self
     }
 
@@ -187,7 +198,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             insert(&mut self.word_fid_docids, NumericKey::word_suffix(id, field_id))?;
         }
 
-        if word_position_extraction == WordPositionExtraction::Extract {
+        if self.word_position && word_position_extraction == WordPositionExtraction::Extract {
             let position = bucketed_position(position);
             insert(&mut self.word_position_docids, NumericKey::word_suffix(id, position))?;
         }
@@ -258,7 +269,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             self.word_fid_docids.insert_add_u32(&buffer, docid)?;
         }
 
-        if word_position_extraction == WordPositionExtraction::Extract {
+        if self.word_position && word_position_extraction == WordPositionExtraction::Extract {
             let position = bucketed_position(position);
             buffer.clear();
             buffer.extend_from_slice(word_bytes);
@@ -326,7 +337,7 @@ impl<'extractor> WordDocidsBalancedCaches<'extractor> {
             self.word_fid_docids.insert_del_u32(&buffer, docid)?;
         }
 
-        if word_position_extraction == WordPositionExtraction::Extract {
+        if self.word_position && word_position_extraction == WordPositionExtraction::Extract {
             let position = bucketed_position(position);
             buffer.clear();
             buffer.extend_from_slice(word_bytes);
@@ -415,6 +426,7 @@ impl<'extractor> WordDocidsCaches<'extractor> {
             interner,
             last_word_id: _,
             word_fid: _,
+            word_position: _,
         } = other;
 
         let words = interner.map(WordInterner::into_words);
@@ -446,6 +458,8 @@ pub struct WordDocidsExtractorData<'a, 'b> {
     numeric_cache_keys: bool,
     /// Whether the index holds `word_fid_docids`.
     word_fid: bool,
+    /// Whether the index holds `word_position_docids`.
+    word_position: bool,
 }
 
 impl<'extractor> Extractor<'extractor> for WordDocidsExtractorData<'_, '_> {
@@ -459,7 +473,8 @@ impl<'extractor> Extractor<'extractor> for WordDocidsExtractorData<'_, '_> {
                 self.max_memory_by_thread,
                 extractor_alloc,
             )
-            .with_word_fid(self.word_fid),
+            .with_word_fid(self.word_fid)
+            .with_word_position(self.word_position),
         )))
     }
 
@@ -522,6 +537,7 @@ impl WordDocidsExtractors {
             searchable_attributes: indexing_context.index.user_defined_searchable_fields(&rtxn)?,
             numeric_cache_keys: indexing_context.grenad_parameters.numeric_cache_keys,
             word_fid: indexing_context.index.has_word_fid_docids(&rtxn)?,
+            word_position: indexing_context.index.has_word_position_docids(&rtxn)?,
         };
         let datastore = ThreadLocal::new();
         {
@@ -852,12 +868,12 @@ impl WordDocidsExtractors {
 
         let mut action = ActionToOperate::SkipDocument;
 
-        let old_word_position_enabled = if settings_delta.old_word_position().enabled {
+        let old_word_position_enabled = if settings_delta.old_word_position_docids() {
             WordPositionExtraction::Extract
         } else {
             WordPositionExtraction::Skip
         };
-        let new_word_position_enabled = if settings_delta.new_word_position().enabled {
+        let new_word_position_enabled = if settings_delta.new_word_position_docids() {
             WordPositionExtraction::Extract
         } else {
             WordPositionExtraction::Skip

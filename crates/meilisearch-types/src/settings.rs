@@ -15,7 +15,7 @@ pub use milli::update::ChatSettings;
 use milli::update::Setting;
 use milli::vector::db::IndexEmbeddingConfig;
 use milli::word_attribute_index::WordAttributeIndex;
-use milli::word_position_enabled::WordPosition;
+use milli::word_position_enabled::{WordPosition, WordPositionIndex};
 use milli::{
     Criterion, CriterionError, FilterableAttributesRule, ForeignKey, Index,
     DEFAULT_VALUES_PER_FACET,
@@ -181,6 +181,14 @@ pub struct WordPositionSettings {
         skip_serializing_if = "Setting::is_not_set",
     )]
     pub enabled: Setting<bool>,
+    /// When the index stores the positions of the words: `always`, or `whenNeeded` (only when the `attribute`, `wordPosition` or `exactness` ranking rule reads them). Shown only when it is `whenNeeded`.
+    #[request(
+        schema_type = Option<WordPositionIndexView>,
+        schema_default = json!("always"),
+        example = json!(WordPositionIndexView::WhenNeeded),
+        skip_serializing_if = "Setting::is_not_set",
+    )]
+    pub index: Setting<WordPositionIndexView>,
 }
 
 /// Faceting: maximum number of facet values and how they are sorted.
@@ -1052,14 +1060,22 @@ pub fn apply_settings_to_builder(
     }
 
     match word_position {
-        Setting::Set(ref value) => match value.enabled {
-            Setting::Set(val) => builder.set_word_position(val),
-            Setting::Reset => builder.reset_word_position(),
-            Setting::NotSet => (),
-        },
+        Setting::Set(ref value) => {
+            match value.enabled {
+                Setting::Set(val) => builder.set_word_position(val),
+                Setting::Reset => builder.reset_word_position(),
+                Setting::NotSet => (),
+            }
+            match value.index {
+                Setting::Set(val) => builder.set_word_position_index(val.into()),
+                Setting::Reset => builder.reset_word_position_index(),
+                Setting::NotSet => (),
+            }
+        }
         Setting::Reset => {
             // all word position settings need to be reset here.
             builder.reset_word_position();
+            builder.reset_word_position_index();
         }
         Setting::NotSet => (),
     }
@@ -1232,8 +1248,17 @@ pub fn settings(
         disable_on_numbers: Setting::Set(disable_on_numbers),
     };
 
-    let WordPosition { enabled: word_position_enabled } = index.word_position(rtxn)?;
-    let word_position = WordPositionSettings { enabled: Setting::Set(word_position_enabled) };
+    let WordPosition { enabled: word_position_enabled, index: word_position_index } =
+        index.word_position(rtxn)?;
+    let word_position = WordPositionSettings {
+        enabled: Setting::Set(word_position_enabled),
+        // Shown only when it is not the default, so that the settings of an index that does
+        // not use it read as before.
+        index: match word_position_index {
+            WordPositionIndex::Always => Setting::NotSet,
+            WordPositionIndex::WhenNeeded => Setting::Set(WordPositionIndexView::WhenNeeded),
+        },
+    };
 
     let faceting = FacetingSettings {
         max_values_per_facet: Setting::Set(
@@ -1522,6 +1547,32 @@ impl From<WordAttributeIndexView> for WordAttributeIndex {
         match value {
             WordAttributeIndexView::Always => WordAttributeIndex::Always,
             WordAttributeIndexView::WhenNeeded => WordAttributeIndex::WhenNeeded,
+        }
+    }
+}
+
+#[routes::request(setting, no_error)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WordPositionIndexView {
+    #[default]
+    Always,
+    WhenNeeded,
+}
+
+impl From<WordPositionIndex> for WordPositionIndexView {
+    fn from(value: WordPositionIndex) -> Self {
+        match value {
+            WordPositionIndex::Always => WordPositionIndexView::Always,
+            WordPositionIndex::WhenNeeded => WordPositionIndexView::WhenNeeded,
+        }
+    }
+}
+
+impl From<WordPositionIndexView> for WordPositionIndex {
+    fn from(value: WordPositionIndexView) -> Self {
+        match value {
+            WordPositionIndexView::Always => WordPositionIndex::Always,
+            WordPositionIndexView::WhenNeeded => WordPositionIndex::WhenNeeded,
         }
     }
 }

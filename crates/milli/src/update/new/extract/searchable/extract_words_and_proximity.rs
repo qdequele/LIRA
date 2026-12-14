@@ -54,6 +54,8 @@ struct WordsAndProximityExtractorData<'a, 'extractor> {
     numeric_cache_keys: bool,
     /// Whether the index holds `word_fid_docids`.
     word_fid: bool,
+    /// Whether the index holds `word_position_docids`.
+    word_position: bool,
 }
 
 impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'extractor> {
@@ -83,7 +85,8 @@ impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'e
                 self.max_memory_by_thread,
                 extractor_alloc,
             )
-            .with_word_fid(self.word_fid),
+            .with_word_fid(self.word_fid)
+            .with_word_position(self.word_position),
             proximity,
         })))
     }
@@ -148,6 +151,7 @@ impl WordsAndProximityExtractor {
             word_pair_ids: indexing_context.grenad_parameters.word_pair_ids,
             numeric_cache_keys: indexing_context.grenad_parameters.numeric_cache_keys,
             word_fid: indexing_context.index.has_word_fid_docids(&rtxn)?,
+            word_position: indexing_context.index.has_word_position_docids(&rtxn)?,
         };
         let datastore = ThreadLocal::new();
         {
