@@ -1349,7 +1349,7 @@ Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores), local and indicat
 
 ## 23. `wordPosition.index: whenNeeded`: word positions only for the rules that read them
 
-Status: open ([#63](https://github.com/qdequele/LIRA/pull/63)). Opt-in: the default stays `always`.
+Status: merged on 2026-12-14 ([#63](https://github.com/qdequele/LIRA/pull/63)). Opt-in: the default stays `always`.
 
 ### What
 
