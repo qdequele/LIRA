@@ -9,3 +9,4 @@ mod stemming;
 mod tokenizer_customization;
 mod vectors;
 mod word_attribute_index;
+mod word_position_index;

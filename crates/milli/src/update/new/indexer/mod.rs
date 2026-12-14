@@ -344,7 +344,7 @@ where
         index.exact_word_prefix_docids.clear(wtxn)?;
     }
 
-    if !settings_delta.new_word_position().enabled {
+    if !settings_delta.new_word_position_docids() {
         index.word_position_docids.clear(wtxn)?;
         index.word_prefix_position_docids.clear(wtxn)?;
     }
@@ -503,11 +503,14 @@ where
                 )?;
             }
 
-            // When the settings start to need the databases of the words by attribute,
-            // the word prefixes did not change: their `word_prefix_fid_docids` are computed
-            // from the `word_fid_docids` that this change built.
-            if !settings_delta.old_word_fid_docids()
-                && settings_delta.new_word_fid_docids()
+            // When the settings start to need the databases of the words by attribute or
+            // of the word positions, the word prefixes did not change: the prefix database
+            // is computed from the word database that this change built.
+            let build_word_fid =
+                !settings_delta.old_word_fid_docids() && settings_delta.new_word_fid_docids();
+            let build_word_position = !settings_delta.old_word_position_docids()
+                && settings_delta.new_word_position_docids();
+            if (build_word_fid || build_word_position)
                 && *settings_delta.new_prefix_search() == PrefixSearch::IndexingTime
             {
                 let prefixes_fst = index.words_prefixes_fst(wtxn)?;
@@ -518,9 +521,16 @@ where
                     let Some(prefix) = MiniString::new(prefix) else { continue };
                     modified.insert(prefix);
                 }
-                post_processing::compute_word_prefix_fid_docids_from_sources(
-                    index, wtxn, &modified, progress,
-                )?;
+                if build_word_fid {
+                    post_processing::compute_word_prefix_fid_docids_from_sources(
+                        index, wtxn, &modified, progress,
+                    )?;
+                }
+                if build_word_position {
+                    post_processing::compute_word_prefix_position_docids_from_sources(
+                        index, wtxn, &modified, progress,
+                    )?;
+                }
             }
 
             Ok::<_, crate::Error>(())
