@@ -1349,7 +1349,7 @@ Measured on 2026-12-13 on a MacBook (Apple silicon, 12 cores), local and indicat
 
 ## 24. Documents written in id order and appended, behind `--experimental-ordered-document-writes`
 
-Status: open ([#PR](https://github.com/qdequele/LIRA/pull/PR)). Off by default.
+Status: open ([#65](https://github.com/qdequele/LIRA/pull/65)). Off by default.
 
 ### What
 
