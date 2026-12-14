@@ -40,11 +40,21 @@ use crate::{
 #[derive(Default)]
 pub struct IndexOperations<'pl> {
     operations: Vec<Payload<'pl>>,
+    new_documents_in_id_order: bool,
 }
 
 impl<'pl> IndexOperations<'pl> {
     pub fn new() -> Self {
-        Self { operations: Default::default() }
+        Self { operations: Default::default(), new_documents_in_id_order: false }
+    }
+
+    /// Orders the document changes so that the new documents come last, in ascending
+    /// document id order, after the changes of the existing documents in payload order.
+    /// Without it, every change comes in payload order. Within a payload the new documents
+    /// get ascending ids, but several payloads are not ordered by id
+    /// (`--experimental-ordered-document-writes`).
+    pub fn set_new_documents_in_id_order(&mut self, new_documents_in_id_order: bool) {
+        self.new_documents_in_id_order = new_documents_in_id_order;
     }
 
     pub fn push_raw_operation(&mut self, payload: Payload<'pl>) {
@@ -103,7 +113,7 @@ impl<'pl> IndexOperations<'pl> {
         shards: Option<&'pl Shards>,
     ) -> Result<(DocumentOperationChanges<'pl>, Vec<PayloadStats>, Option<PrimaryKey<'pl>>)> {
         progress.update_progress(IndexingStep::PreparingPayloads);
-        let Self { operations } = self;
+        let Self { operations, new_documents_in_id_order } = self;
 
         let db_fields_ids_map = index.fields_ids_map(rtxn)?;
 
@@ -231,8 +241,19 @@ impl<'pl> IndexOperations<'pl> {
         // And finally sort them. This clearly speeds up reading the update files.
         progress.update_progress(IndexingStep::ReorderingPayloadOffsets);
         let docids_version_offsets = docids_version_offsets.into_bump_slice_mut();
-        docids_version_offsets
-            .par_sort_unstable_by_key(|(_, po)| first_update_pointer(po.operations).unwrap_or(0));
+        if new_documents_in_id_order {
+            docids_version_offsets.par_sort_unstable_by_key(|(_, po)| {
+                if po.is_new {
+                    (true, po.docid as usize)
+                } else {
+                    (false, first_update_pointer(po.operations).unwrap_or(0))
+                }
+            });
+        } else {
+            docids_version_offsets.par_sort_unstable_by_key(|(_, po)| {
+                first_update_pointer(po.operations).unwrap_or(0)
+            });
+        }
 
         Ok((
             DocumentOperationChanges { docids_version_offsets, shard_delta },
@@ -917,4 +938,72 @@ pub fn first_update_pointer(docops: &[InnerDocOp]) -> Option<usize> {
         InnerDocOp::Update(update) => Some(ptr::from_ref(update.content) as *const () as usize),
         InnerDocOp::Deletion => None,
     })
+}
+
+#[cfg(test)]
+mod test {
+    use bumpalo::Bump;
+    use meili_snap::snapshot;
+
+    use super::*;
+    use crate::documents::mmap_from_objects;
+    use crate::index::tests::TempIndex;
+
+    /// The document ids of the changes of two payloads of new documents, then of a payload
+    /// that replaces documents of both and adds new ones, in the order of the changes.
+    fn change_docids(new_documents_in_id_order: bool) -> Vec<Vec<DocumentId>> {
+        let index = TempIndex::new();
+        let payload = |ids: std::ops::Range<u32>| {
+            mmap_from_objects(ids.map(|i| {
+                serde_json::json!({ "id": i, "text": format!("text {i}") })
+                    .as_object()
+                    .unwrap()
+                    .clone()
+            }))
+        };
+        let changes = |payloads: &[&Mmap]| -> Vec<DocumentId> {
+            let rtxn = index.read_txn().unwrap();
+            let mut fields_ids_map = index.fields_ids_map(&rtxn).unwrap();
+            let mut operations = IndexOperations::new();
+            operations.set_new_documents_in_id_order(new_documents_in_id_order);
+            // The second payload is pushed first: its documents get the first ids, and the
+            // mapped memory of the payloads is in no particular order.
+            for payload in payloads {
+                operations.replace_documents(payload, MissingDocumentPolicy::default()).unwrap();
+            }
+            let alloc = Bump::new();
+            let (changes, _, _) = operations
+                .into_changes(
+                    &alloc,
+                    &index,
+                    &rtxn,
+                    Some("id"),
+                    &mut fields_ids_map,
+                    &MustStopProcessing::default(),
+                    Progress::quiet(),
+                    None,
+                )
+                .unwrap();
+            changes.docids_version_offsets.iter().map(|(_, po)| po.docid).collect()
+        };
+
+        let (first, second) = (payload(0..4), payload(4..8));
+        let imported = changes(&[&second, &first]);
+        index.add_documents(payload(0..8)).unwrap();
+        let (replaced, added) = (payload(2..6), payload(8..11));
+        let updated = changes(&[&added, &replaced]);
+        vec![imported, updated]
+    }
+
+    #[test]
+    fn new_documents_in_id_order() {
+        // New documents come last, in id order, after the existing ones in payload order.
+        snapshot!(format!("{:?}", change_docids(true)), @"[[0, 1, 2, 3, 4, 5, 6, 7], [2, 3, 4, 5, 8, 9, 10]]");
+        // Without the option, the order of the payloads in memory decides.
+        let unordered = change_docids(false);
+        let mut sorted = unordered.clone();
+        sorted.iter_mut().for_each(|docids| docids.sort_unstable());
+        assert_eq!(unordered.iter().map(Vec::len).collect::<Vec<_>>(), [8, 7]);
+        assert_eq!(sorted[0], (0..8).collect::<Vec<_>>());
+    }
 }

@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
@@ -10,7 +11,7 @@ use super::super::channel::*;
 use super::super::extract::*;
 use super::super::thread_local::{FullySend, ThreadLocal};
 use super::super::FacetFieldIdsDelta;
-use super::document_changes::{extract, DocumentChanges, IndexingContext};
+use super::document_changes::{extract, extract_in_order, DocumentChanges, IndexingContext};
 use super::settings_changes::settings_change_extract;
 use crate::constants::{RESERVED_GEOJSON_FIELD_NAME, RESERVED_GEO_FIELD_NAME};
 use crate::documents::{FieldIdMapper, PrimaryKey};
@@ -25,6 +26,7 @@ use crate::update::new::indexer::WordDelta;
 use crate::update::new::merger::{
     merge_and_send_rtree, merge_scan_and_send_docids, EntryStatus, Operation,
 };
+use crate::update::new::ref_cell_ext::RefCellExt as _;
 use crate::update::new::steps::{IndexingStep, MergingWordCache};
 use crate::update::new::{merge_and_send_docids, merge_and_send_facet_docids, FacetDatabases};
 use crate::update::settings::SettingsDelta;
@@ -60,20 +62,44 @@ where
 
     // document but we need to create a function that collects and compresses documents.
     let document_sender = extractor_sender.documents();
-    let document_extractor =
-        DocumentsExtractor::new(document_sender, embedders, document_compressor);
+    let ordered_document_writes = indexing_context.grenad_parameters.ordered_document_writes;
+    let document_extractor = DocumentsExtractor::new(
+        document_sender,
+        embedders,
+        document_compressor,
+        ordered_document_writes,
+    );
     let datastore = ThreadLocal::with_capacity(rayon::current_num_threads());
     {
         let span = tracing::trace_span!(target: "indexing::documents::extract", parent: &indexer_span, "documents");
         let _entered = span.enter();
-        extract(
-            document_changes,
-            &document_extractor,
-            indexing_context,
-            extractor_allocs,
-            &datastore,
-            IndexingStep::ExtractingDocuments,
-        )?;
+        if ordered_document_writes {
+            // The documents reach the writer in document id order, so that the writer can
+            // append the new ones at the end of the documents database.
+            let mut batch = document_sender.batch();
+            extract_in_order(
+                document_changes,
+                &document_extractor,
+                indexing_context,
+                extractor_allocs,
+                &datastore,
+                IndexingStep::ExtractingDocuments,
+                |data: &FullySend<RefCell<DocumentExtractorData>>| {
+                    data.0.borrow_mut_or_yield().writes.take()
+                },
+                |writes| document_sender.send_writes(writes, &mut batch),
+            )?;
+            batch.flush()?;
+        } else {
+            extract(
+                document_changes,
+                &document_extractor,
+                indexing_context,
+                extractor_allocs,
+                &datastore,
+                IndexingStep::ExtractingDocuments,
+            )?;
+        }
     }
     {
         let span = tracing::trace_span!(target: "indexing::documents::merge", parent: &indexer_span, "documents");

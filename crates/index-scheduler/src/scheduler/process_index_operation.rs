@@ -157,6 +157,9 @@ impl IndexScheduler {
 
                 let indexer_config = self.indexer_config().with_thread_pool(thread_pool);
                 let pool = indexer_config.thread_pool();
+                indexer.set_new_documents_in_id_order(
+                    indexer_config.grenad_parameters().ordered_document_writes,
+                );
 
                 progress.update_progress(DocumentOperationProgress::ComputingDocumentChanges);
                 let (document_changes, operation_stats, primary_key) = indexer

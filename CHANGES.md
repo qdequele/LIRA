@@ -1391,3 +1391,57 @@ Measured on 2026-12-14 on a MacBook (Apple silicon, 12 cores), local and indicat
 - The gain is only for indexes whose ranking rules contain none of `attribute`, `wordPosition` and `exactness`. Meilisearch's default rules contain two of them.
 - Adding one of these rules back to an index of this kind rebuilds the positions from the documents: a few seconds on TREC-COVID, where `always` costs nothing.
 - Indexing time and search latency were not measured on an idle machine. One dataset, one machine. Updates, deletions and dumps of these indexes are covered by tests, not measured.
+
+## 24. Documents written in id order and appended, behind `--experimental-ordered-document-writes`
+
+Status: open ([#65](https://github.com/qdequele/LIRA/pull/65)). Off by default.
+
+### What
+
+- With the option on, the documents pass of the indexer sends the writes of the `documents` and `external-documents-ids` databases in the order of the document changes, and the writer puts each document whose id is greater than every id of the `documents` database with `PutFlags::APPEND`.
+- **Order of the changes.** `IndexOperations::into_changes` sorts the changes of existing documents by payload position, as Meilisearch does, then puts the new documents after them, in id order (`set_new_documents_in_id_order`). Without this, two payloads in one batch give runs of new ids that are not ascending.
+- **Order of the writes.** `extract_in_order` (`document_changes.rs`) runs the documents extractor on windows of chunks of 100 changes. The chunks of a window are extracted in parallel; each records its writes in a buffer (`DocumentWrites`, `channel.rs`) instead of sending them. The calling thread sends the buffers of a window chunk after chunk, through one BBQueue producer, while the next window is extracted (`rayon::join` runs its first closure on the calling thread). The first window has one chunk per thread; the next ones are sized from the bytes of the previous one, to about 32 MiB of writes, between one and 16 chunks per thread. At most two windows of writes are held in memory.
+- **Appends.** The writer reads the last key of `documents` once per transaction and appends every document above it (`DocumentsAppend`, `write.rs`). The others, updates of existing documents, are put as before. A deletion between two appends does not lower the recorded key, which is still above every key.
+- Deletions keep their order with the puts: a document deleted then added again in one batch is written in the order of its changes. The vector deletion of a deleted document is sent after the writes of its chunk that come before it.
+- The database format is unchanged: no migration. An index built with the option on reads the same with the option off.
+- Launch option `--experimental-ordered-document-writes` (environment variable `MEILI_EXPERIMENTAL_ORDERED_DOCUMENT_WRITES`, configuration key `experimental_ordered_document_writes`), through `IndexerOpts`, `StaticIndexerConfig` and `GrenadParameters`. It applies with and without `--experimental-documents-compression` (entry 21).
+
+### Why
+
+An import leaves the leaves of the `documents` database about 78% full (entry 21, Limits). Measured on TREC-COVID on 2026-12-14: rewritten by `zerodb-tools dump` and `load`, which put the keys in ascending order with plain puts, the database stays the same size (355.5 → 353.6 MB); rewritten in id order with `PutFlags::APPEND`, as the conversion of entry 21 does, it is 284 MB. The order alone does not fill the leaves; the append does.
+
+ZeroDB splits a full leaf as LMDB does (SPEC 03 §6.4): when a put lands at the end of a full leaf, an append keeps every entry on the left page and starts the right page with the new key, and a plain put moves the last entry to the new page with the new one. A `documents` leaf holds about five entries (values above 2,030 bytes go to overflow pages), so ascending plain puts leave each leaf one entry short of full, and puts in no order leave it about as full.
+
+The other under-filled databases, from the same measurement (leaves of the database after a TREC-COVID import and a 10% update, against the same database rewritten in key order with plain puts): `word-pair-proximity-docids` 70%, `word-position-docids` 67%, `word-field-id-docids` 69%, `word-docids` 69%, `word-prefix-field-id-docids` 72%, `word-prefix-docids` 79%, `word-prefix-position-docids` 81%, `external-documents-ids` 69%, `field-id-word-count-docids` 73%. The word databases are written in key order by `--experimental-ordered-index-writes` (entry 15), which was off in this measurement. `external-documents-ids` is keyed by external id, in no order that the indexer knows; its gain would be about 1.7 MB here.
+
+### Result
+
+Measured on 2026-12-14 on a MacBook (Apple silicon, 12 cores), local and indicative only: other sessions were building and testing on the machine. One release binary of commit `4221d9456`, four configurations: the option off and on, each without and with `--experimental-documents-compression`. Six alternated rounds, the order reversed every other round, each run on a fresh database. TREC-COVID from IRBench (171,331 documents, 218 MB), default settings, one request; "update" then sends 17,134 documents (every tenth line, title changed). Sizes are pages times 4 KiB from `zerodb-tools stat`. Rounds 1 to 3 ran at a load average of 11 to 64 and give sizes only; the times come from rounds 4 to 6, at a load average of 6.3 to 8.0. Each cell gives the median and the range.
+
+| | Off | On | Compression, off | Compression, on |
+|---|---|---|---|---|
+| `documents` after the import, 6 runs | 354.4 MB (352.7–375.2) | 283.2 MB in every run, −20% | 123.7 MB (108.2–129.0) | 88.1 MB (87.7–88.9), −29% |
+| `documents` leaf pages after the import | 61,245 (60,837–66,267) | 44,118 in every run | 29,777 (26,014–31,076) | 21,232 (21,124–21,424) |
+| `documents` after the update | 355.0 MB (353.3–375.7) | 285.1 MB in every run | 123.7 MB (108.2–129.0) | 89.9 MB (89.3–90.3) |
+| Index data file after the update, 6 runs | 1,694.8 MB (1,688.4–1,716.0) | 1,623.4 MB (1,623.0–1,624.0), −4.2% | 1,451.3 MB (1,434.1–1,457.3) | 1,414.6 MB (1,413.2–1,415.3), −2.5% |
+| Import, batch duration, rounds 4–6 | 15.09 s (14.79–17.75) | 14.94 s (14.73–15.18) | 15.35 s (15.27–15.45) | 15.20 s (15.12–15.39) |
+| Update of 10%, batch duration, rounds 4–6 | 3.02 s (2.98–3.09) | 3.02 s (3.00–3.46) | 3.24 s (3.01–3.40) | 3.03 s (3.01–3.20) |
+| Peak memory footprint of the server, rounds 4–6 | 3,362 MB (3,354–3,363) | 3,225 MB (3,216–3,226) | 3,206 MB (3,206–3,213) | 3,214 MB (3,214–3,215) |
+
+- The documents exported through `GET /documents` are byte-identical in all 24 runs.
+- With the option on, the `documents` database has the same pages in every run: the documents reach the writer in id order whatever the threads do. Off, it varies by 22 MB from run to run (by 21 MB with compression). 44,118 leaves is what the conversion of entry 21 gives when it rewrites the documents in id order with appends (284 MB).
+- The update leaves the option's gain in place: the 17,134 replaced documents are put without append and split 268 leaves.
+- The overflow pages do not change (24,840 after the import, off and on): 14.5% of the documents are larger than 2,030 bytes and take whole pages of their own.
+- Import and update times do not move beyond the noise. "Extracting documents" stays under 0.1 s off and on without compression, and about 0.6 s with it, as in entry 21; "waiting for database writes" stays at 3.0 to 3.4 s. In rounds 1 to 3, under a load average of 31 to 33, two runs with both options took 6.4 and 7.6 s waiting for the writes; the third, at 11, took 3.4 s; rounds 4 to 6 took 3.0 to 3.3 s.
+- The peak footprint is lower with the option on, without compression (−137 MB); with compression it does not change. Not explained.
+- Two payloads in one batch (the first 85,666 documents and the rest, enqueued while another index imported 50,000 documents; the batch held both tasks), two runs each: `documents` 366.6 and 375.9 MB off, 283.2 MB on, as with one payload; the second index, 50,000 documents in one payload, 105.2 and 106.7 MB off, 82.0 MB on. Same documents off and on.
+- A milli test (`indexer::write::tests::ordered_document_writes_store_the_same_entries`) imports 3,000 documents on 4 threads with the option off and on, then deletes 200, adds 400, replaces 300 and updates 100 partially; every database has the same entries in both indexes, and the option leaves 600 `documents` leaves, fewer than without it. `document_operation::tests::new_documents_in_id_order` checks the order of the changes with two payloads. milli (345 unit tests, 92 in `tests/`) and index-scheduler (87) pass; fmt and clippy pass on both editions.
+
+### Limits
+
+- The documents pass of a settings change that reindexes is not ordered: it rewrites existing documents in place, which appends do not help.
+- An update of existing documents gains nothing: their keys are below the last key.
+- A write too large for the BBQueue goes through the large-entry channel, which the writer can read before the frames already queued: such a document can be written before the documents sent ahead of it, which are then put without append.
+- The first window holds one chunk per thread whatever the size of the documents.
+- `external-documents-ids` is still about 69% full.
+- Values between 2,031 and 4,096 bytes take a whole overflow page each. Packing them, or splitting dense on a plain put at the end of a leaf, is a change to ZeroDB's format or split rule and needs an ADR there; not attempted here.

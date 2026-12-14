@@ -85,6 +85,7 @@ impl TempIndex {
         )?
         .runtime_embedders;
         let mut indexer = indexer::IndexOperations::new();
+        indexer.set_new_documents_in_id_order(self.indexer_config.ordered_document_writes);
         match self.index_documents_config.update_method {
             IndexDocumentsMethod::ReplaceDocuments => {
                 indexer.replace_documents(&documents, MissingDocumentPolicy::default()).unwrap()
