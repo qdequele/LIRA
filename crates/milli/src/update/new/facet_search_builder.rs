@@ -149,6 +149,28 @@ impl<'indexer> FacetSearchBuilder<'indexer> {
             let (field_id, normalized_facet_string) =
                 BEU16StrCodec::bytes_decode(key).map_err(zerodb_typed::Error::Encoding)?;
 
+            let previous = database.get(rtxn, key)?;
+            let deladd: &KvReaderDelAdd = deladd.into();
+            let del = deladd.get(DelAdd::Deletion);
+            let add = deladd.get(DelAdd::Addition);
+
+            // Several spellings may share a normalized key. A change to the set
+            // of spellings alone does not require rebuilding the field's FST.
+            let change = match merge_btreesets(previous, del, add)? {
+                Operation::Write(value) => {
+                    database.put(wtxn, key, &value)?;
+                    if previous.is_some() {
+                        continue;
+                    }
+                    DelAdd::Addition
+                }
+                Operation::Delete => {
+                    database.delete(wtxn, key)?;
+                    DelAdd::Deletion
+                }
+                Operation::Ignore => continue,
+            };
+
             if current_field_id != Some(field_id) {
                 if let (Some(current_field_id), Some(fst_merger_builder)) =
                     (current_field_id, fst_merger_builder)
@@ -166,46 +188,11 @@ impl<'indexer> FacetSearchBuilder<'indexer> {
                 current_field_id = Some(field_id);
             }
 
-            let previous = database.get(rtxn, key)?;
-            let deladd: &KvReaderDelAdd = deladd.into();
-            let del = deladd.get(DelAdd::Deletion);
-            let add = deladd.get(DelAdd::Addition);
-
-            match merge_btreesets(previous, del, add)? {
-                Operation::Write(value) => {
-                    match fst_merger_builder.as_mut() {
-                        Some(fst_merger_builder) => {
-                            fst_merger_builder.register(
-                                DelAdd::Addition,
-                                normalized_facet_string.as_bytes(),
-                                &mut callback,
-                            )?;
-                        }
-                        None => unreachable!(),
-                    }
-                    let key = (field_id, normalized_facet_string);
-                    let key_bytes =
-                        BEU16StrCodec::bytes_encode(&key).map_err(zerodb_typed::Error::Encoding)?;
-                    database.put(wtxn, &key_bytes, &value)?;
-                }
-                Operation::Delete => {
-                    match fst_merger_builder.as_mut() {
-                        Some(fst_merger_builder) => {
-                            fst_merger_builder.register(
-                                DelAdd::Deletion,
-                                normalized_facet_string.as_bytes(),
-                                &mut callback,
-                            )?;
-                        }
-                        None => unreachable!(),
-                    }
-                    let key = (field_id, normalized_facet_string);
-                    let key_bytes =
-                        BEU16StrCodec::bytes_encode(&key).map_err(zerodb_typed::Error::Encoding)?;
-                    database.delete(wtxn, &key_bytes)?;
-                }
-                Operation::Ignore => (),
-            }
+            fst_merger_builder.as_mut().unwrap().register(
+                change,
+                normalized_facet_string.as_bytes(),
+                &mut callback,
+            )?;
         }
 
         if let (Some(field_id), Some(fst_merger_builder)) = (current_field_id, fst_merger_builder) {
@@ -241,13 +228,14 @@ fn merge_btreesets(
         result.extend(add);
     }
 
-    // TODO remove allocation
+    // An empty set serializes to the non-empty byte sequence `[]`.
+    if result.is_empty() {
+        return Ok(if current.is_some() { Operation::Delete } else { Operation::Ignore });
+    }
     let result =
         SerdeJson::bytes_encode(&result).map_err(zerodb_typed::Error::Encoding)?.into_owned();
     if Some(result.as_ref()) == current {
         Ok(Operation::Ignore)
-    } else if result.is_empty() {
-        Ok(Operation::Delete)
     } else {
         Ok(Operation::Write(result))
     }
@@ -287,4 +275,97 @@ enum Operation {
     Write(Vec<u8>),
     Delete,
     Ignore,
+}
+
+#[cfg(test)]
+mod tests {
+    use zerodb_typed::types::Bytes;
+
+    use crate::documents::mmap_from_objects;
+    use crate::index::tests::TempIndex;
+    use crate::FilterableAttributesRule;
+
+    #[test]
+    fn facet_search_updates_match_a_full_rebuild() {
+        let batch = |count, version: &str| {
+            mmap_from_objects((0..count).map(|id| {
+                let doc = serde_json::json!({
+                    "id": id,
+                    "tag": format!("{version}{id}"),
+                    "group": if id == 0 { version } else { "common" },
+                });
+                doc.as_object().unwrap().clone()
+            }))
+        };
+        for ordered in [false, true] {
+            let mut index = TempIndex::new();
+            index.indexer_config.ordered_index_writes = ordered;
+            index
+                .update_settings(|s| {
+                    s.set_filterable_fields(vec![
+                        FilterableAttributesRule::Field("tag".into()),
+                        FilterableAttributesRule::Field("group".into()),
+                    ]);
+                })
+                .unwrap();
+            let entries = || {
+                let txn = index.read_txn().unwrap();
+                [
+                    index.facet_id_string_fst.remap_types::<Bytes, Bytes>(),
+                    index.facet_id_normalized_string_strings.remap_types::<Bytes, Bytes>(),
+                ]
+                .map(|db| {
+                    db.iter(&txn)
+                        .unwrap()
+                        .map(|entry| {
+                            let (key, value) = entry.unwrap();
+                            (key.to_vec(), value.to_vec())
+                        })
+                        .collect::<Vec<_>>()
+                })
+            };
+
+            index.add_documents(batch(1200, "initial")).unwrap();
+            // A large update forces a scan, then a point edit uses individual
+            // keys. In both cases the small second field changes as well.
+            for (count, version) in [(600, "bulk"), (1, "single")] {
+                index.add_documents(batch(count, version)).unwrap();
+                let updated = entries();
+                meili_snap::snapshot!(updated[1].len(), @"1202");
+                index.update_settings(|s| s.set_facet_search(false)).unwrap();
+                assert!(entries().iter().all(Vec::is_empty));
+                index.update_settings(|s| s.set_facet_search(true)).unwrap();
+                assert!(updated == entries(), "ordered={ordered}, update={version}");
+            }
+        }
+    }
+
+    #[test]
+    fn facet_dictionary_keeps_a_key_until_its_last_spelling_disappears() {
+        let index = TempIndex::new();
+        index
+            .update_settings(|s| {
+                s.set_filterable_fields(vec![FilterableAttributesRule::Field("tag".into())]);
+            })
+            .unwrap();
+
+        // Both spellings share a normalized key. Updating its set of spellings
+        // should neither lose the remaining spelling nor leave an empty key.
+        let mut states = Vec::new();
+        for tags in [vec!["cafe", "café"], vec!["café"], vec!["cafe"], vec![], vec!["café"]] {
+            let doc = serde_json::json!({"id": 0, "tag": tags});
+            index.add_documents(mmap_from_objects([doc.as_object().unwrap().clone()])).unwrap();
+            let txn = index.read_txn().unwrap();
+            let fid = index.fields_ids_map(&txn).unwrap().id("tag").unwrap();
+            let fst = index.facet_id_string_fst.get(&txn, &fid).unwrap().unwrap();
+            let values =
+                index.facet_id_normalized_string_strings.get(&txn, &(fid, "cafe")).unwrap();
+            if let Some(spellings) = &values {
+                let expected = tags.iter().map(|s| crate::normalize_facet(s)).collect();
+                assert_eq!(spellings, &expected);
+            }
+            states.push((fst.contains("cafe"), values.map(|set| set.len())));
+        }
+        meili_snap::snapshot!(format!("{states:?}"), @"[(true, Some(2)), (true, Some(1)), (true, Some(1)), (false, None), (true, Some(1))]");
+    }
 }

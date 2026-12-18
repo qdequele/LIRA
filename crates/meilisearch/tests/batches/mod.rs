@@ -1364,3 +1364,48 @@ async fn test_summarized_dump_creation() {
     }
     "###);
 }
+
+#[actix_rt::test]
+async fn incremental_post_processing_skips_unchanged_dictionaries() {
+    let server = Server::new_shared();
+    let index = server.unique_index();
+    let (task, _) = index
+        .update_settings(json!({
+            "searchableAttributes": ["title"],
+            "filterableAttributes": ["tag", "group"]
+        }))
+        .await;
+    server.wait_task(task.uid()).await.succeeded();
+
+    let mut steps = Vec::new();
+    for documents in [
+        json!([
+            {"id": 0, "title": "orchard", "tag": "gold", "group": "north"},
+            {"id": 1, "title": "orchard lighthouse", "tag": "green", "group": "north"},
+            {"id": 2, "title": "orchard", "tag": "green", "group": "south"}
+        ]),
+        // The postings change but the two words still exist.
+        json!([{"id": 0, "title": "lighthouse", "tag": "gold", "group": "north"}]),
+        // Metadata alone changes neither dictionary.
+        json!([{"id": 0, "title": "lighthouse", "tag": "gold", "group": "north", "price": 7}]),
+        json!([{"id": 0, "title": "lighthouse", "tag": "gray", "group": "north"}]),
+        // Both groups still exist. Counts must change without a facet dictionary scan.
+        json!([{"id": 0, "title": "lighthouse", "tag": "gray", "group": "south"}]),
+        json!([{"id": 0, "title": "harbor", "tag": "gray", "group": "south"}]),
+    ] {
+        let (task, _) = index.add_documents(documents, Some("id")).await;
+        let done = server.wait_task(task.uid()).await.succeeded();
+        let (batch, _) = index.get_batch(done.batch_uid()).await;
+        let trace = batch["stats"]["progressTrace"].as_object().unwrap();
+        let ran = |step: &str| trace.keys().any(|name| name.ends_with(step));
+        steps.push((ran(" > word fst"), ran(" > facet search")));
+    }
+    snapshot!(format!("{steps:?}"), @"[(true, true), (false, false), (false, false), (false, true), (false, false), (true, false)]");
+
+    let (result, _) = index.search_post(json!({"q": "harbor"})).await;
+    snapshot!(result["hits"][0]["id"], @"0");
+    let (result, _) = index.facet_search(json!({"facetName": "tag", "facetQuery": "g"})).await;
+    snapshot!(result["facetHits"].to_string(), @r#"[{"value":"gray","count":1},{"value":"green","count":2}]"#);
+    let (result, _) = index.facet_search(json!({"facetName": "group", "facetQuery": "s"})).await;
+    snapshot!(result["facetHits"].to_string(), @r#"[{"value":"south","count":2}]"#);
+}

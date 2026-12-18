@@ -247,6 +247,7 @@ where
                 global_fields_ids_map,
                 &word_delta,
                 facet_field_ids_delta,
+                post_processing::UpdateKind::Documents,
             )
         })
         .unwrap()?;
@@ -477,6 +478,7 @@ where
                 global_fields_ids_map,
                 &word_delta,
                 facet_field_ids_delta,
+                post_processing::UpdateKind::Settings,
             )?;
 
             // When the prefix search was disabled and is enabled we need to call the

@@ -1445,3 +1445,138 @@ Measured on 2026-12-14 on a MacBook (Apple silicon, 12 cores), local and indicat
 - The first window holds one chunk per thread whatever the size of the documents.
 - `external-documents-ids` is still about 69% full.
 - Values between 2,031 and 4,096 bytes take a whole overflow page each. Packing them, or splitting dense on a plain put at the end of a leaf, is a change to ZeroDB's format or split rule and needs an ADR there; not attempted here.
+
+## 25. Search concurrency and permit handoffs
+
+Measured on 2026-12-18, local development branch based on `cd392a58c`. Unmerged.
+
+### What
+
+A search takes a free slot immediately. Only requests that wait for a slot allocate a channel. A short lock protects the slot count and the queue. A freed slot goes to the oldest remaining waiter. Sending permits and waiting for them happen outside the lock. Dropping a permit releases one slot or transfers it to a waiter. Explicit release and cancellation now use this same path. A cancelled waiter leaves the queue, and a failed handoff returns its slot for another attempt.
+
+The running and waiting counts feed the metrics and the adaptive indexer's load tracker. At capacity a new arrival still displaces a random waiter. A queue of size zero rejects excess requests immediately. The configured limits and the check for expired requests when a slot is granted are unchanged.
+
+### Why
+
+With two slots and no waiting room, releasing one permit explicitly on `main` admitted two replacements while the other permit was still live. The explicit method and destructor both sent a completion. Separately, a handoff decremented the running count and direct admission skipped the gauge update. The regression tests check live permits as well as counters. With 32 callers and a barrier in groups of four, the fixed queue peaked at four live permits for a limit of four. All ten queue tests passed in 100 consecutive runs, including cancellation before and after a handoff, overload, expiry and dropping the last permit outside the runtime.
+
+### Result
+
+Results come from paired local runs of locked release builds with Rust 1.100.1. Both changes were present in the branch binary. Client and server shared a 12-core Apple Silicon Mac with 32 GiB of RAM and macOS 27.3. Each pair used fresh processes and databases. The first pair started with `main`, and each following pair reversed the order. Both servers had four indexing threads. Times in the tables are milliseconds, measured at the HTTP client, including JSON decoding. Each cell gives the median of the individual runs' results. A single-search client sent 384 timed requests in the 1- and 24-client tests and 192 in the 72-client test. A multi-search client sent 96 timed requests. One-minute host load samples at process start and when reporting each row ranged from 2.03 to 6.29 for the following table.
+
+`workloads/benchmark_incremental.py` indexed 80,000 titles of 32 words drawn from 512 terms. Each client waited for a response before sending its next request. The 48 warmed queries included phrases, prefixes and multi-word searches. Single searches requested ten hits with scores and every third query requested facets. A multi-search used one slot for 16 queries and returned one hit with a score per query. Ranked hits, scores, estimated totals and requested facet counts matched across binaries.
+
+| Request and clients | Slots | Pairs | p50, main → branch | p95 | p99 | Requests/s |
+|---|---:|---:|---:|---:|---:|---:|
+| Search, 1 | 48 | 6 | 0.383 → 0.374 | 0.664 → 0.651 | 0.750 → 0.745 | 2,506 → 2,565 |
+| Search, 24 | 48 | 6 | 1.939 → 1.897 | 4.715 → 4.726 | 6.358 → 6.440 | 10,616 → 10,738 |
+| Search, 72 | 48 | 4 | 5.423 → 5.314 | 15.681 → 15.557 | 21.682 → 21.393 | 10,705 → 10,895 |
+| Search, 24 | 12 | 6 | 1.938 → 1.892 | 4.767 → 4.736 | 6.453 → 6.449 | 10,572 → 10,758 |
+| 16-query multi-search, 24 | 12 | 6 | 4.74 → 6.19 | 15.24 → 7.18 | 28.62 → 8.08 | 3,637 → 3,811 |
+| 16-query multi-search, 72 | 48 | 4 | 18.19 → 14.20 | 30.14 → 46.35 | 39.22 → 62.89 | 3,653 → 3,735 |
+
+At the default 48 slots, single-search p95 was within 2% of the baseline median at 1, 24 and 72 clients. For multi-search with 24 clients and 12 slots, p95 fell in all six pairs and p50 rose in all six. With 72 clients and 48 slots, the direction reversed. The median fell in all four pairs, but p95 rose by 49–64%. The original limiter sometimes exceeded its configured concurrency, so equal limits can produce different actual concurrency.
+
+To isolate the handoff policy, we paired two builds with the same corrected slot count and indexer. Serving waiters in arrival order reduced multi-search p95 relative to random handoffs in all ten pairs. At 24 clients and 12 slots, p95 fell from 11.78 to 7.63 ms while p50 rose from 5.48 to 6.28 ms. At 72 clients and 48 slots, p95 fell from 50.78 to 47.59 ms. Median throughput changed by less than 1% in both comparisons. We kept oldest-first handoff to reduce long waits.
+
+**Changing the concurrency limit.** Two additional experiments used the branch and 72 clients, with either one or 16 queries per request. Each of six rounds used all six values of `--experimental-nb-searches-per-core` in a balanced order. Each setting occupied every position once. After warm-up, each process measured 192 single requests or 96 multi-search requests per client. Times are in milliseconds.
+
+| Per core | Slots | Single p95 | Single p99 | Single req/s | Multi p95 | Multi p99 | Multi req/s |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 12 | 16.01 | 22.21 | 10,609 | 21.19 | 23.76 | 3,666 |
+| 2 | 24 | 15.93 | 22.26 | 10,574 | 29.88 | 38.65 | 3,667 |
+| 3 | 36 | 15.92 | 22.02 | 10,509 | 39.64 | 54.83 | 3,643 |
+| 4 | 48 | 15.96 | 22.26 | 10,529 | 47.01 | 65.96 | 3,605 |
+| 5 | 60 | 15.98 | 21.99 | 10,583 | 55.21 | 77.65 | 3,594 |
+| 6 | 72 | 15.93 | 22.27 | 10,546 | 57.43 | 89.28 | 3,563 |
+
+One search per core reduced multi-search p95 by 55% relative to the default four, with similar throughput. At one per core the six p95s ranged from 20.86 to 23.77 ms. At four they ranged from 44.86 to 48.28 ms. Single-search p95 stayed between 15.92 and 16.01 ms across the six settings. One-minute host load samples ranged from 4.27 to 6.33 for single search and 4.41 to 15.84 for multi-search. The default remains four. Workloads with remote calls or different hardware may favor another limit.
+
+In a separate 24-client multi-search run with 12 slots, we sampled the metrics endpoint with 4 ms pauses. The branch reported a peak of 12 running and 12 waiting. It reported a nonempty queue in 141 of 143 samples, compared with 1 of 137 on `main`. These are sampled gauges. The unit test counts live permits independently.
+
+In five synchronized bursts of 48 clients sending 64-query requests, the branch returned HTTP 503 with `too_many_search_requests` for 180 of 240 requests with no waiting room and 160 of 240 with room for four. The branch's sampled running count peaked at 12 in both cases. The original build returned the same number of overload errors but its running gauge stayed at zero throughout the no-wait test. Every success matched the warmed results, the next request succeeded and both gauges returned to zero.
+
+```sh
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode search --pairs 6 --cycles 8 --per-core 4
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode search --pairs 6 --cycles 8 --per-core 1
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode search --pairs 4 --cycles 4 --per-core 4 --clients 72
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode search --pairs 6 --cycles 2 --per-core 1 --multi 16
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode search --pairs 4 --cycles 2 --per-core 4 --multi 16 --clients 72
+```
+
+### Limits
+
+The 12-slot case deliberately lowers the default of four searches per core to one. The multi-search tests exercise queueing under load. They do not predict ordinary single-search latency. A normal handoff takes constant time. Removing a cancelled request or evicting one from a full queue can take time proportional to the queue length. This experiment covers local HTTP requests. It does not measure fairness between tenants, remote calls or vector search. The indexing entry covers reads during writes.
+
+## 26. Reuse unchanged dictionaries during document updates
+
+Measured on 2026-12-18, local development branch based on `cd392a58c`. Unmerged.
+
+### What
+
+- Document batches reuse word, stem and prefix dictionaries if no word enters or leaves the vocabulary. The indexer still updates prefix postings when a word moves between documents, exact attributes, fields or positions.
+- Both facet merge paths pass along the string values gaining their first or losing their last document. A count change still updates bitmaps and facet levels. Up to 1,000 key changes go directly to the facet search builder. Above that bound, the indexer compares old and new values only in affected fields.
+- Changing the spellings under one normalized key updates its list of spellings without rebuilding the field's dictionary. Removing the last spelling deletes the key. Settings changes keep full post-processing. The storage format and API are unchanged.
+
+### Why
+
+Replacing one document used to rebuild the word finite-state transducer (FST) and compare every searchable facet value. For the large existing-word title edit below, the baseline batch traces attributed 49.25 ms to the word FST and 10.72 ms to facet search. Both steps disappeared for this edit. When a single value in the small facet changed beside the large one, facet search took 10.91 → 0.35 ms. A spelling-only change in the large facet took 50.04 → 0.19 ms in that step.
+
+The old facet builder checked for an empty set after encoding it. The JSON representation `[]` is two bytes long, so the dictionary retained obsolete keys. A regression test follows `cafe` and `café` through removal and re-addition, checking the FST and the stored spellings.
+
+### Result
+
+We compared locked release builds of `cd392a58c` and the local branch with both changes, using Rust 1.100.1. The client and server shared a 12-core Apple Silicon Mac with 32 GiB of RAM and macOS 27.3. We used four indexing threads and alternated build order across four pairs. Each fresh process created two indexes, each with 400,000 background documents and four controls. One-minute host load samples ranged from 3.44 to 5.21. Only `title` was searchable. `tag` and `group` were filterable. The large case used 400,000 distinct background titles and tags. The control used 64 of each. Each scenario had one warm-up and 12 measured one-document replacements per process. Cases were shuffled with a fixed seed.
+
+Each time is the median of four per-process medians in milliseconds. Both timers start before the HTTP write. The client polled search with 2 ms pauses until the exact new document, including its revision, appeared. It then polled the task until success. Both measurements include polling delay.
+
+| Change | First correct hit, main → branch | Observed task success, main → branch |
+|---|---:|---:|
+| Existing-word title, 64-value control | 25.5 → 23.7 | 41.0 → 38.9 |
+| Existing-word title, large case | 85.4 → 25.4 | 101.1 → 41.3 |
+| Metadata only | 82.3 → 20.8 | 98.2 → 35.7 |
+| Move between two existing tags | 83.7 → 22.1 | 99.4 → 37.8 |
+| Replace a distinct value in the small facet | 82.6 → 21.9 | 97.9 → 37.7 |
+| Change only the spelling of a tag | 123.4 → 21.9 | 138.7 → 37.7 |
+| Replace a distinct value in the large facet | 124.3 → 69.9 | 140.2 → 84.2 |
+| Introduce a new word | 85.6 → 84.9 | 100.8 → 99.9 |
+
+Time to the first correct hit fell 70.0–70.7% in all four pairs for existing-word title edits in the large case. The large import took 1,505 → 1,495 ms and the control import 657 → 661 ms. Initial import times changed by less than 1% in both comparisons. Replacing a word with a new one still required a dictionary rebuild.
+
+**Larger batches.** Six alternating pairs used identical request bytes for a 400,000-document import, two replacements of every tenth document and a deletion of those same 40,000 documents. First the revisions changed, then the titles rotated among those documents. The client timed each write through observed task success and then ran 128 searches. Hits, scores, estimated totals and requested facet counts matched for every stage.
+
+| Batch | Task success, ms, main → branch | Search p95 after success, ms |
+|---|---:|---:|
+| Initial import | 1,549.7 → 1,532.7 | 0.320 → 0.309 |
+| Update metadata | 178.4 → 113.3 | 0.260 → 0.246 |
+| Exchange titles | 274.8 → 217.3 | 0.267 → 0.265 |
+| Delete documents | 491.9 → 490.9 | 0.275 → 0.261 |
+
+A separate four-pair comparison isolated the facet change. Both builds reused the word dictionary and used the corrected queue with random handoffs. Passing individual keys to the builder and skipping spelling-only FST rebuilds, compared with scanning each affected field, brought first-hit time from 74.7 to 21.8 ms for a spelling change and from 76.1 to 69.0 ms for a distinct-value change in the large facet. Each process measured eight edits of each kind.
+
+**Movies.** Four alternating pairs used the movies asset and the eight queries from `workloads/search/movies.json` and `workloads/search/filterable-movies.json`. The 31,968 rows contain 31,944 distinct IDs. Each process measured 12 edits of each kind. First correct hits took 34.4 → 22.8 ms for a title change, 31.5 → 19.0 ms for a revision and 31.6 → 18.9 ms for a genre change. Search p95 was 0.84 → 0.82 ms before the edits and 1.08 → 1.32 ms immediately after successful tasks, with 288 queries in each group. All returned hits and estimated totals matched.
+
+**Reading during updates.** Four alternating pairs at each rate used four readers and a writer on one index with 400,000 distinct background titles and two controls. For four seconds, the writer replaced five titles per second using existing words. Readers cycled through 64 exact and prefix queries with a numeric filter and facets. The filter excluded both control documents. Each process checked 3,200 or 12,800 responses against warmed results and separately polled for all 20 updated revisions. The last two columns include delays in starting each scheduled request.
+
+| Reads/s | Hit p50, main → branch | Task p50 | Search p50 | Search p95 | Search p99 | Scheduled p95 | Scheduled p99 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 800 | 92.0 → 30.6 | 107.3 → 46.4 | 0.47 → 0.75 | 0.94 → 1.59 | 1.14 → 1.83 | 2.68 → 2.96 | 3.05 → 3.50 |
+| 3,200 | 87.0 → 24.8 | 102.0 → 40.0 | 0.39 → 0.37 | 0.80 → 0.76 | 0.93 → 0.90 | 1.05 → 1.04 | 1.27 → 1.74 |
+
+At 800 reads/s, search p95 rose in all four pairs, with a 0.65 ms difference between the two medians. At 3,200 reads/s the client call itself was slightly faster at p95. Scheduled p99 varied more. It rose from 1.27 to 1.74 ms at 3,200 reads/s, including two branch runs above 2 ms.
+
+A separate four-pair diagnostic at 800 reads/s used `showPerformanceDetails` for 1,600 queries per phase. During existing-word edits, p95 time in the queue fell from 17.3 to 2.7 microseconds while the server's `process` step rose from 0.76 to 1.26 ms. With no writes before that phase, the same step took 1.40 → 1.39 ms. With edits that introduced words it took 0.74 → 0.77 ms.
+
+To check the effect of polling, another four alternating pairs at 800 reads/s deferred all visibility and task checks until each four-second phase ended. Search p95 was 1.73 → 1.76 ms before writes, 0.95 → 1.62 ms during existing-word edits, 1.77 → 1.83 ms after them and 0.94 → 0.96 ms during new-word edits. Both builds were faster during edits than during the read-only phases. The gap for existing-word edits persisted without polling. Its cause is unresolved.
+
+**Correctness.** A separate differential test compared 1,816 search and facet outputs at 94 states against `main`, using default and ordered writes and switching binaries across two restarts. It covered empty indexes, additions, replacements, partial updates, deletions, stemming, localization, spelling collisions, both sides of the facet scan and stored-prefix thresholds and toggling prefix and facet search. All sampled outputs matched. The prefix regression compares all four derived posting tables with recomputation from their sources. A second test compares the facet dictionaries and spelling sets byte for byte with a rebuild after a 600-document change and a single replacement, using both write orders.
+
+```sh
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode updates --pairs 4 --rows 400000 --rounds 12
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode mixed --pairs 4 --read-rate 800
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode mixed --pairs 4 --read-rate 3200
+```
+
+### Limits
+
+New words still require a dictionary rebuild. A change to the set of normalized facet keys still rebuilds the affected field's FST. Old empty entries are not removed retroactively. A merge bucket can copy up to 1,000 changed facet keys before switching to a list of fields. Removing a document from a stored prefix can still require scanning all words with that prefix. The measurements use one Mac. Gains depend on cardinality and on how often batches change the vocabulary and facet keys.

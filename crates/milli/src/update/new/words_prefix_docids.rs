@@ -735,6 +735,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn unchanged_vocabulary_keeps_all_prefix_postings_current() {
+        let index = index_with_stored_prefixes();
+        index
+            .update_settings(|settings| {
+                settings.set_searchable_fields(vec!["text".into(), "exact".into()]);
+                settings.set_exact_attributes(["exact".to_string()].into_iter().collect());
+            })
+            .unwrap();
+
+        // Other documents keep both words in the dictionary throughout the edits.
+        for (text, exact) in
+            [("zaa001 zaa002", ""), ("zaa002", "zaa001"), ("common", "zaa001"), ("common", "")]
+        {
+            let mut object = document(400, text.to_string());
+            object.insert("exact".to_string(), exact.into());
+            index.add_documents(mmap_from_objects([object])).unwrap();
+            assert_prefix_databases_are_consistent(&index);
+        }
+
+        // Re-enabling prefixes must rebuild them even though no words are new.
+        index
+            .update_settings(|s| s.set_prefix_search(crate::index::PrefixSearch::Disabled))
+            .unwrap();
+        index.add_documents(mmap_from_objects([document(400, "zaa001".into())])).unwrap();
+        let rtxn = index.read_txn().unwrap();
+        meili_snap::snapshot!(index.word_prefix_docids.len(&rtxn).unwrap(), @"0");
+        drop(rtxn);
+        index
+            .update_settings(|s| s.set_prefix_search(crate::index::PrefixSearch::IndexingTime))
+            .unwrap();
+        let rtxn = index.read_txn().unwrap();
+        meili_snap::snapshot!(index.words_prefixes_fst(&rtxn).unwrap().contains("zaa"), @"true");
+        drop(rtxn);
+        assert_prefix_databases_are_consistent(&index);
+    }
+
+    #[test]
     fn moving_a_word_updates_the_prefixes() {
         let index = index_with_stored_prefixes();
         // The words of the document are the same, at other positions: the word docids

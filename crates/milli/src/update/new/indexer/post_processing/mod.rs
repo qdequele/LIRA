@@ -14,7 +14,9 @@ use super::document_changes::IndexingContext;
 use crate::codec::facet::{FacetGroupKey, FacetGroupKeyCodec};
 use crate::codec::{BytesRefCodec, StrRefCodec};
 use crate::facet::FacetType;
+use crate::fields_ids_map::metadata::Metadata;
 use crate::index::main_key::{WORDS_FST_KEY, WORDS_PREFIXES_FST_KEY};
+use crate::index::PrefixSearch;
 use crate::progress::Progress;
 use crate::search::facet::get_highest_level;
 use crate::update::del_add::DelAdd;
@@ -23,7 +25,7 @@ use crate::update::facet::{FACET_GROUP_SIZE, FACET_MAX_GROUP_SIZE, FACET_MIN_LEV
 use crate::update::new::facet_search_builder::FacetSearchBuilder;
 use crate::update::new::indexer::word_delta::ChangedWords;
 use crate::update::new::indexer::{MiniString, WordDelta};
-use crate::update::new::merger::FacetFieldIdDelta;
+use crate::update::new::merger::{FacetFieldIdDelta, FacetSearchDelta};
 use crate::update::new::steps::{IndexingStep, PostProcessingFacets, PostProcessingWords};
 use crate::update::new::word_fst_builder::{PrefixData, WordFstBuilder};
 use crate::update::new::words_prefix_docids::{
@@ -36,16 +38,29 @@ use crate::{FieldId, GlobalFieldsIdsMap, Index, PatternMatch, Result};
 
 mod facet_bulk;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum UpdateKind {
+    Documents,
+    Settings,
+}
+
 #[tracing::instrument(level = "trace", skip_all, target = "indexing::post_processing")]
 pub(super) fn post_process(
     indexing_context: IndexingContext,
     wtxn: &mut RwTxn<'_>,
     mut global_fields_ids_map: GlobalFieldsIdsMap<'_>,
     word_delta: &WordDelta,
-    facet_field_ids_delta: FacetFieldIdsDelta,
+    mut facet_field_ids_delta: FacetFieldIdsDelta,
+    kind: UpdateKind,
 ) -> Result<()> {
     let index = indexing_context.index;
     indexing_context.progress.update_progress(IndexingStep::PostProcessingFacets);
+    // Level construction consumes the delta. Settings can change which fields are
+    // searchable even when no level-zero posting has changed.
+    let facet_search = match kind {
+        UpdateKind::Documents => Some(facet_field_ids_delta.take_facet_search()),
+        UpdateKind::Settings => None,
+    };
     compute_facet_level_database(
         index,
         wtxn,
@@ -54,12 +69,36 @@ pub(super) fn post_process(
         indexing_context.grenad_parameters.equality_only_number_levels,
         indexing_context.progress,
     )?;
-    compute_facet_search_database(index, wtxn, global_fields_ids_map, indexing_context.progress)?;
+    if !matches!(&facet_search, Some(FacetSearchDelta::Values(values)) if values.is_empty()) {
+        compute_facet_search_database(
+            index,
+            wtxn,
+            global_fields_ids_map,
+            facet_search,
+            indexing_context.progress,
+        )?;
+    }
     indexing_context.progress.update_progress(IndexingStep::PostProcessingWords);
+    // Only a change in vocabulary can change the word, stem and prefix dictionaries.
+    // The postings for existing prefixes may still change, even for a position-only edit.
+    if kind == UpdateKind::Documents && word_delta.added_or_deleted_words().next().is_none() {
+        if word_delta.has_posting_changes()
+            && index.prefix_search(wtxn)?.unwrap_or_default() == PrefixSearch::IndexingTime
+        {
+            compute_prefix_database(index, wtxn, word_delta, None, indexing_context.progress)?;
+        }
+        return Ok(());
+    }
     let prefix_data = compute_word_fst(index, wtxn, word_delta, indexing_context.progress)?;
     compute_stems_fst(index, wtxn, word_delta)?;
     if let Some(prefix_data) = prefix_data {
-        compute_prefix_database(index, wtxn, word_delta, &prefix_data, indexing_context.progress)?;
+        compute_prefix_database(
+            index,
+            wtxn,
+            word_delta,
+            Some(&prefix_data),
+            indexing_context.progress,
+        )?;
     }
 
     Ok(())
@@ -75,16 +114,21 @@ fn compute_prefix_database(
     index: &Index,
     wtxn: &mut RwTxn,
     word_delta: &WordDelta,
-    prefix_data: &PrefixData,
+    prefix_data: Option<&PrefixData>,
     progress: &Progress,
 ) -> Result<()> {
     progress.update_progress(PostProcessingWords::ComputePrefixes);
     // The index as it was before the batch.
     let rtxn = index.read_txn()?;
     let old_prefix_fst = index.words_prefixes_fst(&rtxn)?;
-    let prefix_fst = fst::Set::new(&prefix_data.prefixes_fst_mmap[..])?;
-    let created = prefixes_only_in(&prefix_fst, &old_prefix_fst)?;
-    let removed = prefixes_only_in(&old_prefix_fst, &prefix_fst)?;
+    let (prefix_fst, created, removed) = if let Some(data) = prefix_data {
+        let fst = fst::Set::new(&data.prefixes_fst_mmap[..])?;
+        let created = prefixes_only_in(&fst, &old_prefix_fst)?;
+        let removed = prefixes_only_in(&old_prefix_fst, &fst)?;
+        (fst, created, removed)
+    } else {
+        (fst::Set::new(old_prefix_fst.as_fst().as_bytes())?, BTreeSet::new(), BTreeSet::new())
+    };
 
     let context = PrefixContext {
         prefix_fst: &prefix_fst,
@@ -387,10 +431,10 @@ pub fn recompute_word_fst_from_word_docids_database(
 fn compute_facet_search_database(
     index: &Index,
     wtxn: &mut RwTxn,
-    global_fields_ids_map: GlobalFieldsIdsMap,
+    mut global_fields_ids_map: GlobalFieldsIdsMap,
+    delta: Option<FacetSearchDelta>,
     progress: &Progress,
 ) -> Result<()> {
-    let rtxn = index.read_txn()?;
     progress.update_progress(PostProcessingFacets::FacetSearch);
 
     // if the facet search is not enabled, we can clear the
@@ -404,20 +448,46 @@ fn compute_facet_search_database(
     let localized_attributes_rules = index.localized_attributes_rules(wtxn)?;
     let filterable_attributes_rules = index.filterable_attributes_rules(wtxn)?;
 
-    // Get the list of ranges corresponding to the facets that are marked as facet searchable.
-    // This way we can avoid iterating over all the facet values.
-    let mut facet_searchable_fids = BTreeSet::new();
-    global_fields_ids_map.for_each_metadata(|field_id, _field_name, metadata| {
-        if metadata
-            .filterable_attributes_features(&filterable_attributes_rules)
-            .is_facet_searchable()
-        {
-            facet_searchable_fids.insert(field_id);
+    let is_searchable = |metadata: Metadata| {
+        metadata.filterable_attributes_features(&filterable_attributes_rules).is_facet_searchable()
+    };
+    let facet_searchable_fids = match delta {
+        Some(FacetSearchDelta::Values(values)) => {
+            // The merger already compared these keys with the previous snapshot.
+            // Use the same normalization, collision handling and FST builder as a scan.
+            let mut builder = FacetSearchBuilder::new(
+                global_fields_ids_map,
+                localized_attributes_rules.unwrap_or_default(),
+                filterable_attributes_rules,
+            );
+            for (field_id, change, value) in values {
+                let left_bound = std::str::from_utf8(&value)?;
+                builder
+                    .register_from_key(change, FacetGroupKey { field_id, level: 0, left_bound })?;
+            }
+            let rtxn = index.read_txn()?;
+            return builder.merge_and_write(index, wtxn, &rtxn);
         }
-    });
+        Some(FacetSearchDelta::Scan(mut fields)) => {
+            fields.retain(|&fid| global_fields_ids_map.metadata(fid).is_some_and(is_searchable));
+            fields
+        }
+        None => {
+            let mut fields = BTreeSet::new();
+            global_fields_ids_map.for_each_metadata(|fid, _, metadata| {
+                if is_searchable(metadata) {
+                    fields.insert(fid);
+                }
+            });
+            fields
+        }
+    };
 
-    // We make sure that the list of filterable attributes is empty
-    // if the facet search was disabled before this change.
+    if facet_searchable_fids.is_empty() {
+        return Ok(());
+    }
+    let rtxn = index.read_txn()?;
+    // Enabling facet search must treat all current values as additions.
     let empty_facet_searchable_fids;
     let old_facet_searchable_fids = if index.facet_search(&rtxn)? {
         &facet_searchable_fids
