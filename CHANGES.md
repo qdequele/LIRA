@@ -1448,7 +1448,7 @@ Measured on 2026-12-14 on a MacBook (Apple silicon, 12 cores), local and indicat
 
 ## 25. Search concurrency and permit handoffs
 
-Measured on 2026-12-18, local development branch based on `cd392a58c`. Unmerged.
+Measured on 2026-12-18 with `9255c5eec` based on `cd392a58c`. [PR #66](https://github.com/qdequele/LIRA/pull/66) also includes the follow-up changes in sections 27–29.
 
 ### What
 
@@ -1510,7 +1510,7 @@ The 12-slot case deliberately lowers the default of four searches per core to on
 
 ## 26. Reuse unchanged dictionaries during document updates
 
-Measured on 2026-12-18, local development branch based on `cd392a58c`. Unmerged.
+Measured on 2026-12-18 with `9255c5eec` based on `cd392a58c`. [PR #66](https://github.com/qdequele/LIRA/pull/66) also includes the follow-up changes in sections 27–29.
 
 ### What
 
@@ -1580,3 +1580,149 @@ python3 workloads/benchmark_incremental.py ./main ./candidate --mode mixed --pai
 ### Limits
 
 New words still require a dictionary rebuild. A change to the set of normalized facet keys still rebuilds the affected field's FST. Old empty entries are not removed retroactively. A merge bucket can copy up to 1,000 changed facet keys before switching to a list of fields. Removing a document from a stored prefix can still require scanning all words with that prefix. The measurements use one Mac. Gains depend on cardinality and on how often batches change the vocabulary and facet keys.
+
+## 27. Search latency during incremental indexing
+
+Measured on 2026-12-18 with `b2c97f169` based on `cd392a58c`. See [PR #66](https://github.com/qdequele/LIRA/pull/66).
+
+### What
+
+- A search can reuse the result of a simple range comparison on the same field and committed transaction. The engine can keep it for the next commit if both facet trees are unchanged and it rechecks the field's comparison permission. The index stores one unmasked bitmap of at most 256 KiB. It applies the caller's candidate mask on every request. Compound filters, errors, shard predicates and write transactions bypass the cache.
+- A numeric facet with at most 255 distinct values and at most one value per document can use one byte per document ID. When that exceeds the remaining memory budget, the column uses the minimum number of bits for the values and a missing marker. Counting those values also gives the minimum and maximum before truncation. For a different broad range on a field already validated on the same snapshot, a keyword search can intersect the range with the matching documents before ranking. Vector searches and dynamic rules still receive the filtered set up front.
+- Facet columns can cross one commit if both ZeroDB facet tree roots are unchanged. A skipped commit requires a fresh check of the data because ZeroDB can recycle page numbers. After a successful commit the scheduler can refresh one recently used column. Other searches can always fall back to the facet tree without waiting for the refresh.
+- For a prefix with at least eight expansions below the lookup cap, a single ordered scan can load neighboring word, field or position postings. Each query still applies its own restrictions. The engine can also reuse typo matches across adjacent commits when the two live word dictionaries are identical. It discards the prefix matches on commit.
+- The ranker avoids copying candidate sets and intersecting postings a second time with the same mask. Phrase matches still need that mask. The server skips formatting, federation metadata and detailed timing work when the request and logging settings do not need them.
+
+### Why
+
+In section 26, with 800 reads and five existing-word edits per second, search p95 rose from 0.94 to 1.59 ms even as the edits became searchable sooner. Four new alternating pairs reproduced the increase at 0.88 → 1.27 ms. An initial two-pair profile with performance details enabled showed p95 queue wait falling from 20 to 2 µs. During edits, p95 spent filtering rose from 244 to 263 µs, ranking from 204 to 236 µs and counting facets from 531 to 583 µs. The extra time appeared in search execution even as queue wait fell.
+
+A second profile ran two rounds in opposite order on all three builds at 800 reads/s. For main → first patch → revision, p95 in µs was 15 → 2 → 2 waiting in the queue, 190 → 173 → 5 filtering, 200 → 150 → 44 ranking and 449 → 370 → 26 computing facets. Each measured phase lasted 2.4 seconds. The first patch's overall regression did not reproduce in this instrumented run. Instrumentation has a cost and stage percentiles cannot be added.
+
+### Result
+
+The comparisons in sections 27–29 use **main → previous patch → revision**, in milliseconds unless marked otherwise. The previous patch is the version measured in sections 25 and 26. All three are release builds with identical locked dependencies on one 12-core Apple Silicon Mac with 32 GiB of RAM, four indexing threads and 48 request slots by default. Each process starts with a fresh index. The tables show the median of each run's own p50, p95 and p99. The six-round comparisons cover all six build orders. The shorter ones use the initial orders, starting with the order above and its reverse.
+
+Four loopback clients schedule a total of 800 searches/s. A fifth replaces a document five times per second, alternating between two titles already in the vocabulary. The index has 400,000 distinct background titles and two controls. The 64 queries mix one-, two- and six-character inputs with a `group >= 0` filter, ten hits and ranking scores. Every third query requests facets on the 50 numeric groups. Each reader checks its returned hits, scores, counts and requested facet distribution. The original four-second comparison covers 57,600 reads and 360 replacements across 18 runs.
+
+HTTP time starts at the actual call. Scheduled time also includes client delays. First hit runs from submitting the edit until a search returns the changed document with its new revision. Unsuccessful polls pause for 2 ms.
+
+| Reads at 800/s unless specified | Rounds | HTTP p95 | HTTP p99 | Scheduled p95 | First hit p50 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original, 4 s | 6 | 0.865 → 1.417 → 0.992 | 1.049 → 1.642 → 1.195 | 1.765 → 2.244 → 1.859 | 87.9 → 28.7 → 23.6 |
+| Original, 12 s | 6 | 0.879 → 1.229 → 0.811 | 1.045 → 1.470 → 1.078 | 1.782 → 2.104 → 1.701 | 88.7 → 27.6 → 21.8 |
+| Original, 60 s | 2 | 0.972 → 2.892 → 0.413 | 1.142 → 4.514 → 0.644 | 1.856 → 6.810 → 1.357 | 89.0 → 25.9 → 20.0 |
+| Rust client, 8 s | 6 | 0.834 → 1.224 → 0.595 | 0.997 → 1.482 → 0.831 | 1.748 → 2.087 → 1.543 | 89.1 → 28.4 → 22.1 |
+| Change the numeric facet too | 6 | 1.048 → 1.281 → 0.909 | 1.313 → 1.521 → 1.139 | 1.922 → 2.144 → 1.805 | 90.9 → 27.3 → 23.0 |
+| 3,200/s | 6 | 0.938 → 0.815 → 0.236 | 1.195 → 1.052 → 0.320 | 1.118 → 0.984 → 0.459 | 94.9 → 25.0 → 18.9 |
+| 3,200/s, Rust | 3 | 0.754 → 0.717 → 0.206 | 0.953 → 0.862 → 0.288 | 0.926 → 0.884 → 0.445 | 90.5 → 24.7 → 18.7 |
+| No filter or facets | 3 | 0.470 → 0.786 → 0.769 | 0.584 → 1.099 → 0.954 | 1.413 → 1.657 → 1.679 | 90.5 → 28.2 → 21.4 |
+| No filter or facets, Rust | 3 | 0.415 → 0.858 → 0.562 | 0.546 → 1.463 → 0.701 | 1.374 → 1.750 → 1.515 | 90.9 → 31.3 → 21.9 |
+| Rotate 23 lower bounds | 3 | 0.782 → 1.282 → 0.843 | 0.955 → 1.689 → 1.181 | 1.689 → 2.104 → 1.725 | 90.1 → 28.4 → 21.5 |
+| Rotate bounds, 1,024 queries | 3 | 0.802 → 1.161 → 0.793 | 0.965 → 1.414 → 1.147 | 1.715 → 2.051 → 1.733 | 89.6 → 28.3 → 21.8 |
+| Rotate bounds, 1,024 queries, Rust | 3 | 0.914 → 1.363 → 0.937 | 1.117 → 1.649 → 1.106 | 1.798 → 2.198 → 1.800 | 89.1 → 28.8 → 23.7 |
+| Two signed tenant rules | 3 | 1.520 → 1.116 → 0.879 | 2.470 → 1.389 → 1.196 | 2.286 → 1.918 → 1.759 | 103.3 → 27.3 → 20.7 |
+| Same two rules as direct filters | 3 | 0.896 → 1.199 → 0.918 | 1.046 → 1.422 → 1.223 | 1.767 → 2.029 → 1.826 | 98.9 → 26.7 → 21.4 |
+| Signed rules, 3,200/s | 3 | 0.707 → 2.311 → 0.317 | 0.888 → 4.016 → 0.447 | 0.880 → 576.917 → 0.532 | 95.6 → 26.4 → 18.7 |
+| Movies | 6 | 1.103 → 1.175 → 1.029 | 1.319 → 1.546 → 1.298 | 1.975 → 2.039 → 1.905 | 35.8 → 23.1 → 21.1 |
+| 50,000 documents | 3 | 1.366 → 1.404 → 0.622 | 1.653 → 1.938 → 0.941 | 2.265 → 2.296 → 1.534 | 35.1 → 23.3 → 21.1 |
+| 1.1 million documents | 3 | 1.778 → 1.905 → 0.857 | 2.084 → 2.123 → 1.295 | 2.632 → 2.743 → 1.755 | 160.3 → 31.3 → 22.6 |
+
+**800 reads/s.** In the original four-second test, median HTTP time was 0.429 → 0.658 → 0.624 ms. Search p95 improved over the previous patch in 6/6 paired rounds. The median share of requests over 1 ms was 1.30% → 18.67% → 4.66%. The revision still trailed main at p95 in all six short runs, with a 0.127 ms difference between the medians. At 12 seconds it beat main in five of six rounds. With an independent Rust client, the revision beat both earlier builds in all six eight-second runs. At 12 seconds, p99 remained 0.033 ms above main.
+
+**Sustained load.** The 60-second comparison covered 288,000 searches and 1,800 writes across six independent processes in opposite build orders. The median HTTP time was 0.461 → 0.626 → 0.207 ms. In successive ten-second intervals the revision's p95 ranged from 0.283 to 0.524 ms. Median server task duration was 86.08 → 23.07 → 16.55 ms. Main's two p95 measurements were 0.986 and 0.957 ms. The previous patch measured 0.862 and 4.921 ms. The revision measured 0.541 and 0.286 ms. Each version sustained 800 reads/s to the nearest request. The unusually slow second run of the previous patch makes the size of its apparent regression uncertain. The six-round tests give a better estimate of the improvement.
+
+**While an edit was in progress.** In the 60-second test, p95 was 0.991 → 3.164 → 0.448 ms in the first 20 ms after write submission, 1.032 → 3.741 → 0.448 ms between acknowledgement and the first correct hit, and 0.849 → 2.978 → 0.385 ms in the 10 ms after that hit. The first interval has the same length across versions. The second gets shorter as indexing speeds up. Searches issued in the first 20 ms improved against both builds in both rounds. On the six-round, 12-second test, p95 from acknowledgement to the first correct result was 0.849 → 1.205 → 0.716 ms. The revision won all six comparisons against both builds.
+
+**Load and query mix.** At 3,200 reads/s, scheduled p99 was 2.386 → 1.247 → 0.552 ms with the Python driver and 1.133 → 1.041 → 0.539 ms with the Rust client. At 1.1 million documents, the revision cut p95 by 55% from the previous patch, and Movies improved in all six rounds. Plain keyword queries still trailed main with both clients when each server ran alone. Varying 1,024 queries brought p95 within 3% of main, although Python p99 remained higher. The signed and direct tenant runs and the Python 3,200/s runs saw other activity on the host. A first series of tenant tests was set aside when the one-minute load reached 22.42 on 12 cores. Load still ranged from 5.85 to 15.71 at the start and end of the repeated tenant and Python 3,200/s runs. The previous patch fell behind the request schedule on the signed 3,200/s workload. These rows document behavior under variable load and cannot isolate the effect of this revision.
+
+**Host effects.** During existing-word edits, p95 for health checks was 0.168 → 0.359 → 0.354 ms. Without writes it was 0.358 → 0.352 → 0.365 ms. Reading an unchanged index while editing a different one gave 0.881 → 1.171 → 0.937 ms. These controls show that some timing differences occur outside search execution.
+
+A separate comparison used **main → revision**. A synchronized test ran both servers at the same time, each receiving 800 searches and five writes per second for six seconds on its own index. Over four pairs per workload, p95 was 0.901 → 0.336 ms for the original mix, 0.531 → 0.351 ms without filters or facets, 0.908 → 0.416 ms with varying bounds and 0.840 → 0.419 ms with two signed tenant rules. Total server CPU time in the original mix was 4.36 → 0.72 seconds, including reads, writes and a brief synchronization barrier after warm-up. These pairs double the offered load on the host. They cannot establish the exact OS mechanism or predict production latency.
+
+**Correctness.** All 3,679 search and facet comparisons and 1,940 range checks agreed with main, including signed zeros, empty queries, changes of field type and both sides of the facet thresholds. Four concurrent readers and post-commit probes made 10,186 checks across 24 edits. Each result matched a complete known snapshot. A further 756 prefix comparisons and 1,816 outputs over 94 states checked field restrictions, ordered writes and reopening each build’s indexes. The signed tenant runs checked every returned hit, facet value and numeric bound. Two alternating rules produced the same reference results as direct filters, including at the higher request rate. Default and legacy retrieval each matched its own baseline on 64 queries.
+
+The changed packages passed 1,646 community and 1,660 enterprise tests with 15 ignored in each edition. The runs cover milli, the scheduler library, the server library and HTTP integration. Formatting and Clippy passed for the changed code in both feature configurations.
+
+To rerun the two-build version of the mixed comparison from the repository root, use the paths to the release binaries.
+
+```sh
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode mixed --pairs 6 --read-rate 800
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode mixed --pairs 6 --read-rate 800 --mixed-seconds 12
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode mixed --pairs 2 --read-rate 800 --mixed-seconds 60
+python3 workloads/benchmark_incremental.py ./main ./candidate --mode mixed --pairs 3 --mixed-queries 1024 --mixed-shape varied
+```
+
+### Limits
+
+The measurements are local and include HTTP transport and client processing. A search poll observes a committed version after it becomes visible. It cannot identify the exact instant of the commit. The numeric arrays are limited to 1 MiB and eight field entries per open index, plus overhead and any older arrays still in use by readers. They are built on demand for exact distributions ordered by value with 128 to 65,536 candidate documents. Sparse IDs, string values, multiple numeric values per document and larger columns use the existing facet databases. The range and column limits apply independently. An old read transaction can span a commit for the dictionary comparison. Nothing in the caches holds a transaction or document body.
+
+## 28. Local multi-search under contention
+
+Measured on 2026-12-18 with `b2c97f169` based on `cd392a58c`. See [PR #66](https://github.com/qdequele/LIRA/pull/66).
+
+### What
+
+A local multi-search that would execute its queries serially uses one blocking worker for the batch. It checks for cancellation between queries. One semaphore per server limits this work to one batch per available CPU. The batch keeps its worker permit until the active work finishes, including after a disconnect. The request queue, its configured capacity and its default four request slots per core are unchanged. Waiting for the worker consumes the remaining queue timeout.
+
+### Why
+
+Section 25 corrected double permit returns. At 72 clients and 48 slots, however, multi-search p95 went from 30.14 to 46.35 ms. Three fresh pairs reproduced the increase at 34.49 → 48.06 ms. A serial batch used to hand work to a blocking worker once for each query. Dozens of active batches competed for CPU at the same time.
+
+### Result
+
+Three rounds on the same host as section 27. Each fresh index contains 80,000 titles of 32 words. Each client waits for the previous response before sending another. A request contains sixteen searches. Throughput counts complete HTTP requests per second. Each cell gives **main → previous patch → revision**. Latency is in milliseconds.
+
+| Queries per request | Clients | Slots | p50 | p95 | p99 | Requests/s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16 | 1 | 48 | 1.85 → 1.79 → 1.13 | 2.36 → 2.34 → 1.59 | 2.77 → 2.84 → 1.68 | 525 → 540 → 841 |
+| 16 | 72 | 48 | 19.02 → 14.89 → 12.36 | 31.67 → 44.92 → 17.01 | 41.25 → 64.44 → 24.31 | 3,506 → 3,599 → 5,566 |
+
+With 72 clients, p95 fell by 62% from the previous patch and 46% from main. The revision also completed 55% more requests per second than the previous patch. The improvement in p95, p99 and throughput held in each of the three rounds, both with one client and with 72.
+
+A separate overload test sent 2,880 requests across the previous patch and the revision. Five synchronized waves used 48 clients for 12 slots and 96 for 48 slots, each with a waiting capacity of zero or four. Successful responses matched the reference. Rejections returned the expected 503 code. Neither running nor waiting counts exceeded their limits in the samples. All eight configurations drained both gauges to zero and served the recovery request.
+
+### Limits
+
+The worker limit covers serial local batches with multiple queries. Remote searches, sharding, joins, personalization, vectors and the experimental helper pool retain their own execution paths. Closed-loop results depend on response size, query cost and the number of clients. The synthetic batch returns one hit per query.
+
+## 29. Assign document IDs only when needed and buffer small prefix updates
+
+Measured on 2026-12-18 with `b2c97f169` based on `cd392a58c`. See [PR #66](https://github.com/qdequele/LIRA/pull/66).
+
+### What
+
+A replacement batch creates an iterator of unused internal IDs only when it encounters a missing document. If every ID up to the maximum is present, the next ID follows that maximum. Otherwise the iterator finds holes with a bitmap range operation and returns them first.
+
+For a small document batch that leaves the dictionary unchanged, retain the old and new document IDs for each affected word, exact word, field and position. Apply the difference to the corresponding prefix postings. Include words that the document kept. For example, removing *airport* must keep the document in the *air* results if *airline* is still present.
+
+Only batches of at most 128 documents qualify. If any of the four databases would require more than 128 individual additions and removals, the indexer discards the partial lists and uses the existing prefix updater. That path now skips empty work lists, uses at most one worker per affected prefix and buffers up to 64 KiB per worker before spilling to disk.
+
+### Why
+
+Even a single replacement used to construct the full set of possible IDs below the last ID, then subtract all existing documents. An index with no holes paid for a large temporary bitmap that supplied no IDs. Small prefix updates also allocated files for workers without any prefixes to process.
+
+### Result
+
+Two rounds of the three release builds in section 27, with 12 timed replacements of each kind per process after warm-up. Each run uses 400,000 background documents plus controls. The success column includes a task status check after the correct search result. Both columns give **main → previous patch → revision** in milliseconds.
+
+| Edit | First hit p50 | Success observed p50 |
+| --- | ---: | ---: |
+| Title, 64 background terms | 22.2 → 22.2 → 26.1 | 37.3 → 37.9 → 46.0 |
+| Title, existing words | 86.6 → 23.2 → 19.6 | 102.2 → 39.1 → 34.0 |
+| Metadata only | 84.0 → 19.6 → 17.2 | 99.8 → 34.5 → 33.0 |
+| Facet count only | 84.6 → 19.9 → 19.6 | 100.3 → 35.3 → 34.4 |
+| New key on a small facet | 84.3 → 20.0 → 19.4 | 100.3 → 35.9 → 35.2 |
+| New key on a large facet | 128.6 → 63.8 → 60.9 | 143.0 → 78.6 → 76.4 |
+| Spelling only | 126.4 → 19.8 → 19.7 | 141.5 → 35.8 → 35.4 |
+| New word | 87.1 → 76.2 → 73.5 | 102.7 → 90.9 → 88.7 |
+
+For an existing-word title replacement, the batch traces showed 1.373 → 1.333 → 0.015 ms assigning IDs and 53.215 → 2.583 → 0.093 ms processing word dictionaries and prefix postings. With 800 scheduled reads/s the first correct hit took 87.9 → 28.7 → 23.6 ms in the original test and 160.3 → 31.3 → 22.6 ms at 1.1 million background documents. The 64-term control showed no reliable gain. The revision measured 19.4 and 32.7 ms in its two runs, beating main once and trailing it once. These numbers include polling. They do not establish a general slowdown on low-cardinality data.
+
+Two further tests used six alternating pairs of **main → revision**. For 40,000-document batches, time through task success was 190.2 → 114.1 ms for metadata, 299.8 → 232.2 ms for a title rotation and 533.6 → 522.9 ms for deletion. Search p95 after the metadata batch was 0.241 → 0.163 ms.
+
+The Movies input had 31,968 rows and 31,944 unique IDs. Title edits reached the first correct search result in 32.7 → 19.8 ms, metadata in 30.8 → 17.1 ms and genre edits in 31.0 → 17.8 ms. Each process issued 288 queries before editing and 288 immediately after successful edit tasks. HTTP p95 was 0.874 → 0.603 ms before edits and 0.929 → 0.668 ms immediately afterward. The revision had lower p95 than main both before and after updates in all six pairs. The first query after an edit measured 1.004 → 0.709 ms at p95. Within the revision there was still a 0.065 ms rise from the pre-edit p95 to the full post-edit p95.
+
+### Limits
+
+The comparison includes the search changes and the dictionary work in sections 25 and 26. The batch traces help distinguish ID assignment from the end-to-end effects. A batch that changes the vocabulary still needs to update the word dictionary. Large prefix updates still use temporary files. The prefix lists are bounded per merge bucket and again after the merge. A settings change always uses the existing prefix updater.
