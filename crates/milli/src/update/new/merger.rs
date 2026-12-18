@@ -14,6 +14,7 @@ use super::extract::{
     merge_caches_by_source, merge_caches_sorted, transpose_and_freeze_caches, BalancedCaches,
     DelAddRoaringBitmap, FacetKind, FrozenCache, GeoExtractorData,
 };
+use super::words_prefix_docids::PrefixEdits;
 use crate::update::del_add::DelAdd;
 use crate::update::facet::new_incremental::FacetFieldIdChange;
 use crate::{
@@ -84,6 +85,7 @@ where
         docids_sender,
         // bool: BitOr + Default + Send + Sync
         |_: &mut bool, _, _| Ok(()),
+        None,
         must_stop_processing,
         parallel_cache_freeze,
         ordered_index_writes,
@@ -99,6 +101,7 @@ pub fn merge_scan_and_send_docids<D, CP, St>(
     index: &Index,
     docids_sender: WordDocidsSender<D>,
     scan: CP,
+    prefix_edits: Option<&mut PrefixEdits>,
     must_stop_processing: &MustStopProcessing,
     parallel_cache_freeze: bool,
     ordered_index_writes: bool,
@@ -109,6 +112,17 @@ where
     CP: Fn(&mut St, &[u8], &Operation) -> Result<()> + Sync + Send,
 {
     let buckets = transpose_and_freeze_caches(&mut caches, parallel_cache_freeze)?;
+    let collect_prefixes = prefix_edits.is_some();
+    let merge = |(left, mut prefixes): (St, PrefixEdits), (right, other)| {
+        prefixes.merge(other);
+        (left | right, prefixes)
+    };
+    let finish = |(state, edits)| {
+        if let Some(output) = prefix_edits {
+            *output = edits;
+        }
+        state
+    };
     if !ordered_index_writes {
         return buckets
             .into_par_iter()
@@ -119,7 +133,12 @@ where
                 }
 
                 let mut output = St::default();
-                merge_caches_by_source(frozen, |key, DelAddRoaringBitmap { del, add }| {
+                let mut edits = PrefixEdits::default();
+                merge_caches_by_source(frozen, |key, data| {
+                    if collect_prefixes {
+                        edits.record(key, &data);
+                    }
+                    let DelAddRoaringBitmap { del, add } = data;
                     let current = database.get(&rtxn, key)?;
                     let operation = merge_cbo_bitmaps(current, del, add)?;
                     scan(&mut output, key, &operation)?;
@@ -130,22 +149,28 @@ where
                     }
                 })?;
 
-                Ok(output)
+                Ok((output, edits))
             })
-            .try_reduce(Default::default, |lhs, rhs| Ok(lhs | rhs));
+            .try_reduce(Default::default, |left, right| Ok(merge(left, right)))
+            .map(finish);
     }
 
     let mut batch = docids_sender.batch();
     let states = merge_buckets_in_key_order(
         buckets,
-        |frozen, out| -> Result<St> {
+        |frozen, out| -> Result<_> {
             let rtxn = index.read_txn()?;
             if must_stop_processing.get() {
                 return Err(InternalError::AbortedIndexation.into());
             }
 
             let mut output = St::default();
-            merge_caches_sorted(frozen, |key, DelAddRoaringBitmap { del, add }| {
+            let mut edits = PrefixEdits::default();
+            merge_caches_sorted(frozen, |key, data| {
+                if collect_prefixes {
+                    edits.record(key, &data);
+                }
+                let DelAddRoaringBitmap { del, add } = data;
                 let current = database.get(&rtxn, key)?;
                 let operation = merge_cbo_bitmaps(current, del, add)?;
                 scan(&mut output, key, &operation)?;
@@ -156,7 +181,7 @@ where
                 }
             })?;
 
-            Ok(output)
+            Ok((output, edits))
         },
         |key, value| match value {
             Some(value) => batch.put(D::DATABASE, key, value),
@@ -165,7 +190,7 @@ where
     )?;
     batch.flush()?;
 
-    Ok(states.into_iter().fold(St::default(), |lhs, rhs| lhs | rhs))
+    Ok(finish(states.into_iter().fold(Default::default(), merge)))
 }
 
 #[tracing::instrument(level = "trace", skip_all, target = "indexing::merge")]

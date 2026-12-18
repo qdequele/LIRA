@@ -3,6 +3,8 @@ use std::{collections::BTreeSet, ops::BitOr};
 use either::Either;
 use itertools::{EitherOrBoth, Itertools};
 
+use crate::update::new::words_prefix_docids::PrefixBatch;
+
 #[derive(Default, Debug)]
 pub struct WordDelta {
     pub added: BTreeSet<String>,
@@ -17,6 +19,7 @@ pub struct WordDelta {
 /// apart from the word docids database.
 #[derive(Default, Debug)]
 pub struct OtherDatabasesChangedWords {
+    pub(super) prefixes: Option<PrefixBatch>,
     pub exact_word_docids: ChangedWords,
     pub word_fid_docids: ChangedWords,
     pub word_position_docids: ChangedWords,

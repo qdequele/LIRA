@@ -138,6 +138,35 @@ fn compute_prefix_database(
     };
     let other_databases = word_delta.other_databases.as_ref();
 
+    // A settings change or a new dictionary can create whole prefix keys.
+    // In that case, or after a single overflow, use the normal updater.
+    if let Some(edits) = other_databases
+        .and_then(|dbs| dbs.prefixes.as_ref())
+        .filter(|edits| prefix_data.is_none() && edits.complete())
+    {
+        progress.update_progress(PostProcessingWords::WordPrefixDocids);
+        edits.words.apply::<0>(index.word_prefix_docids.remap_key_type(), wtxn, &prefix_fst)?;
+        progress.update_progress(PostProcessingWords::ExactWordPrefixDocids);
+        edits.exact.apply::<0>(
+            index.exact_word_prefix_docids.remap_key_type(),
+            wtxn,
+            &prefix_fst,
+        )?;
+        progress.update_progress(PostProcessingWords::WordPrefixFieldIdDocids);
+        edits.fields.apply::<3>(
+            index.word_prefix_fid_docids.remap_key_type(),
+            wtxn,
+            &prefix_fst,
+        )?;
+        progress.update_progress(PostProcessingWords::WordPrefixPositionDocids);
+        edits.positions.apply::<3>(
+            index.word_prefix_position_docids.remap_key_type(),
+            wtxn,
+            &prefix_fst,
+        )?;
+        return Ok(());
+    }
+
     progress.update_progress(PostProcessingWords::WordPrefixDocids);
     let changes = context.word_changes(word_delta, other_databases.is_some())?;
     compute_word_prefix_docids(wtxn, index, &changes)?;

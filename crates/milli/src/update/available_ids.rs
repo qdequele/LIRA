@@ -1,4 +1,4 @@
-use std::iter::{Chain, FromIterator};
+use std::iter::Chain;
 use std::ops::RangeInclusive;
 
 use roaring::bitmap::{IntoIter, RoaringBitmap};
@@ -11,8 +11,11 @@ impl AvailableIds {
     pub fn new(docids: &RoaringBitmap) -> AvailableIds {
         match docids.max() {
             Some(last_id) => {
-                let mut available = RoaringBitmap::from_iter(0..last_id);
-                available -= docids;
+                let mut available = RoaringBitmap::new();
+                if docids.len() != u64::from(last_id) + 1 {
+                    available.insert_range(0..last_id);
+                    available -= docids;
+                }
 
                 let iter = match last_id.checked_add(1) {
                     Some(id) => id..=u32::MAX,
@@ -40,7 +43,20 @@ impl Iterator for AvailableIds {
 
 #[cfg(test)]
 mod tests {
+    use meili_snap::snapshot;
+
     use super::*;
+
+    #[test]
+    fn dense_and_deleted_ids_across_containers() {
+        let mut base = RoaringBitmap::new();
+        base.insert_range(0..100_000);
+        let next = |ids: &RoaringBitmap| AvailableIds::new(ids).take(4).collect::<Vec<_>>();
+        snapshot!(format!("{:?}", next(&base)), @"[100000, 100001, 100002, 100003]");
+        base.remove(0);
+        base.remove_range(65_535..=65_536);
+        snapshot!(format!("{:?}", next(&base)), @"[0, 65535, 65536, 100000]");
+    }
 
     #[test]
     fn empty() {

@@ -199,8 +199,9 @@ impl<'pl> IndexOperations<'pl> {
             })
             .collect_vec_list();
 
-        let documents_ids = index.documents_ids(rtxn)?;
-        let mut available_ids = AvailableIds::new(&documents_ids);
+        // Replacements already have an internal ID. Only read the document
+        // bitmap and find holes when this batch needs its first new ID.
+        let mut available_ids = None;
         let number_of_operations = document_operations.len();
         let mut docids_version_offsets = BumpVec::with_capacity_in(number_of_operations, indexer);
 
@@ -209,7 +210,15 @@ impl<'pl> IndexOperations<'pl> {
         for ((external_id, ops), docid_result) in document_operations.into_iter().zip(docids) {
             let (docid, is_missing) = match docid_result? {
                 Some(docid) => (docid, false),
-                None => (available_ids.next().ok_or(UserError::DocumentLimitReached)?, true),
+                None => {
+                    let ids = match &mut available_ids {
+                        Some(ids) => ids,
+                        None => {
+                            available_ids.insert(AvailableIds::new(&index.documents_ids(rtxn)?))
+                        }
+                    };
+                    (ids.next().ok_or(UserError::DocumentLimitReached)?, true)
+                }
             };
 
             if let Some(ops) = ops.into_payload_operations(is_missing, docid, indexer) {
