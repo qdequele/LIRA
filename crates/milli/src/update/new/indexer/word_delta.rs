@@ -3,6 +3,8 @@ use std::{collections::BTreeSet, ops::BitOr};
 use either::Either;
 use itertools::{EitherOrBoth, Itertools};
 
+use crate::update::new::words_prefix_docids::PrefixBatch;
+
 #[derive(Default, Debug)]
 pub struct WordDelta {
     pub added: BTreeSet<String>,
@@ -17,6 +19,7 @@ pub struct WordDelta {
 /// apart from the word docids database.
 #[derive(Default, Debug)]
 pub struct OtherDatabasesChangedWords {
+    pub(super) prefixes: Option<PrefixBatch>,
     pub exact_word_docids: ChangedWords,
     pub word_fid_docids: ChangedWords,
     pub word_position_docids: ChangedWords,
@@ -57,6 +60,18 @@ impl BitOr for ChangedWords {
 }
 
 impl WordDelta {
+    /// A word can move between positions, fields or exact attributes without
+    /// changing the set of documents containing it. If the other databases
+    /// were not tracked, let the prefix updater take its usual fallback.
+    pub(super) fn has_posting_changes(&self) -> bool {
+        !self.is_empty()
+            || self.other_databases.as_ref().is_none_or(|other| {
+                [&other.exact_word_docids, &other.word_fid_docids, &other.word_position_docids]
+                    .iter()
+                    .any(|words| !words.written.is_empty() || !words.deleted.is_empty())
+            })
+    }
+
     pub fn is_empty(&self) -> bool {
         let Self { added, modified, deleted, other_databases: _ } = self;
         added.is_empty() && modified.is_empty() && deleted.is_empty()

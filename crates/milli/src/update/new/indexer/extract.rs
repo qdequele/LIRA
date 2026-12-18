@@ -28,6 +28,7 @@ use crate::update::new::merger::{
 };
 use crate::update::new::ref_cell_ext::RefCellExt as _;
 use crate::update::new::steps::{IndexingStep, MergingWordCache};
+use crate::update::new::words_prefix_docids::PrefixBatch;
 use crate::update::new::{merge_and_send_docids, merge_and_send_facet_docids, FacetDatabases};
 use crate::update::settings::SettingsDelta;
 use crate::vector::db::{EmbedderInfo, IndexEmbeddingConfig};
@@ -119,7 +120,10 @@ where
 
     let facet_field_ids_delta;
     let word_delta;
-    let mut other_databases = OtherDatabasesChangedWords::default();
+    let mut other_databases = OtherDatabasesChangedWords {
+        prefixes: PrefixBatch::for_documents(document_changes.len()),
+        ..Default::default()
+    };
 
     {
         let caches = {
@@ -223,6 +227,7 @@ where
                         }
                         Ok(())
                     },
+                    other_databases.prefixes.as_mut().map(|edits| &mut edits.words),
                     indexing_context.must_stop_processing,
                     indexing_context.grenad_parameters.parallel_cache_freeze,
                     indexing_context.grenad_parameters.ordered_index_writes,
@@ -241,6 +246,7 @@ where
                     index,
                     extractor_sender.docids::<WordFidDocids>(),
                     register_changed_word::<3>,
+                    other_databases.prefixes.as_mut().map(|edits| &mut edits.fields),
                     indexing_context.must_stop_processing,
                     indexing_context.grenad_parameters.parallel_cache_freeze,
                     indexing_context.grenad_parameters.ordered_index_writes,
@@ -259,6 +265,7 @@ where
                     index,
                     extractor_sender.docids::<ExactWordDocids>(),
                     register_changed_word::<0>,
+                    other_databases.prefixes.as_mut().map(|edits| &mut edits.exact),
                     indexing_context.must_stop_processing,
                     indexing_context.grenad_parameters.parallel_cache_freeze,
                     indexing_context.grenad_parameters.ordered_index_writes,
@@ -276,6 +283,7 @@ where
                     index,
                     extractor_sender.docids::<WordPositionDocids>(),
                     register_changed_word::<3>,
+                    other_databases.prefixes.as_mut().map(|edits| &mut edits.positions),
                     indexing_context.must_stop_processing,
                     indexing_context.grenad_parameters.parallel_cache_freeze,
                     indexing_context.grenad_parameters.ordered_index_writes,
@@ -540,6 +548,7 @@ where
                     }
                     Ok(())
                 },
+                None,
                 indexing_context.must_stop_processing,
                 indexing_context.grenad_parameters.parallel_cache_freeze,
                 indexing_context.grenad_parameters.ordered_index_writes,

@@ -10,7 +10,7 @@ use ordered_float::OrderedFloat;
 use rand::SeedableRng;
 use roaring::RoaringBitmap;
 use serde::{Deserialize, Serialize};
-use zerodb_typed::types::Bytes;
+use zerodb_typed::types::{Bytes, DecodeIgnore};
 use zerodb_typed::BytesDecode;
 
 use crate::attribute_patterns::match_field_legacy;
@@ -41,6 +41,11 @@ pub const DEFAULT_VALUES_PER_FACET: usize = 100;
 /// the system to choose between linear or tree scanning.
 const LINEAR_SCAN_CANDIDATES_THRESHOLD: u64 = 3000;
 
+/// For a handful of matches, read the per-document keys directly. For broad
+/// searches cap the work of counting ordinals and use the facet levels instead.
+const MIN_COLUMN_CANDIDATES: u64 = 128;
+const MAX_COLUMN_CANDIDATES: u64 = 65_536;
+
 /// The number of candidates to use as a sample when
 /// computing facet value counts.
 const SAMPLE_CANDIDATES: usize = 1000;
@@ -65,6 +70,14 @@ impl Display for OrderBy {
             OrderBy::SampledCount => f.write_str("sampled by count"),
         }
     }
+}
+
+type Distributions = BTreeMap<String, IndexMap<String, u64>>;
+type FacetStats = BTreeMap<String, (f64, f64)>;
+
+pub(super) struct FieldDistribution {
+    pub values: IndexMap<String, u64>,
+    pub bounds: Option<(f64, f64)>,
 }
 
 /// A field of a facet distribution.
@@ -303,6 +316,21 @@ impl<'a> FacetDistribution<'a> {
         candidates: &RoaringBitmap,
         distribution: &mut IndexMap<String, u64>,
     ) -> zerodb_typed::Result<()> {
+        // Most fields use only one type. One lookup for the field can avoid
+        // hundreds of empty per-document lookups in the other database.
+        if candidates.len() >= 32 {
+            let db = match facet_type {
+                FacetType::Number => {
+                    self.index.field_id_docid_facet_f64s.remap_types::<Bytes, DecodeIgnore>()
+                }
+                FacetType::String => {
+                    self.index.field_id_docid_facet_strings.remap_types::<Bytes, DecodeIgnore>()
+                }
+            };
+            if db.prefix_iter(self.rtxn, &field_id.to_be_bytes())?.next().transpose()?.is_none() {
+                return Ok(());
+            }
+        }
         match facet_type {
             FacetType::Number => {
                 let mut lexicographic_distribution = BTreeMap::new();
@@ -479,11 +507,25 @@ impl<'a> FacetDistribution<'a> {
         &self,
         field: FacetField<'_>,
         order_by: OrderByWithSample,
-    ) -> Result<IndexMap<String, u64>> {
+    ) -> Result<FieldDistribution> {
         use FacetType::{Number, String};
 
         let field_id = field.id;
         let mut distribution = IndexMap::new();
+        if let (OrderByWithSample::Lexicographic, Some(candidates)) = (&order_by, &self.candidates)
+        {
+            if (MIN_COLUMN_CANDIDATES..=MAX_COLUMN_CANDIDATES).contains(&candidates.len())
+                && self.max_values_per_facet != 0
+            {
+                if let Some(column) =
+                    self.index.numeric_columns.get_or_build(self.index, self.rtxn, field_id)?
+                {
+                    let linear = field.has_docid_values
+                        && candidates.len() <= LINEAR_SCAN_CANDIDATES_THRESHOLD;
+                    return Ok(column.distribution(candidates, linear, self.max_values_per_facet));
+                }
+            }
+        }
         match (order_by, &self.candidates) {
             (OrderByWithSample::SampledCount { sample }, cnd) if field.has_docid_values => {
                 let candidates;
@@ -558,11 +600,15 @@ impl<'a> FacetDistribution<'a> {
             }
         };
 
-        Ok(distribution)
+        Ok(FieldDistribution { values: distribution, bounds: None })
     }
 
-    pub fn compute_stats(&self) -> Result<BTreeMap<String, (f64, f64)>> {
-        let candidates = if let Some(candidates) = self.candidates.clone() {
+    pub fn compute_stats(&self) -> Result<FacetStats> {
+        self.remaining_stats(&FacetStats::new())
+    }
+
+    fn remaining_stats(&self, counted: &FacetStats) -> Result<FacetStats> {
+        let candidates = if let Some(candidates) = self.candidates.as_ref() {
             candidates
         } else {
             return Ok(Default::default());
@@ -574,10 +620,18 @@ impl<'a> FacetDistribution<'a> {
         let fields: Vec<_> = self
             .fields_ids_map
             .iter()
-            .filter(|(_, name)| self.select_field(name, &filterable_attributes_rules))
+            .filter(|(_, name)| {
+                !counted.contains_key(*name)
+                    && self.select_field(name, &filterable_attributes_rules)
+            })
             .collect();
 
         let stats_of = |(fid, name): (FieldId, &str)| -> Result<Option<(String, (f64, f64))>> {
+            if candidates.len() <= MAX_COLUMN_CANDIDATES {
+                if let Some(column) = self.index.numeric_columns.cached(self.rtxn, fid) {
+                    return Ok(column.stats(candidates).map(|values| (name.to_string(), values)));
+                }
+            }
             let Some(min_value) = crate::search::facet::facet_min_value(
                 self.index,
                 self.rtxn,
@@ -609,7 +663,23 @@ impl<'a> FacetDistribution<'a> {
         Ok(distribution)
     }
 
-    pub fn execute(&self, progress: &Progress) -> Result<BTreeMap<String, IndexMap<String, u64>>> {
+    pub fn execute(&self, progress: &Progress) -> Result<Distributions> {
+        self.count_fields(progress, &mut FacetStats::new())
+    }
+
+    /// Keep the numeric bounds obtained while counting, before truncating
+    /// the distribution. Other fields still use the regular stats lookup.
+    pub fn execute_with_stats(&self, progress: &Progress) -> Result<(Distributions, FacetStats)> {
+        let mut stats = FacetStats::new();
+        let distribution = self.count_fields(progress, &mut stats)?;
+        let _step = progress.update_progress_scoped(FacetDistributionStep::ComputeFacetStats);
+        if stats.len() != distribution.len() {
+            stats.extend(self.remaining_stats(&stats)?);
+        }
+        Ok((distribution, stats))
+    }
+
+    fn count_fields(&self, progress: &Progress, stats: &mut FacetStats) -> Result<Distributions> {
         let _step =
             progress.update_progress_scoped(FacetDistributionStep::ComputeFacetDistribution);
         let filterable_attributes_rules = self.index.filterable_attributes_rules(self.rtxn)?;
@@ -677,7 +747,7 @@ impl<'a> FacetDistribution<'a> {
             None
         };
 
-        let values_of = |(fid, name, order_by): (FieldId, &str, OrderBy)| -> Result<(String, IndexMap<String, u64>)> {
+        let values_of = |(fid, name, order_by): (FieldId, &str, OrderBy)| -> Result<(String, FieldDistribution)> {
             let order_by = match (order_by, sample_candidates.as_ref()) {
                 (OrderBy::Lexicographic, _) => OrderByWithSample::Lexicographic,
                 (OrderBy::Count, _) | (OrderBy::SampledCount, None) => OrderByWithSample::Count,
@@ -694,13 +764,18 @@ impl<'a> FacetDistribution<'a> {
             Ok((name.to_string(), values))
         };
 
-        // the first error in field order is returned, as when computing one field after the other
-        let distribution = match &self.threads {
-            Some(threads) => threads.map(fields, values_of).into_iter().collect::<Result<_>>()?,
-            None => fields.into_iter().map(values_of).collect::<Result<_>>()?,
+        let collect = |result: Result<(String, FieldDistribution)>| {
+            let (name, field) = result?;
+            if let Some(bounds) = field.bounds {
+                stats.insert(name.clone(), bounds);
+            }
+            Ok((name, field.values))
         };
-
-        Ok(distribution)
+        // Collect on the caller in field order, including errors from parallel searches.
+        match &self.threads {
+            Some(threads) => threads.map(fields, values_of).into_iter().map(collect).collect(),
+            None => fields.into_iter().map(values_of).map(collect).collect(),
+        }
     }
 
     /// Select a field if it is filterable and in the facets.

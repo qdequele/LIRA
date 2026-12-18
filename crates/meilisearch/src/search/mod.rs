@@ -22,7 +22,7 @@ use meilisearch_types::milli::dynamic_search_rules::{ConditionOutcomes, RuleActi
 use meilisearch_types::milli::index::{self, EmbeddingsWithMetadata, SearchParameters};
 use meilisearch_types::milli::progress::Progress;
 use meilisearch_types::milli::score_details::{ScoreDetails, ScoringStrategy};
-use meilisearch_types::milli::search::steps::{FacetDistributionStep, RetrieveIndexDataStep};
+use meilisearch_types::milli::search::steps::RetrieveIndexDataStep;
 use meilisearch_types::milli::vector::parsed_vectors::ExplicitVectors;
 use meilisearch_types::milli::vector::{Embedder, SearchQuantization};
 use meilisearch_types::milli::{
@@ -2207,12 +2207,10 @@ fn compute_facet_distribution_stats(
 
     facet_distribution.facets(fields);
 
-    let distribution = facet_distribution
+    let (distribution, stats) = facet_distribution
         .candidates(candidates)
         .default_order_by(sort_facet_values_by.get("*"))
-        .execute(progress)?;
-    let _step = progress.update_progress_scoped(FacetDistributionStep::ComputeFacetStats);
-    let stats = facet_distribution.compute_stats()?;
+        .execute_with_stats(progress)?;
     let stats = stats.into_iter().map(|(k, (min, max))| (k, FacetStats { min, max })).collect();
 
     Ok(ComputedFacets { distribution, stats })
@@ -2306,7 +2304,7 @@ struct HitMaker<'a> {
     displayed_ids: BTreeSet<FieldId>,
     retrieve_vectors: RetrieveVectors,
     extra_ids: Vec<String>,
-    formatter_builder: MatcherBuilder<'a>,
+    formatter_builder: Option<MatcherBuilder<'a>>,
     formatted_options: BTreeMap<FieldId, FormatOptions>,
     show_ranking_score: bool,
     show_ranking_score_details: bool,
@@ -2342,26 +2340,14 @@ impl<'a> HitMaker<'a> {
         tokenizer_builder.into_tokenizer()
     }
 
-    pub fn formatter_builder(
-        matching_words: milli::MatchingWords,
-        tokenizer: milli::tokenizer::Tokenizer<'_>,
-    ) -> MatcherBuilder<'_> {
-        let formatter_builder = MatcherBuilder::new(matching_words, tokenizer);
-
-        formatter_builder
-    }
-
     pub fn new(
         index: &'a Index,
         rtxn: &'a RoTxn<'a>,
         fields_ids_map: &'a FieldsIdsMap,
         format: AttributesFormat,
-        mut formatter_builder: MatcherBuilder<'a>,
+        matching_words: milli::MatchingWords,
+        tokenizer: impl FnOnce() -> milli::tokenizer::Tokenizer<'a>,
     ) -> milli::Result<Self> {
-        formatter_builder.crop_marker(format.crop_marker);
-        formatter_builder.highlight_prefix(format.highlight_pre_tag);
-        formatter_builder.highlight_suffix(format.highlight_post_tag);
-
         let displayed_ids = index
             .displayed_fields_ids(rtxn, fields_ids_map)?
             .map(|fields| fields.into_iter().collect::<BTreeSet<_>>());
@@ -2444,9 +2430,22 @@ impl<'a> HitMaker<'a> {
             &displayed_ids,
         );
 
-        let attribute_state = AttributeState::from_criteria(index.criteria(rtxn)?);
+        let attribute_state = if format.show_ranking_score_details {
+            AttributeState::from_criteria(index.criteria(rtxn)?)
+        } else {
+            AttributeState::default()
+        };
 
-        let localized_attributes = index.localized_attributes_rules(rtxn)?.unwrap_or_default();
+        let (formatter_builder, localized_attributes) =
+            if format.show_matches_position || !formatted_options.is_empty() {
+                let mut builder = MatcherBuilder::new(matching_words, tokenizer());
+                builder.crop_marker(format.crop_marker);
+                builder.highlight_prefix(format.highlight_pre_tag);
+                builder.highlight_suffix(format.highlight_post_tag);
+                (Some(builder), index.localized_attributes_rules(rtxn)?.unwrap_or_default())
+            } else {
+                (None, Vec::new())
+            };
 
         let add_vectors_fid =
             vectors_fid.filter(|_fid| retrieve_vectors == RetrieveVectors::Retrieve);
@@ -2524,11 +2523,8 @@ impl<'a> HitMaker<'a> {
 
         // If you need to format fields, pay the cost create the document from the displayed fields
         // TODO make the format field use the obkv and only format necessary fields
-        let (matches_position, formatted) = if !self.show_matches_position
-            && self.formatted_options.is_empty()
+        let (matches_position, formatted) = if let Some(formatter_builder) = &self.formatter_builder
         {
-            (None, Document::new())
-        } else {
             let extract_field = |&fid| self.fields_ids_map.name(fid).expect("Missing field name");
             let selectors: Vec<_> = if self.show_matches_position {
                 self.displayed_ids.iter().map(extract_field).collect()
@@ -2541,13 +2537,15 @@ impl<'a> HitMaker<'a> {
             format_fields(
                 document,
                 self.fields_ids_map,
-                &self.formatter_builder,
+                formatter_builder,
                 &self.formatted_options,
                 self.show_matches_position,
                 &self.displayed_ids,
                 self.locales.as_deref(),
                 &self.localized_attributes,
             )?
+        } else {
+            (None, Document::new())
         };
 
         if let Some(sort) = self.sort.as_ref() {
@@ -2593,12 +2591,9 @@ fn make_hits<'a>(
         separators.as_ref().map(|x| x.iter().map(String::as_str).collect());
     let stop_words = index.stop_words(rtxn)?;
 
-    let tokenizer =
-        HitMaker::tokenizer(dictionary.as_deref(), separators.as_deref(), stop_words.as_ref());
-
-    let formatter_builder = HitMaker::formatter_builder(matching_words, tokenizer);
-
-    let hit_maker = HitMaker::new(index, rtxn, fields_ids_map, format, formatter_builder)?;
+    let hit_maker = HitMaker::new(index, rtxn, fields_ids_map, format, matching_words, || {
+        HitMaker::tokenizer(dictionary.as_deref(), separators.as_deref(), stop_words.as_ref())
+    })?;
 
     for (id, score) in documents_ids_scores {
         documents.push(hit_maker.make_hit(id, score)?);

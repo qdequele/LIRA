@@ -13,6 +13,7 @@ pub use parse_query::{
     located_query_terms_from_tokens, make_ngram, number_of_typos_allowed, ExtractedTokens,
 };
 pub use phrase::Phrase;
+use smallvec::SmallVec;
 
 use super::interner::{DedupInterner, Interned};
 use super::{limits, SearchContext, Word};
@@ -129,6 +130,103 @@ impl ExactTerm {
     }
 }
 
+/// An unindexed prefix can expand to dozens of neighboring keys. Resolve
+/// each group with one ordered scan the first time a rule needs it.
+#[derive(Clone, Copy)]
+pub(super) enum PostingGroup {
+    Words,
+    Fields,
+    Positions,
+}
+
+impl QueryTermSubset {
+    pub(super) fn load_prefix_group(
+        &self,
+        ctx: &mut SearchContext<'_>,
+        group: PostingGroup,
+    ) -> Result<()> {
+        use std::borrow::Cow;
+
+        use fxhash::FxHashMap;
+        use zerodb_typed::types::Bytes;
+
+        use crate::codec::StrBEU16Codec;
+
+        if !matches!(self.zero_typo_subset, NTypoTermSubset::All) {
+            return Ok(());
+        }
+        let term = ctx.term_interner.get(self.original);
+        let zero = &term.zero_typo;
+        // A capped expansion might have many more keys in the database than
+        // we looked up. Never turn that bounded lookup into an unbounded scan.
+        if !(8..limits::MAX_PREFIX_COUNT).contains(&zero.prefix_of.len()) {
+            return Ok(());
+        }
+        let cache = &mut ctx.db_cache;
+        let sample = zero.prefix_of.first().unwrap();
+        let skip = match group {
+            // Searchable-attribute restrictions use different posting lists.
+            PostingGroup::Words => {
+                ctx.restricted_fids.is_some() || cache.word_docids.contains_key(sample)
+            }
+            PostingGroup::Fields => cache.word_fids.contains_key(sample),
+            PostingGroup::Positions => cache.word_positions.contains_key(sample),
+        };
+        if skip {
+            return Ok(());
+        }
+        let prefix = ctx.word_interner.get(term.original).as_str();
+        let words: FxHashMap<_, _> = zero
+            .prefix_of
+            .iter()
+            .chain(zero.exact.iter())
+            .map(|&word| (ctx.word_interner.get(word).as_str(), word))
+            .collect();
+        let (db, numbers, postings) = match group {
+            PostingGroup::Words => {
+                for (db, postings) in [
+                    (ctx.index.word_docids, &mut cache.word_docids),
+                    (ctx.index.exact_word_docids, &mut cache.exact_word_docids),
+                ] {
+                    for &word in words.values() {
+                        postings.entry(word).or_insert(None);
+                    }
+                    for row in db.remap_data_type::<Bytes>().prefix_iter(ctx.txn, prefix)? {
+                        let (key, value) = row?;
+                        if let Some(&word) = words.get(key) {
+                            postings.insert(word, Some(Cow::Borrowed(value)));
+                        }
+                    }
+                }
+                return Ok(());
+            }
+            PostingGroup::Fields => {
+                (ctx.index.word_fid_docids, &mut cache.word_fids, &mut cache.word_fid_docids)
+            }
+            PostingGroup::Positions => (
+                ctx.index.word_position_docids,
+                &mut cache.word_positions,
+                &mut cache.word_position_docids,
+            ),
+        };
+        for &word in words.values() {
+            numbers.insert(word, Vec::new());
+        }
+        let it = db
+            .remap_types::<Bytes, Bytes>()
+            .prefix_iter(ctx.txn, prefix.as_bytes())?
+            .remap_key_type::<StrBEU16Codec>();
+        for row in it {
+            let ((key, number), value) = row?;
+            if let Some(&word) = words.get(key) {
+                numbers.get_mut(&word).unwrap().push(number);
+                postings.insert((word, number), Some(Cow::Borrowed(value)));
+            }
+        }
+        Ok(())
+    }
+}
+
 impl QueryTermSubset {
     pub fn is_mandatory(&self) -> bool {
         self.mandatory
@@ -207,8 +305,8 @@ impl QueryTermSubset {
     pub fn all_single_words_except_prefix_db(
         &self,
         ctx: &mut SearchContext<'_>,
-    ) -> Result<BTreeSet<Word>> {
-        let mut result = BTreeSet::default();
+    ) -> Result<SmallVec<[Word; 4]>> {
+        let mut result = SmallVec::new();
         if !self.one_typo_subset.is_empty() || !self.two_typo_subset.is_empty() {
             self.original.compute_fully_if_needed(ctx)?;
         }
@@ -253,9 +351,9 @@ impl QueryTermSubset {
                 if let Some(zero_typo) = zero_typo {
                     if words.contains(zero_typo) {
                         if original.ngram_words.is_some() {
-                            result.insert(Word::Derived(*zero_typo));
+                            result.push(Word::Derived(*zero_typo));
                         } else {
-                            result.insert(Word::Original(*zero_typo));
+                            result.push(Word::Original(*zero_typo));
                         }
                     }
                 }
@@ -304,6 +402,10 @@ impl QueryTermSubset {
             NTypoTermSubset::Nothing => {}
         };
 
+        // Callers iterate once, in word order. Small terms fit on the stack
+        // and a large prefix usually contributes one already sorted sequence.
+        result.sort_unstable();
+        result.dedup();
         Ok(result)
     }
     pub fn all_phrases(&self, ctx: &mut SearchContext<'_>) -> Result<BTreeSet<Interned<Phrase>>> {

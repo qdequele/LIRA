@@ -95,6 +95,8 @@ mod facet_range_search_test;
 mod facet_sort_ascending;
 mod facet_sort_descending;
 mod filter;
+pub(crate) mod numeric_columns;
+pub(crate) mod range_cache;
 mod search;
 
 fn facet_extreme_value<'t>(

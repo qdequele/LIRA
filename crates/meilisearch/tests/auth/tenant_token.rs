@@ -38,6 +38,53 @@ static INVALID_RESPONSE: LazyLock<Value> = LazyLock::new(|| {
     })
 });
 
+#[actix_rt::test]
+async fn cached_numeric_ranges_follow_each_tenant_token() {
+    let mut server = Server::new_auth().await;
+    server.use_admin_key("MASTER_KEY").await;
+    let index = server.index("sales");
+    let (settings, _) = index.update_settings(json!({"filterableAttributes": ["tenant"]})).await;
+    server.wait_task(settings.uid()).await.succeeded();
+    let rows =
+        (0..512).map(|id| serde_json::json!({"id": id, "tenant": id % 2})).collect::<Vec<_>>();
+    let (task, _) = index.add_documents(json!(rows), None).await;
+    server.wait_task(task.uid()).await.succeeded();
+    drop(index);
+
+    let (parent, _) = server
+        .add_api_key(json!({"indexes": ["sales"], "actions": ["search"], "expiresAt": null}))
+        .await;
+    let token = |filter: &str| {
+        generate_tenant_token(
+            parent["uid"].as_str().unwrap(),
+            parent["key"].as_str().unwrap(),
+            hashmap! {
+                "searchRules" => json!({"sales": {"filter": filter}}),
+                "exp" => json!((OffsetDateTime::now_utc() + Duration::hours(1)).unix_timestamp()),
+            },
+        )
+    };
+    let left = token("tenant < 1");
+    let right = token("tenant >= 1");
+    let mut results = Vec::new();
+    for (key, tenant) in [(&left, 0), (&left, 0), (&right, 1), (&left, 0)] {
+        server.use_api_key(key);
+        let index = server.index("sales");
+        let (response, status) = index.search_post(json!({"facets": ["tenant"]})).await;
+        snapshot!(status.as_u16(), @"200");
+        snapshot!(response["estimatedTotalHits"], @"256");
+        let hits = response["hits"].as_array().unwrap();
+        snapshot!(hits.iter().all(|hit| hit["tenant"] == tenant), @"true");
+        results.push(response["facetDistribution"]["tenant"].clone());
+
+        // A caller-supplied filter must still intersect the tenant predicate.
+        let other = 1 - tenant;
+        let (empty, _) = index.search_post(json!({"filter": format!("tenant = {other}")})).await;
+        snapshot!(empty["estimatedTotalHits"], @"0");
+    }
+    snapshot!(serde_json::to_string(&results).unwrap(), @r#"[{"0":256},{"0":256},{"1":256},{"0":256}]"#);
+}
+
 static ACCEPTED_KEYS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     vec![
         json!({

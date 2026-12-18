@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufReader, BufWriter, Read as _, Seek as _};
 use std::iter;
 use std::num::NonZeroU32;
@@ -13,11 +13,120 @@ use zerodb_typed::types::{Bytes, DecodeIgnore};
 use zerodb_typed::{Database, RwTxn};
 
 use crate::codec::StrBEU16Codec;
+use crate::update::del_add::DelAdd;
+use crate::update::new::extract::DelAddRoaringBitmap;
 use crate::update::new::indexer::MiniString;
 use crate::{CboRoaringBitmapCodec, Index, Result};
 
 /// The longest prefix that can be stored, in bytes.
 const MAX_PREFIX_LENGTH: usize = 4;
+
+/// Keep small prefix updates in memory. Larger batches spill to disk per worker.
+const PREFIX_BUFFER_BYTES: usize = 64 * 1024;
+
+/// Document changes can update each of the four prefix databases directly
+/// when the vocabulary stays the same and all four sets fit in memory.
+#[derive(Default, Debug)]
+pub(super) struct PrefixBatch {
+    pub words: PrefixEdits,
+    pub exact: PrefixEdits,
+    pub fields: PrefixEdits,
+    pub positions: PrefixEdits,
+}
+
+impl PrefixBatch {
+    pub(super) fn for_documents(count: usize) -> Option<Self> {
+        (count <= PrefixEdits::LIMIT).then(Self::default)
+    }
+
+    pub(super) fn complete(&self) -> bool {
+        [&self.words, &self.exact, &self.fields, &self.positions]
+            .iter()
+            .all(|edits| edits.0.is_some())
+    }
+}
+
+type PostingEdit = (Box<[u8]>, u32, DelAdd);
+
+/// Pending changes before individual word postings are merged. For a changed
+/// document the extractor emits *all* old and new searchable tokens, even a
+/// word present on both sides. We need the unchanged occurrences too.
+/// Removing "airport" must keep "air" if the document still has "airline".
+#[derive(Debug)]
+pub(super) struct PrefixEdits(Option<Vec<PostingEdit>>);
+
+impl Default for PrefixEdits {
+    fn default() -> Self {
+        Self(Some(Vec::new()))
+    }
+}
+
+impl PrefixEdits {
+    // Bound the extra work per merge bucket and again across the whole batch.
+    // An overflow discards all partial edits and falls back to the word trees.
+    const LIMIT: usize = 128;
+
+    pub(super) fn record(&mut self, key: &[u8], docids: &DelAddRoaringBitmap) {
+        let Some(entries) = &mut self.0 else { return };
+        for (op, docs) in [(DelAdd::Deletion, &docids.del), (DelAdd::Addition, &docids.add)] {
+            let Some(docs) = docs else { continue };
+            if docs.len() > (Self::LIMIT - entries.len()) as u64 {
+                self.0 = None;
+                return;
+            }
+            entries.extend(docs.iter().map(|doc| (Box::from(key), doc, op)));
+        }
+    }
+
+    pub(super) fn merge(&mut self, other: Self) {
+        match (&mut self.0, other.0) {
+            (Some(left), Some(right)) if left.len() + right.len() <= Self::LIMIT => {
+                left.extend(right)
+            }
+            _ => self.0 = None,
+        }
+    }
+
+    /// Apply a complete set to an unchanged prefix dictionary. The suffix is
+    /// either empty or a NUL and a big-endian field ID or position bucket.
+    pub(super) fn apply<const SUFFIX: usize>(
+        &self,
+        db: Database<Bytes, CboRoaringBitmapCodec>,
+        wtxn: &mut RwTxn,
+        prefixes: &fst::Set<&[u8]>,
+    ) -> Result<()> {
+        let entries = self.0.as_ref().expect("checked by PrefixBatch::complete");
+        let mut edits = BTreeMap::<Vec<u8>, (RoaringBitmap, RoaringBitmap)>::new();
+        for (key, doc, side) in entries {
+            let n = key.len() - SUFFIX;
+            let (word, suffix) = key.split_at(n);
+            for len in 1..=MAX_PREFIX_LENGTH.min(word.len()) {
+                let prefix = &word[..len];
+                if prefixes.contains(prefix) {
+                    let (old, new) = edits.entry([prefix, suffix].concat()).or_default();
+                    match side {
+                        DelAdd::Deletion => old.insert(*doc),
+                        DelAdd::Addition => new.insert(*doc),
+                    };
+                }
+            }
+        }
+        for (key, (old, new)) in edits {
+            if old == new {
+                continue;
+            }
+            let mut docs = db.get(wtxn, &key)?.unwrap_or_default();
+            docs -= old;
+            docs |= new;
+            if docs.is_empty() {
+                db.delete(wtxn, &key)?;
+            } else {
+                db.put(wtxn, &key, &docs)?;
+            }
+        }
+        Ok(())
+    }
+}
 
 /// What a batch changes in a prefix database.
 pub struct PrefixChanges<'a> {
@@ -180,7 +289,10 @@ impl<'i> WordPrefixDocids<'i> {
         wtxn: &mut RwTxn,
         prefix_to_compute: &BTreeSet<MiniString>,
     ) -> Result<()> {
-        let thread_count = rayon::current_num_threads();
+        if prefix_to_compute.is_empty() {
+            return Ok(());
+        }
+        let thread_count = rayon::current_num_threads().min(prefix_to_compute.len());
         let rtxns = iter::repeat_with(|| wtxn.nested_read_txn())
             .take(thread_count)
             .collect::<zerodb_typed::Result<Vec<_>>>()?;
@@ -191,7 +303,7 @@ impl<'i> WordPrefixDocids<'i> {
             .map(|(thread_id, rtxn)| {
                 // Represents the offsets at which prefixes computations were stored in the `values` file.
                 let mut entries = Vec::new();
-                let mut values = tempfile::tempfile().map(BufWriter::new)?;
+                let mut values = BufWriter::new(tempfile::spooled_tempfile(PREFIX_BUFFER_BYTES));
 
                 for (prefix_index, prefix) in prefix_to_compute.iter().enumerate() {
                     // Is prefix for another thread?
@@ -417,7 +529,10 @@ impl<'i> WordPrefixIntegerDocids<'i> {
         wtxn: &mut RwTxn,
         prefixes: &BTreeSet<MiniString>,
     ) -> Result<()> {
-        let thread_count = rayon::current_num_threads();
+        if prefixes.is_empty() {
+            return Ok(());
+        }
+        let thread_count = rayon::current_num_threads().min(prefixes.len());
         let rtxns = iter::repeat_with(|| wtxn.nested_read_txn())
             .take(thread_count)
             .collect::<zerodb_typed::Result<Vec<_>>>()?;
@@ -428,7 +543,7 @@ impl<'i> WordPrefixIntegerDocids<'i> {
             .map(|(thread_id, rtxn)| {
                 // Represents the offsets at which prefixes computations were stored in the `values` file.
                 let mut entries = Vec::new();
-                let mut values = tempfile::tempfile().map(BufWriter::new)?;
+                let mut values = BufWriter::new(tempfile::spooled_tempfile(PREFIX_BUFFER_BYTES));
 
                 for (prefix_index, prefix) in prefixes.iter().enumerate() {
                     // Is prefix for another thread?
@@ -732,6 +847,118 @@ pub(crate) mod tests {
         let rtxn = index.read_txn().unwrap();
         let z = index.word_prefix_docids.get(&rtxn, "z").unwrap().unwrap();
         assert!(z.contains(150) && z.contains(151), "{z:?}");
+    }
+
+    #[test]
+    fn unchanged_vocabulary_keeps_all_prefix_postings_current() {
+        let index = index_with_stored_prefixes();
+        index
+            .update_settings(|settings| {
+                settings.set_searchable_fields(vec!["text".into(), "exact".into()]);
+                settings.set_exact_attributes(["exact".to_string()].into_iter().collect());
+            })
+            .unwrap();
+
+        // Other documents keep both words in the dictionary throughout the edits.
+        for (text, exact) in
+            [("zaa001 zaa002", ""), ("zaa002", "zaa001"), ("common", "zaa001"), ("common", "")]
+        {
+            let mut object = document(400, text.to_string());
+            object.insert("exact".to_string(), exact.into());
+            index.add_documents(mmap_from_objects([object])).unwrap();
+            assert_prefix_databases_are_consistent(&index);
+        }
+
+        // Re-enabling prefixes must rebuild them even though no words are new.
+        index
+            .update_settings(|s| s.set_prefix_search(crate::index::PrefixSearch::Disabled))
+            .unwrap();
+        index.add_documents(mmap_from_objects([document(400, "zaa001".into())])).unwrap();
+        let rtxn = index.read_txn().unwrap();
+        meili_snap::snapshot!(index.word_prefix_docids.len(&rtxn).unwrap(), @"0");
+        drop(rtxn);
+        index
+            .update_settings(|s| s.set_prefix_search(crate::index::PrefixSearch::IndexingTime))
+            .unwrap();
+        let rtxn = index.read_txn().unwrap();
+        meili_snap::snapshot!(index.words_prefixes_fst(&rtxn).unwrap().contains("zaa"), @"true");
+        drop(rtxn);
+        assert_prefix_databases_are_consistent(&index);
+    }
+
+    #[test]
+    fn small_edits_keep_shared_prefixes_across_fields_and_positions() {
+        for ordered in [false, true] {
+            let mut index = index_with_stored_prefixes();
+            index.indexer_config.ordered_index_writes = ordered;
+            index
+                .update_settings(|s| {
+                    s.set_searchable_fields(vec!["text".into(), "other".into(), "exact".into()]);
+                    s.set_exact_attributes(["exact".to_owned()].into_iter().collect());
+                })
+                .unwrap();
+            let make = |id, text: &str, other: &str, exact: &str| {
+                let mut doc = document(id, text.to_owned());
+                doc.insert("other".to_string(), other.into());
+                doc.insert("exact".to_string(), exact.into());
+                doc
+            };
+            for batch in [
+                [
+                    make(200, "zaa001 zaa002", "zaa003", "zaa004 zaa005"),
+                    make(201, "zaa001", "", ""),
+                ],
+                [
+                    // zaa001 disappears from the first document while another
+                    // word with the same prefix stays at the same position.
+                    make(200, "common zaa002", "zaa003", "common zaa005"),
+                    make(201, "common", "zaa001", "zaa004"),
+                ],
+                [make(200, "zaa003", "zaa002", "common"), make(201, "zaa001 zaa001", "", "zaa001")],
+            ] {
+                index.add_documents(mmap_from_objects(batch)).unwrap();
+                assert_prefix_databases_are_consistent(&index);
+            }
+            index.delete_document("200");
+            assert_prefix_databases_are_consistent(&index);
+            // One document, enough positions to overflow the small-edit path.
+            let many = (0..140).map(|i| format!("zaa{i:03}")).collect::<Vec<_>>().join(" ");
+            index.add_documents(mmap_from_objects([document(201, many)])).unwrap();
+            assert_prefix_databases_are_consistent(&index);
+            index.add_documents(mmap_from_objects([document(201, "common".into())])).unwrap();
+            assert_prefix_databases_are_consistent(&index);
+        }
+    }
+
+    #[test]
+    fn prefix_edit_overflow_discards_the_whole_partial_result() {
+        use super::{DelAddRoaringBitmap, PrefixBatch, PrefixEdits};
+
+        let limit = PrefixEdits::LIMIT;
+        let mut batch = PrefixBatch::for_documents(limit).unwrap();
+        meili_snap::snapshot!(PrefixBatch::for_documents(limit+1).is_none(), @"true");
+        let mut rest = PrefixEdits::default();
+        for n in 0..limit as u32 {
+            rest.record(b"z", &DelAddRoaringBitmap::new_add_u32(n));
+        }
+        batch.words.merge(rest);
+        meili_snap::snapshot!(batch.complete(), @"true");
+        let mut one_more = PrefixEdits::default();
+        one_more.record(b"z", &DelAddRoaringBitmap::new_del_u32(0));
+        batch.words.merge(one_more);
+        batch.words.merge(PrefixEdits::default());
+        meili_snap::snapshot!(batch.complete(), @"false");
+        let mut right = PrefixEdits::default();
+        right.record(
+            b"z",
+            &DelAddRoaringBitmap {
+                del: Some((0..limit as u32).collect()),
+                add: Some(RoaringBitmap::from([0])),
+            },
+        );
+        let mut second = PrefixBatch::default();
+        second.positions.merge(right);
+        meili_snap::snapshot!(second.complete(), @"false");
     }
 
     #[test]

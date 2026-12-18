@@ -1,5 +1,6 @@
 #![allow(clippy::too_many_arguments)]
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 
 use fxhash::FxHashMap;
@@ -7,7 +8,7 @@ use roaring::{MultiOps, RoaringBitmap};
 
 use super::interner::Interned;
 use super::query_graph::QueryNodeData;
-use super::query_term::{Phrase, QueryTermSubset};
+use super::query_term::{Phrase, PostingGroup, QueryTermSubset};
 use super::small_bitmap::SmallBitmap;
 use super::{QueryGraph, SearchContext, Word};
 use crate::proximity::ProximityPrecision;
@@ -38,13 +39,16 @@ pub fn compute_query_term_subset_docids(
     term: &QueryTermSubset,
 ) -> Result<RoaringBitmap> {
     let mut docids = RoaringBitmap::new();
+    term.load_prefix_group(ctx, PostingGroup::Words)?;
     // TODO use the MultiOps trait to do large intersections
     for word in term.all_single_words_except_prefix_db(ctx)? {
         if let Some(word_docids) = ctx.word_docids(universe, word)? {
             docids |= word_docids;
         }
     }
-    for phrase in term.all_phrases(ctx)? {
+    let phrases = term.all_phrases(ctx)?;
+    let has_phrases = !phrases.is_empty();
+    for phrase in phrases {
         docids |= ctx.get_phrase_docids(phrase)?;
     }
 
@@ -54,9 +58,11 @@ pub fn compute_query_term_subset_docids(
         }
     }
 
+    // Only phrases come from an unfiltered cache. Word and prefix
+    // postings are already intersected with this universe on lookup.
     match universe {
-        Some(universe) => Ok(docids & universe),
-        None => Ok(docids),
+        Some(universe) if has_phrases => Ok(docids & universe),
+        _ => Ok(docids),
     }
 }
 
@@ -153,9 +159,20 @@ pub fn compute_query_graph_docids(
             next_nodes_to_visit.push_back(node_id);
             continue;
         }
-        // Take union of all predecessors
-        let predecessors_docids =
-            MultiOps::union(predecessors.iter().map(|p| path_nodes_docids.get(p)));
+        // A single predecessor needs no union. Borrow the initial universe
+        // directly, and move the last result out when the graph ends here.
+        let mut parents = predecessors.iter();
+        let predecessors_docids = if predecessors.contains(q.root_node) {
+            // All other nodes are subsets of the initial universe.
+            Cow::Borrowed(universe)
+        } else if let (Some(parent), None) = (parents.next(), parents.next()) {
+            if node_id == q.end_node {
+                return Ok(std::mem::take(path_nodes_docids.get_mut(parent)));
+            }
+            Cow::Borrowed(path_nodes_docids.get(parent))
+        } else {
+            Cow::Owned(MultiOps::union(predecessors.iter().map(|p| path_nodes_docids.get(p))))
+        };
 
         let node_docids = match &node.data {
             QueryNodeData::Term(LocatedQueryTermSubset {
@@ -166,9 +183,10 @@ pub fn compute_query_graph_docids(
             QueryNodeData::Deleted => {
                 panic!()
             }
-            QueryNodeData::Start => universe.clone(),
+            // Successors of the root read the universe directly above.
+            QueryNodeData::Start => RoaringBitmap::new(),
             QueryNodeData::End => {
-                return Ok(predecessors_docids);
+                return Ok(predecessors_docids.into_owned());
             }
         };
         nodes_resolved.insert(node_id);

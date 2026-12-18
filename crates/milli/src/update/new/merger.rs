@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 use std::ops::BitOr;
 
 use hashbrown::HashMap;
@@ -13,6 +14,8 @@ use super::extract::{
     merge_caches_by_source, merge_caches_sorted, transpose_and_freeze_caches, BalancedCaches,
     DelAddRoaringBitmap, FacetKind, FrozenCache, GeoExtractorData,
 };
+use super::words_prefix_docids::PrefixEdits;
+use crate::update::del_add::DelAdd;
 use crate::update::facet::new_incremental::FacetFieldIdChange;
 use crate::{
     CboRoaringBitmapCodec, FieldId, GeoPoint, Index, InternalError, MustStopProcessing, Result,
@@ -82,6 +85,7 @@ where
         docids_sender,
         // bool: BitOr + Default + Send + Sync
         |_: &mut bool, _, _| Ok(()),
+        None,
         must_stop_processing,
         parallel_cache_freeze,
         ordered_index_writes,
@@ -97,6 +101,7 @@ pub fn merge_scan_and_send_docids<D, CP, St>(
     index: &Index,
     docids_sender: WordDocidsSender<D>,
     scan: CP,
+    prefix_edits: Option<&mut PrefixEdits>,
     must_stop_processing: &MustStopProcessing,
     parallel_cache_freeze: bool,
     ordered_index_writes: bool,
@@ -107,6 +112,17 @@ where
     CP: Fn(&mut St, &[u8], &Operation) -> Result<()> + Sync + Send,
 {
     let buckets = transpose_and_freeze_caches(&mut caches, parallel_cache_freeze)?;
+    let collect_prefixes = prefix_edits.is_some();
+    let merge = |(left, mut prefixes): (St, PrefixEdits), (right, other)| {
+        prefixes.merge(other);
+        (left | right, prefixes)
+    };
+    let finish = |(state, edits)| {
+        if let Some(output) = prefix_edits {
+            *output = edits;
+        }
+        state
+    };
     if !ordered_index_writes {
         return buckets
             .into_par_iter()
@@ -117,7 +133,12 @@ where
                 }
 
                 let mut output = St::default();
-                merge_caches_by_source(frozen, |key, DelAddRoaringBitmap { del, add }| {
+                let mut edits = PrefixEdits::default();
+                merge_caches_by_source(frozen, |key, data| {
+                    if collect_prefixes {
+                        edits.record(key, &data);
+                    }
+                    let DelAddRoaringBitmap { del, add } = data;
                     let current = database.get(&rtxn, key)?;
                     let operation = merge_cbo_bitmaps(current, del, add)?;
                     scan(&mut output, key, &operation)?;
@@ -128,22 +149,28 @@ where
                     }
                 })?;
 
-                Ok(output)
+                Ok((output, edits))
             })
-            .try_reduce(Default::default, |lhs, rhs| Ok(lhs | rhs));
+            .try_reduce(Default::default, |left, right| Ok(merge(left, right)))
+            .map(finish);
     }
 
     let mut batch = docids_sender.batch();
     let states = merge_buckets_in_key_order(
         buckets,
-        |frozen, out| -> Result<St> {
+        |frozen, out| -> Result<_> {
             let rtxn = index.read_txn()?;
             if must_stop_processing.get() {
                 return Err(InternalError::AbortedIndexation.into());
             }
 
             let mut output = St::default();
-            merge_caches_sorted(frozen, |key, DelAddRoaringBitmap { del, add }| {
+            let mut edits = PrefixEdits::default();
+            merge_caches_sorted(frozen, |key, data| {
+                if collect_prefixes {
+                    edits.record(key, &data);
+                }
+                let DelAddRoaringBitmap { del, add } = data;
                 let current = database.get(&rtxn, key)?;
                 let operation = merge_cbo_bitmaps(current, del, add)?;
                 scan(&mut output, key, &operation)?;
@@ -154,7 +181,7 @@ where
                 }
             })?;
 
-            Ok(output)
+            Ok((output, edits))
         },
         |key, value| match value {
             Some(value) => batch.put(D::DATABASE, key, value),
@@ -163,7 +190,7 @@ where
     )?;
     batch.flush()?;
 
-    Ok(states.into_iter().fold(St::default(), |lhs, rhs| lhs | rhs))
+    Ok(finish(states.into_iter().fold(Default::default(), merge)))
 }
 
 #[tracing::instrument(level = "trace", skip_all, target = "indexing::merge")]
@@ -191,13 +218,16 @@ pub fn merge_and_send_facet_docids(
                 merge_caches_by_source(frozen, |key, DelAddRoaringBitmap { del, add }| {
                     let current = database.get_cbo_roaring_bytes_value(&rtxn, key)?;
                     match merge_cbo_bitmaps(current, del, add)? {
-                        Operation::Write { bitmap, status: _ } => {
-                            facet_field_ids_delta.register_from_key(key);
+                        Operation::Write { bitmap, status } => {
+                            facet_field_ids_delta.register_from_key(
+                                key,
+                                matches!(status, EntryStatus::Created).then_some(DelAdd::Addition),
+                            );
                             docids_sender.write(key, &bitmap)?;
                             Ok(())
                         }
                         Operation::Delete => {
-                            facet_field_ids_delta.register_from_key(key);
+                            facet_field_ids_delta.register_from_key(key, Some(DelAdd::Deletion));
                             docids_sender.delete(key)?;
                             Ok(())
                         }
@@ -222,8 +252,11 @@ pub fn merge_and_send_facet_docids(
             merge_caches_sorted(frozen, |key, DelAddRoaringBitmap { del, add }| {
                 let current = database.get_cbo_roaring_bytes_value(&rtxn, key)?;
                 match merge_cbo_bitmaps(current, del, add)? {
-                    Operation::Write { bitmap, status: _ } => {
-                        facet_field_ids_delta.register_from_key(key);
+                    Operation::Write { bitmap, status } => {
+                        facet_field_ids_delta.register_from_key(
+                            key,
+                            matches!(status, EntryStatus::Created).then_some(DelAdd::Addition),
+                        );
                         // Strings and numbers are stored after their group size.
                         let group_size = match FacetKind::from(key[0]) {
                             FacetKind::String | FacetKind::Number => Some(1),
@@ -232,7 +265,7 @@ pub fn merge_and_send_facet_docids(
                         out.write_bitmap(key, group_size, &bitmap)
                     }
                     Operation::Delete => {
-                        facet_field_ids_delta.register_from_key(key);
+                        facet_field_ids_delta.register_from_key(key, Some(DelAdd::Deletion));
                         out.delete(key)
                     }
                     Operation::Ignore => Ok(()),
@@ -584,8 +617,61 @@ impl FacetFieldIdDelta {
     }
 }
 
+/// Keep the first and last occurrences of string values for small updates.
+/// Once a batch exceeds the bound, only remember which fields need a scan.
+#[derive(Debug)]
+pub(super) enum FacetSearchDelta {
+    Values(Vec<(FieldId, DelAdd, Box<[u8]>)>),
+    Scan(BTreeSet<FieldId>),
+}
+
+impl FacetSearchDelta {
+    // Limit the extra key copies per merge bucket, even with many fields.
+    const MAX_VALUES: usize = 1_000;
+
+    fn register(&mut self, fid: FieldId, change: DelAdd, value: &[u8]) {
+        match self {
+            Self::Values(values) if values.len() < Self::MAX_VALUES => {
+                values.push((fid, change, value.into()));
+            }
+            Self::Values(values) => {
+                let mut fields: BTreeSet<_> = values.iter().map(|(fid, ..)| *fid).collect();
+                fields.insert(fid);
+                *self = Self::Scan(fields);
+            }
+            Self::Scan(fields) => {
+                fields.insert(fid);
+            }
+        }
+    }
+
+    fn into_fields(self) -> BTreeSet<FieldId> {
+        match self {
+            Self::Values(values) => values.into_iter().map(|(fid, ..)| fid).collect(),
+            Self::Scan(fields) => fields,
+        }
+    }
+
+    fn merge(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Values(mut left), Self::Values(right))
+                if left.len() + right.len() <= Self::MAX_VALUES =>
+            {
+                left.extend(right);
+                Self::Values(left)
+            }
+            (left, right) => {
+                let mut fields = left.into_fields();
+                fields.extend(right.into_fields());
+                Self::Scan(fields)
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct FacetFieldIdsDelta {
+    facet_search: FacetSearchDelta,
     /// The field ids that have been modified
     modified_facet_string_ids: HashMap<FieldId, FacetFieldIdDelta, rustc_hash::FxBuildHasher>,
     modified_facet_number_ids: HashMap<FieldId, FacetFieldIdDelta, rustc_hash::FxBuildHasher>,
@@ -594,8 +680,13 @@ pub struct FacetFieldIdsDelta {
 }
 
 impl FacetFieldIdsDelta {
+    pub(super) fn take_facet_search(&mut self) -> FacetSearchDelta {
+        std::mem::replace(&mut self.facet_search, FacetSearchDelta::Values(Vec::new()))
+    }
+
     pub fn new(max_string_count: usize, max_number_count: usize) -> Self {
         Self {
+            facet_search: FacetSearchDelta::Values(Vec::new()),
             max_string_count,
             max_number_count,
             modified_facet_string_ids: Default::default(),
@@ -617,13 +708,16 @@ impl FacetFieldIdsDelta {
             .push(facet_value, self.max_number_count);
     }
 
-    fn register_from_key(&mut self, key: &[u8]) {
+    fn register_from_key(&mut self, key: &[u8], key_change: Option<DelAdd>) {
         let (facet_kind, field_id, facet_value) = self.extract_key_data(key);
         match (facet_kind, facet_value) {
             (FacetKind::Number, Some(facet_value)) => {
                 self.register_facet_number_id(field_id, facet_value)
             }
             (FacetKind::String, Some(facet_value)) => {
+                if let Some(change) = key_change {
+                    self.facet_search.register(field_id, change, facet_value);
+                }
                 self.register_facet_string_id(field_id, facet_value)
             }
             _ => (),
@@ -657,7 +751,8 @@ impl FacetFieldIdsDelta {
 
     pub fn merge(mut self, rhs: Self) -> Self {
         // rhs.max_xx_count is assumed to be equal to self.max_xx_count, and so gets unused
-        let Self { modified_facet_number_ids, modified_facet_string_ids, .. } = rhs;
+        let Self { modified_facet_number_ids, modified_facet_string_ids, facet_search, .. } = rhs;
+        self.facet_search = self.facet_search.merge(facet_search);
         modified_facet_number_ids.into_iter().for_each(|(fid, mut delta)| {
             let old_delta = self.modified_facet_number_ids.remove(&fid);
             delta.merge(old_delta, self.max_number_count);
@@ -729,10 +824,30 @@ mod test {
 
     use zerodb_typed::types::Bytes;
 
-    use super::{ChunkReader, ChunkWriter, CHUNKS_IN_FLIGHT};
+    use super::{ChunkReader, ChunkWriter, FacetSearchDelta, CHUNKS_IN_FLIGHT};
     use crate::documents::mmap_from_objects;
     use crate::index::tests::TempIndex;
+    use crate::update::del_add::DelAdd;
     use crate::{Error, FilterableAttributesRule, InternalError, ThreadPoolNoAbortBuilder};
+
+    #[test]
+    fn facet_search_fallback_keeps_all_changed_fields_across_buckets() {
+        let bucket = |fid, count| {
+            let mut delta = FacetSearchDelta::Values(Vec::new());
+            for i in 0..count {
+                delta.register(fid, DelAdd::Addition, i.to_string().as_bytes());
+            }
+            delta
+        };
+        let limit = FacetSearchDelta::MAX_VALUES;
+        let mut full = bucket(1, limit - 1).merge(bucket(2, 1));
+        assert!(matches!(&full, FacetSearchDelta::Values(v) if v.len() == limit));
+        full.register(3, DelAdd::Deletion, b"old");
+        meili_snap::snapshot!(format!("{full:?}"), @"Scan({1, 2, 3})");
+
+        let merged = bucket(4, limit).merge(bucket(5, 1)).merge(full);
+        meili_snap::snapshot!(format!("{merged:?}"), @"Scan({1, 2, 3, 4, 5})");
+    }
 
     /// Indexes the same documents twice, with ordered index writes off and on, on
     /// several threads so that the merges have several buckets, and returns every
@@ -789,6 +904,11 @@ mod test {
             ),
             ("facet_id_f64_docids", index.facet_id_f64_docids.remap_types::<Bytes, Bytes>()),
             ("facet_id_string_docids", index.facet_id_string_docids.remap_types::<Bytes, Bytes>()),
+            ("facet_id_string_fst", index.facet_id_string_fst.remap_types::<Bytes, Bytes>()),
+            (
+                "facet_id_normalized_string_strings",
+                index.facet_id_normalized_string_strings.remap_types::<Bytes, Bytes>(),
+            ),
             ("facet_id_exists_docids", index.facet_id_exists_docids.remap_types::<Bytes, Bytes>()),
         ];
         databases

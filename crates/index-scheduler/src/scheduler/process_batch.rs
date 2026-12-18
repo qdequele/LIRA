@@ -198,6 +198,7 @@ impl IndexScheduler {
                     &thread_pool,
                 )?;
 
+                let previous = index.previous_search_snapshot();
                 {
                     progress.update_progress(FinalizingIndexStep::Committing);
                     let span = tracing::trace_span!(target: "indexing::scheduler", "commit");
@@ -214,6 +215,7 @@ impl IndexScheduler {
                 let res = || -> Result<()> {
                     progress.update_progress(FinalizingIndexStep::ComputingStats);
                     let index_rtxn = index.read_txn()?;
+                    index.refresh_search_caches(previous, &index_rtxn);
                     let stats = crate::index_mapper::IndexStats::new(&index, &index_rtxn)
                         .map_err(|e| Error::from_milli(e, Some(index_uid.uid().to_string())))?;
                     let mut wtxn = self.env.write_txn()?;
