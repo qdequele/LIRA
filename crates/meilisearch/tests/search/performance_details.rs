@@ -83,6 +83,34 @@ async fn multi_search() {
 }
 
 #[actix_rt::test]
+async fn local_batch_only_returns_timings_for_queries_that_requested_them() {
+    let server = Server::new_shared();
+    let index = server.unique_index();
+    let (task, _) = index.add_documents(DOCUMENTS.clone(), Some("id")).await;
+    server.wait_task(task.uid()).await.succeeded();
+
+    let (response, code) = server
+        .multi_search(json!({
+            "queries": [
+                {"indexUid": index.uid, "q": "glass"},
+                {"indexUid": index.uid, "q": "glass", "showPerformanceDetails": true},
+                {"indexUid": index.uid, "q": "glass", "showPerformanceDetails": false}
+            ]
+        }))
+        .await;
+    snapshot!(code, @"200 OK");
+    let results = response["results"].as_array().unwrap();
+    let timings = results
+        .iter()
+        .map(|r| {
+            r.get("performanceDetails").and_then(|v| v.as_object()).is_some_and(|m| !m.is_empty())
+        })
+        .collect::<Vec<_>>();
+    snapshot!(format!("{timings:?}"), @"[false, true, false]");
+    snapshot!(results.windows(2).all(|pair| pair[0]["hits"] == pair[1]["hits"]), @"true");
+}
+
+#[actix_rt::test]
 async fn invalid_federated_search() {
     let server = Server::new_shared();
     let index = server.unique_index();

@@ -15,7 +15,10 @@ pub use self::facet::{
     DEFAULT_VALUES_PER_FACET,
 };
 pub use self::new::matches::{FormatOptions, MatchBounds, MatcherBuilder, MatchingWords};
-use self::new::{execute_vector_search, PartialSearchResult, VectorStoreStats};
+use self::new::{
+    execute_keyword_search, execute_vector_search, prepare_universe, PartialSearchResult,
+    QueryUniverse, VectorStoreStats,
+};
 use crate::documents::GeoSortParameter;
 use crate::dynamic_search_rules::{ConditionOutcomes, DsrFuel, DynamicSearchRules, RulePreview};
 use crate::filterable_attributes_rules::{filtered_matching_patterns, matching_features};
@@ -29,8 +32,8 @@ use crate::search::new::{
 use crate::search::steps::RetrieveIndexDataStep;
 use crate::vector::{Embedder, Embedding, SearchQuantization};
 use crate::{
-    execute_search, filtered_universe, AscDesc, Deadline, DefaultSearchLogger, DocumentId, Error,
-    FieldsIdsMap, Index, Position, Result, SearchContext, UserError,
+    filtered_universe, AscDesc, Deadline, DefaultSearchLogger, DocumentId, Error, FieldsIdsMap,
+    Index, Position, Result, SearchContext, UserError,
 };
 
 // Building these factories is not free.
@@ -425,12 +428,17 @@ impl<'a> Search<'a> {
             }
         }
 
-        let mut universe = filtered_universe(
+        // Term matching and a validated range intersection commute. Rules and
+        // vectors need the filtered universe before they select any documents.
+        let defer_numeric =
+            self.query.is_some() && self.dynamic_search_rules.is_none() && self.semantic.is_none();
+        let mut universe = prepare_universe(
             ctx.index,
             ctx.txn,
             self.fields_ids_map,
             &self.filter,
             self.candidates,
+            defer_numeric,
             self.progress,
         )?;
 
@@ -440,7 +448,7 @@ impl<'a> Search<'a> {
             mut scales,
             used_negative_operator,
             inline_rule_condition_outcomes,
-        } = self.resolve_query(&mut ctx, self.filter.as_ref(), &mut universe)?;
+        } = self.resolve_query(&mut ctx, self.filter.as_ref(), &mut universe.candidates)?;
 
         let (query_graph, located_query_terms) = query_graph_terms.unzip();
 
@@ -449,7 +457,7 @@ impl<'a> Search<'a> {
             if scale.weight != 0.0 {
                 true
             } else {
-                universe -= &scale.docs;
+                universe.candidates -= &scale.docs;
                 false
             }
         });
@@ -472,6 +480,7 @@ impl<'a> Search<'a> {
             } else if let Some(mut fuel) =
                 self.dynamic_search_rules.as_ref().map(|(_, fuel, _)| *fuel)
             {
+                let mut universe = universe.resolve(self.progress);
                 let mut partial_results = Vec::new();
                 'scales: for k in (1..=(scales.len())).rev() {
                     for combination in scales.iter().combinations(k) {
@@ -488,7 +497,7 @@ impl<'a> Search<'a> {
 
                         let partial_result: PartialSearchResult = self.execute_single_search(
                             &mut ctx,
-                            scale_universe,
+                            scale_universe.into(),
                             query_graph.as_ref(),
                             can_skip_hits_internally,
                         )?;
@@ -507,7 +516,7 @@ impl<'a> Search<'a> {
                 if !universe.is_empty() {
                     let partial_result = self.execute_single_search(
                         &mut ctx,
-                        universe,
+                        universe.into(),
                         query_graph.as_ref(),
                         can_skip_hits_internally,
                     )?;
@@ -553,7 +562,7 @@ impl<'a> Search<'a> {
     fn execute_single_search(
         &self,
         ctx: &mut SearchContext<'_>,
-        universe: RoaringBitmap,
+        universe: QueryUniverse,
         query_graph: Option<&QueryGraph>,
         can_skip: bool,
     ) -> Result<PartialSearchResult, Error> {
@@ -573,7 +582,7 @@ impl<'a> Search<'a> {
                 self.scoring_strategy,
                 self.exhaustive_number_hits,
                 self.max_total_hits,
-                universe,
+                universe.resolve(self.progress),
                 &self.sort_criteria,
                 &self.distinct,
                 self.geo_param,
@@ -586,7 +595,7 @@ impl<'a> Search<'a> {
                 self.ranking_score_threshold,
                 self.progress,
             ),
-            _ => execute_search(
+            _ => execute_keyword_search(
                 ctx,
                 query_graph,
                 self.terms_matching_strategy,

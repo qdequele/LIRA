@@ -15,7 +15,7 @@ use meilisearch_types::milli::search::steps::TotalProcessingTimeStep;
 use meilisearch_types::milli::SearchLoad;
 use rand::rngs::StdRng;
 use rand::RngExt as _;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 
 use crate::error::MeilisearchHttpError;
 
@@ -25,6 +25,28 @@ pub struct SearchQueue {
     capacity: usize,
     parallelism: NonZeroUsize,
     time_to_abort: Duration,
+    batch_workers: Arc<Semaphore>,
+}
+
+/// A local batch has already acquired its request permit. Its blocking work
+/// can wait only for the unused part of the queue timeout.
+pub(crate) struct BatchBudget {
+    workers: Arc<Semaphore>,
+    remaining: Duration,
+    capacity: usize,
+}
+
+impl BatchBudget {
+    pub(crate) async fn acquire(
+        self,
+        progress: &Progress,
+    ) -> Result<OwnedSemaphorePermit, MeilisearchHttpError> {
+        let _step = progress.update_progress_scoped(TotalProcessingTimeStep::WaitInQueue);
+        tokio::time::timeout(self.remaining, self.workers.acquire_owned())
+            .await
+            .map_err(|_| MeilisearchHttpError::TooManySearchRequests(self.capacity))?
+            .map_err(|_| MeilisearchHttpError::SearchLimiterIsDown)
+    }
 }
 
 /// Only slot accounting and waiter selection happen under the lock.
@@ -128,6 +150,11 @@ impl SearchQueue {
             capacity,
             parallelism,
             time_to_abort: Duration::from_secs(60),
+            // Several requests per CPU can overlap I/O. Running as many CPU-only
+            // batches at once makes their slowest queries wait for many timeslices.
+            batch_workers: Arc::new(Semaphore::new(
+                std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN).get(),
+            )),
         }
     }
 
@@ -197,6 +224,20 @@ impl SearchQueue {
         }
     }
 
+    pub(crate) async fn try_get_multi_search_permit(
+        &self,
+        progress: &Progress,
+    ) -> Result<(Permit, BatchBudget), MeilisearchHttpError> {
+        let start = Instant::now();
+        let permit = self.try_get_search_permit(progress).await?;
+        let budget = BatchBudget {
+            workers: Arc::clone(&self.batch_workers),
+            remaining: self.time_to_abort.saturating_sub(start.elapsed()),
+            capacity: self.capacity,
+        };
+        Ok((permit, budget))
+    }
+
     pub fn health(&self) -> Result<(), MeilisearchHttpError> {
         if self.state.is_poisoned() {
             Err(MeilisearchHttpError::SearchLimiterIsDown)
@@ -248,6 +289,54 @@ mod tests {
             .unwrap()
             .unwrap();
         meili_snap::snapshot!(peak.load(Ordering::SeqCst), @"4");
+    }
+
+    #[actix_rt::test]
+    async fn local_batches_bound_cpu_work_without_occupying_every_request_slot() {
+        use futures::FutureExt as _;
+
+        let mut queue = SearchQueue::new(0, NonZeroUsize::new(3).unwrap());
+        queue.batch_workers = Arc::new(tokio::sync::Semaphore::new(1));
+        let progress = Progress::quiet();
+        let (first, budget) = queue.try_get_multi_search_permit(&progress).await.unwrap();
+        let worker = budget.acquire(&progress).await.unwrap();
+        let (second, budget) = queue.try_get_multi_search_permit(&progress).await.unwrap();
+        let mut next = Box::pin(budget.acquire(&progress));
+        snapshot!(next.as_mut().now_or_never().is_none(), @"true");
+        let single = queue.try_get_search_permit(&progress).await.unwrap();
+        snapshot!(queue.searches_running(), @"3");
+        let extra = queue.try_get_search_permit(&progress).await;
+        snapshot!(extra.is_err(), @"true");
+
+        // A cancelled request frees its admission permit. The in-flight
+        // blocking query still owns the worker until that query returns.
+        drop(first);
+        snapshot!(next.as_mut().now_or_never().is_none(), @"true");
+        drop(worker);
+        let replacement = next.await.unwrap();
+        drop((single, second, replacement));
+        snapshot!(queue.searches_running(), @"0");
+        snapshot!(queue.batch_workers.available_permits(), @"1");
+    }
+
+    #[actix_rt::test]
+    async fn cancelled_and_expired_batches_release_their_place() {
+        use futures::FutureExt as _;
+
+        let mut queue = SearchQueue::new(0, NonZeroUsize::new(2).unwrap());
+        queue.batch_workers = Arc::new(tokio::sync::Semaphore::new(1));
+        let progress = Progress::quiet();
+        let blocker = queue.batch_workers.acquire().await.unwrap();
+        let (permit, budget) = queue.try_get_multi_search_permit(&progress).await.unwrap();
+        snapshot!(budget.acquire(&progress).now_or_never().is_none(), @"true");
+        drop(permit);
+        let (permit, mut budget) = queue.try_get_multi_search_permit(&progress).await.unwrap();
+        budget.remaining = Duration::ZERO;
+        let expired = budget.acquire(&progress).await;
+        snapshot!(expired.is_err(), @"true");
+        drop((permit, blocker));
+        snapshot!(queue.batch_workers.available_permits(), @"1");
+        snapshot!(queue.searches_running(), @"0");
     }
 
     #[actix_rt::test]

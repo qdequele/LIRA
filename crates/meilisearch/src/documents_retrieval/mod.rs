@@ -19,12 +19,13 @@ use crate::extractors::authentication::GuardedData;
 use crate::personalization::PersonalizationService;
 use crate::routes::indexes::documents::{BrowseQueryWithIndex, DocumentsResult};
 use crate::search::federated::types::{PreprocessableQuery, PreprocessedQuery};
-use crate::search::federated::NetworkPartitioner;
+use crate::search::federated::{LocalExecution, NetworkPartitioner};
 use crate::search::proxy::{json_proxy, ProxySearchError, ProxySearchParams};
 use crate::search::{
     add_search_rules, perform_federated_search, FederatedSearchResult, Federation,
     SearchQueryWithIndex, SearchResult, SearchResultWithIndex, ShowFederationInfo,
 };
+use crate::search_queue::BatchBudget;
 
 pub use preprocessing::{preprocess_filters, retrieve_foreign_keys_settings};
 
@@ -40,6 +41,7 @@ pub struct DocumentSearch {
     is_proxy: bool,
     include_metadata: bool,
     request_uid: Uuid,
+    batch_budget: Option<BatchBudget>,
 }
 
 impl DocumentSearch {
@@ -49,7 +51,18 @@ impl DocumentSearch {
         include_metadata: bool,
         request_uid: Uuid,
     ) -> Self {
-        Self { personalization_service, is_proxy, include_metadata, request_uid }
+        Self {
+            personalization_service,
+            is_proxy,
+            include_metadata,
+            request_uid,
+            batch_budget: None,
+        }
+    }
+
+    pub(crate) fn with_batch_budget(mut self, budget: BatchBudget) -> Self {
+        self.batch_budget = Some(budget);
+        self
     }
 
     pub async fn execute_federated<const P: u8>(
@@ -137,7 +150,6 @@ impl DocumentSearch {
         )
         .await?;
 
-        let network_partitioner = &network_partitioner;
         let context = ExecutionContext {
             index_scheduler,
             network_partitioner,
@@ -155,7 +167,7 @@ impl DocumentSearch {
 
 struct ExecutionContext<'a> {
     index_scheduler: Data<IndexScheduler>,
-    network_partitioner: &'a NetworkPartitioner,
+    network_partitioner: NetworkPartitioner,
     hydration_cache: Option<HydrationContext>,
     remote_errors: RemoteErrors,
     features: RoFeatures,
@@ -194,7 +206,9 @@ impl MultiQuerySearch for FederatedSearch {
             remote_errors,
             features,
             document_search:
-                DocumentSearch { personalization_service, is_proxy, include_metadata, request_uid },
+                DocumentSearch {
+                    personalization_service, is_proxy, include_metadata, request_uid, ..
+                },
             progress,
             auth_filter,
         }: ExecutionContext<'_>,
@@ -202,7 +216,7 @@ impl MultiQuerySearch for FederatedSearch {
         progress.update_progress(TotalProcessingTimeStep::Process);
         let (search_result, _) = perform_federated_search(
             index_scheduler,
-            network_partitioner,
+            &network_partitioner,
             queries,
             hydration_cache,
             remote_errors,
@@ -231,6 +245,50 @@ impl MultiQuerySearch for MultiSearch {
     async fn execute(
         self,
         queries: Vec<PreprocessedQuery<SearchQueryWithIndex>>,
+        mut context: ExecutionContext<'_>,
+    ) -> Result<(Self::Output, Self::ProgressTrace), (ResponseError, Option<usize>)> {
+        // Only coalesce work that would run serially and locally. Keep the
+        // asynchronous path for remote calls, joins, embeddings and helpers.
+        let local = queries.len() > 1
+            && context.index_scheduler.search_threads().is_none()
+            && !context.network_partitioner.sharding()
+            && context.hydration_cache.is_none()
+            && !context.document_search.is_proxy
+            && queries.iter().all(|q| {
+                let q = &q.query;
+                q.use_network != Some(true)
+                    && q.federation_options.is_none()
+                    && q.personalize.is_none()
+                    && q.hybrid.is_none()
+                    && q.media.is_none()
+                    && q.vector.is_none()
+            });
+        let Some(budget) = context.document_search.batch_budget.take().filter(|_| local) else {
+            return Self::run(queries, context, None).await;
+        };
+        let worker = budget.acquire(&context.progress).await.without_index()?;
+        // Use the ordinary query pipeline on one blocking thread for the
+        // whole batch. Dropping the request closes the receiver, so a detached
+        // worker finishes only its current query and returns its CPU slot.
+        let auth_filter = context.auth_filter.clone();
+        let (cancellation, _receiver) = tokio::sync::oneshot::channel::<()>();
+        tokio::task::spawn_blocking(move || {
+            let _worker = worker;
+            let context = ExecutionContext { auth_filter: &auth_filter, ..context };
+            tokio::runtime::Handle::current().block_on(Self::run(
+                queries,
+                context,
+                Some(cancellation),
+            ))
+        })
+        .await
+        .without_index()?
+    }
+}
+
+impl MultiSearch {
+    async fn run(
+        queries: Vec<PreprocessedQuery<SearchQueryWithIndex>>,
         ExecutionContext {
             index_scheduler,
             network_partitioner,
@@ -238,11 +296,19 @@ impl MultiQuerySearch for MultiSearch {
             remote_errors,
             features,
             document_search:
-                DocumentSearch { personalization_service, is_proxy, include_metadata, request_uid },
+                DocumentSearch {
+                    personalization_service, is_proxy, include_metadata, request_uid, ..
+                },
             progress,
             auth_filter,
         }: ExecutionContext<'_>,
-    ) -> Result<(Self::Output, Self::ProgressTrace), (ResponseError, Option<usize>)> {
+        cancellation: Option<tokio::sync::oneshot::Sender<()>>,
+    ) -> Result<
+        (Vec<SearchResultWithIndex>, IndexMap<String, IndexMap<String, String>>),
+        (ResponseError, Option<usize>),
+    > {
+        let inline = cancellation.is_some();
+        let network_partitioner = &network_partitioner;
         let threads = index_scheduler.search_threads().cloned();
         let personalization_service = &*personalization_service;
 
@@ -267,7 +333,7 @@ impl MultiQuerySearch for MultiSearch {
                     let PreprocessedQuery { query, filter } = query;
                     let q = query.q.clone();
                     let index_uid = query.index_uid.to_string();
-                    let (fixed_query, federation) = fixup_query_federation(&query);
+                    let (fixed_query, federation) = fixup_query_federation(query);
 
                     (q, index_uid, PreprocessedQuery { query: fixed_query, filter }, federation)
                 };
@@ -287,7 +353,11 @@ impl MultiQuerySearch for MultiSearch {
                     personalization_service,
                     &progress,
                     auth_filter,
-                    reservation,
+                    if inline {
+                        LocalExecution::Inline
+                    } else {
+                        LocalExecution::Spawn(reservation)
+                    },
                 )
                 .await
                 // Fixup the query index for the error
@@ -302,12 +372,26 @@ impl MultiQuerySearch for MultiSearch {
             }
         };
 
+        let mut search_results = Vec::with_capacity(queries.len());
+        let mut progress_by_query = IndexMap::with_capacity(queries.len());
+        if threads.is_none() || queries.len() == 1 {
+            // There is nothing to schedule or reorder for a serial batch.
+            for (i, query) in queries.into_iter().enumerate() {
+                if cancellation.as_ref().is_some_and(|sender| sender.is_closed()) {
+                    break;
+                }
+                let query_progress = if i == 0 { progress.clone() } else { progress.recreate() };
+                let (_, result, trace) = run_query(i, query, query_progress, None).await?;
+                progress_by_query.insert(format!("query[{i}]"), trace);
+                search_results.push(result);
+            }
+            return Ok((search_results, progress_by_query));
+        }
+
         // One query is always in flight without a reservation. With search threads, more
         // queries start while the budget of the pool allows it. Results come back in query
         // order, so the first error returned is the one of the first failing query, as when
         // the queries run one after the other.
-        let mut search_results = Vec::with_capacity(queries.len());
-        let mut progress_by_query = IndexMap::with_capacity(queries.len());
         let mut pending = queries.into_iter().enumerate().peekable();
         let mut next_progress = progress;
         let mut in_flight = FuturesOrdered::new();
@@ -355,8 +439,9 @@ impl MultiQuerySearch for MultiSearch {
     }
 }
 
-pub fn fixup_query_federation(query: &SearchQueryWithIndex) -> (SearchQueryWithIndex, Federation) {
-    let mut query = query.clone();
+pub fn fixup_query_federation(
+    mut query: SearchQueryWithIndex,
+) -> (SearchQueryWithIndex, Federation) {
     // Move query parameters that make sense at the federation level
     // from the `SearchQueryWithIndex` to the `Federation`
     let SearchQueryWithIndex {

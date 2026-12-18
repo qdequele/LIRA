@@ -4,7 +4,7 @@ use roaring::RoaringBitmap;
 use super::{ComputedCondition, RankingRuleGraphTrait};
 use crate::score_details::{Rank, ScoreDetails};
 use crate::search::new::interner::{DedupInterner, Interned};
-use crate::search::new::query_term::LocatedQueryTermSubset;
+use crate::search::new::query_term::{LocatedQueryTermSubset, PostingGroup};
 use crate::search::new::resolve_query_graph::compute_query_term_subset_docids_within_position;
 use crate::search::new::SearchContext;
 use crate::Result;
@@ -56,6 +56,7 @@ impl RankingRuleGraphTrait for PositionGraph {
         let term = to_term;
 
         let mut all_positions = FxHashSet::default();
+        term.term_subset.load_prefix_group(ctx, PostingGroup::Positions)?;
         for word in term.term_subset.all_single_words_except_prefix_db(ctx)? {
             let positions = ctx.get_db_word_positions(word.interned())?;
             all_positions.extend(positions);

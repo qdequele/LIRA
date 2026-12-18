@@ -54,6 +54,8 @@ impl<'t, 'i> ClearDocuments<'t, 'i> {
             documents,
             shard_docids: _,
             term_derivation_cache: _,
+            range_cache: _,
+            numeric_columns: _,
             document_dictionaries: _,
         } = self.index;
 

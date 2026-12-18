@@ -7,6 +7,10 @@ Each pair uses two fresh processes and alternates their order. Output contains
 one JSON record per workload per process. Compare medians of the per-run stats.
 On Unix, load_1m records the one-minute load at process start and at reporting.
 Use --mode mixed to measure search and updates together on the same index.
+Use --mixed-shape plain, facets, filter or varied to isolate repeated range
+and facet work. --mixed-seconds controls the length of the timed interval.
+Set --mixed-queries above the number of reads between writes to vary the terms.
+Use --mixed-change-facet to change numeric postings with every title edit.
 Use --mode search --per-core 1 --multi 16 to exercise the queue on a 12-core host.
 """
 import argparse
@@ -136,7 +140,10 @@ def replace(client, name, document):
     task = wait(client, uid)
     done = clock()
     trace = request(client, f"/batches/{task['batchUid']}")["stats"]["progressTrace"]
+    # Server task duration and trace exclude client-side polling. Keep the
+    # post-processing subset separately so both fast paths can be checked.
     return dict(ack_ms=(ack-start)*1000, hit_ms=(visible-start)*1000, done_ms=(done-start)*1000,
+                task_duration=task["duration"], trace=trace,
                 steps={k: v for k, v in trace.items() if k.endswith((" > word fst", " > facet search"))})
 
 
@@ -196,8 +203,26 @@ def fingerprint(results):
     return hashlib.sha256(json.dumps(results, sort_keys=True).encode()).hexdigest()
 
 
+def mixed_queries(args):
+    queries = []
+    for i in range(args.mixed_queries):
+        q = word(i*7)[:(6, 2, 1, 6)[i % 4]]
+        query = dict(q=q, limit=10, attributesToRetrieve=["id"], showRankingScore=True)
+        if args.mixed_shape in ("plain", "facets"):
+            # Avoid matching either version of the updated probe by prefix.
+            if q[0] in "ol":
+                query["q"] = "p" + q[1:]
+        else:
+            minimum = i % 23 if args.mixed_shape == "varied" else 0
+            query["filter"] = f"group >= {minimum}"
+        if args.mixed_shape in ("full", "varied", "facets"):
+            query["facets"] = ["group"] if i % 3 == 0 else []
+        queries.append(query)
+    return queries
+
+
 def mixed(client, args, emit):
-    """Four reader connections and five scheduled replacements/s for four seconds."""
+    """Four reader connections and five scheduled replacements/s."""
     def rows():
         yield dict(id=0, title="orchard", tag="probe", group=-1)
         yield dict(id=1, title="orchard lighthouse", tag="seed", group=-1)
@@ -206,10 +231,7 @@ def mixed(client, args, emit):
             yield dict(id=i+2, title=value, tag=value, group=i % 50)
 
     seed(client, "live", rows())
-    # Exclude the two markers so concurrent writes cannot change the expected hits.
-    queries = [dict(q=word(i*7)[:(6, 2, 1, 6)[i % 4]], limit=10, filter="group >= 0",
-                    attributesToRetrieve=["id"], showRankingScore=True,
-                    facets=["group"] if i % 3 == 0 else []) for i in range(64)]
+    queries = mixed_queries(args)
 
     def search(connection, i):
         result = request(connection, "/indexes/live/search", queries[i])
@@ -223,39 +245,45 @@ def mixed(client, args, emit):
     def reader(worker):
         connection = http.client.HTTPConnection(client.host, client.port, timeout=60)
         try:
-            search(connection, worker)
+            search(connection, worker % len(queries))
             samples = []
-            for j in range(args.read_rate):
-                n = j*4 + worker
+            for n in range(worker, args.read_rate * args.mixed_seconds, 4):
                 due = start + n/args.read_rate
                 at(due)
                 before = clock()
-                result = search(connection, n % 64)
+                query = n % len(queries)
+                result = search(connection, query)
                 end = clock()
-                if result != expected[n % 64]:
-                    raise RuntimeError(f"Search results changed for query {n % 64}")
+                if result != expected[query]:
+                    raise RuntimeError(f"Search results changed for query {query}")
                 # Retain scheduling delay as a separate measurement under load.
                 samples.append([(end-before)*1000, (end-due)*1000])
             return samples
         finally:
             connection.close()
 
-    expected = [search(client, i) for i in range(64)]
+    expected = [search(client, i) for i in range(len(queries))]
     doc = dict(id=0, title="lighthouse", tag="probe", group=-1, revision=-1)
     replace(client, "live", doc)
     start = clock() + .15
     with ThreadPoolExecutor(max_workers=4) as pool:
         futures = [pool.submit(reader, i) for i in range(4)]
         writes = []
-        for i in range(20):
+        for i in range(5 * args.mixed_seconds):
             due = start + .02 + i/5
             at(due)
             late_ms = (clock()-due)*1000
             doc.update(title=("orchard", "lighthouse")[i % 2], revision=i)
+            if args.mixed_change_facet:
+                # Both values stay below the readers' range. A stale posting
+                # must not accidentally expose a control document.
+                doc["group"] = (-2, -1)[i % 2]
             writes.append(dict(late_ms=late_ms, **replace(client, "live", doc)))
         reads = [sample for future in futures for sample in future.result()]
     digest = fingerprint(expected)
-    emit("mixed", hit_ms=stats([s["hit_ms"] for s in writes]),
+    emit("mixed", shape=args.mixed_shape, change_facet=args.mixed_change_facet,
+         rate=args.read_rate, seconds=args.mixed_seconds, queries=len(queries),
+         hit_ms=stats([s["hit_ms"] for s in writes]),
          done_ms=stats([s["done_ms"] for s in writes]), search_ms=stats([s[0] for s in reads]),
          scheduled_ms=stats([s[1] for s in reads]), digest=digest, writes=writes, reads=reads)
     return digest
@@ -329,12 +357,20 @@ def main():
     parser.add_argument("--multi", type=int, default=1, help="Group N queries in one multi-search")
     parser.add_argument("--per-core", type=int, default=4)
     parser.add_argument("--read-rate", type=int, default=800, help="Scheduled reads/s in mixed mode")
+    parser.add_argument("--mixed-seconds", type=int, default=4, help="Timed duration in mixed mode")
+    parser.add_argument("--mixed-queries", type=int, default=64,
+                        help="Number of queries in the repeating mixed workload")
+    parser.add_argument("--mixed-change-facet", action="store_true",
+                        help="Also change the updated document's numeric group")
+    parser.add_argument("--mixed-shape", default="full",
+                        choices=["full", "plain", "filter", "facets", "varied"],
+                        help="Query mix during writes (default: full range plus occasional facets)")
     parser.add_argument("--cycles", type=int, default=3, help="48 searches per client per cycle")
     parser.add_argument("--mode", choices=["all", "search", "updates", "mixed"], default="all")
     parser.add_argument("--ordered", action="store_true", help="Use ordered index writes on both sides")
     args = parser.parse_args()
     if min(args.pairs, args.rounds, args.rows, args.clients, args.per_core,
-           args.cycles, args.multi, args.read_rate) < 1:
+           args.cycles, args.multi, args.read_rate, args.mixed_seconds, args.mixed_queries) < 1:
         parser.error("All counts must be positive")
     if args.search_rows < 48:
         parser.error("Search requires at least 48 documents")

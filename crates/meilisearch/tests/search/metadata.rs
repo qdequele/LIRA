@@ -4,6 +4,35 @@ use crate::common::{shared_index_with_documents, Server, DOCUMENTS};
 use crate::json;
 
 #[actix_rt::test]
+async fn local_search_does_not_expose_stored_federation_metadata() {
+    let server = Server::new_shared();
+    let index = server.unique_index();
+    let docs = json!([{"id": 1, "title": "blue", "_federation": {"remote": "stored"}}]);
+    let (task, _) = index.add_documents(docs, Some("id")).await;
+    server.wait_task(task.uid()).await.succeeded();
+
+    index
+        .search(json!({"q": "blue"}), |response, code| {
+            snapshot!(code, @"200 OK");
+            snapshot!(response["hits"][0]["id"], @"1");
+            snapshot!(response["hits"][0].get("_federation").is_none(), @"true");
+        })
+        .await;
+
+    let (response, code) = server
+        .multi_search(json!({
+            "queries": [{"indexUid": index.uid, "q": "blue"}],
+            "federation": {}
+        }))
+        .await;
+    snapshot!(code, @"200 OK");
+    let metadata = &response["hits"][0]["_federation"];
+    snapshot!(metadata["queriesPosition"], @"0");
+    snapshot!(metadata.get("remote").is_none(), @"true");
+    snapshot!(metadata["weightedRankingScore"].is_number(), @"true");
+}
+
+#[actix_rt::test]
 async fn search_without_metadata_header() {
     let index = shared_index_with_documents().await;
 

@@ -160,8 +160,15 @@ pub async fn multi_search_with_post(
     if use_documents_retrieval {
         // Since we don't want to process half of the search requests and then get a permit refused
         // we're going to get one permit for the whole duration of the multi-search request.
-        let progress = Progress::new(ProgressVerbosityMode::Info);
-        let permit = search_queue.try_get_search_permit(&progress).await?;
+        let progress = if tracing::enabled!(tracing::Level::DEBUG)
+            || params.0.federation.as_ref().is_some_and(|f| f.show_performance_details)
+            || params.0.queries.iter().any(|q| q.show_performance_details == Some(true))
+        {
+            Progress::new(ProgressVerbosityMode::Info)
+        } else {
+            Progress::quiet()
+        };
+        let (permit, budget) = search_queue.try_get_multi_search_permit(&progress).await?;
         let request_uid = Uuid::now_v7();
 
         let federated_search = params.into_inner();
@@ -202,8 +209,11 @@ pub async fn multi_search_with_post(
                     );
                     HttpResponse::Ok().json(search_result)
                 }),
-            None => document_retrieval.execute_multi(queries, index_scheduler, progress).await.map(
-                |(search_results, progress_by_query)| {
+            None => document_retrieval
+                .with_batch_budget(budget)
+                .execute_multi(queries, index_scheduler, progress)
+                .await
+                .map(|(search_results, progress_by_query)| {
                     debug!(
                         request_uid = ?request_uid,
                         returns = ?&search_results,
@@ -218,8 +228,7 @@ pub async fn multi_search_with_post(
                         "Multi-search"
                     );
                     HttpResponse::Ok().json(SearchResults { results: search_results })
-                },
-            ),
+                }),
         };
 
         if search_results.is_ok() {

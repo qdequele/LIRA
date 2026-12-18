@@ -59,6 +59,8 @@ use crate::index::PrefixSearch;
 use crate::localized_attributes_rules::LocalizedFieldIds;
 use crate::progress::Progress;
 use crate::score_details::{ScoreDetails, ScoringStrategy};
+use crate::search::facet::numeric_columns::NumericRange;
+use crate::search::facet::range_cache::FilterResult;
 use crate::search::facet::IndexFilter;
 use crate::search::new::distinct::apply_distinct_rule;
 use crate::search::steps::RetrieveIndexDataStep;
@@ -349,8 +351,6 @@ fn resolve_maximally_reduced_query_graph(
     matching_strategy: TermsMatchingStrategy,
     logger: &mut dyn SearchLogger<QueryGraph>,
 ) -> Result<RoaringBitmap> {
-    let mut graph = query_graph.clone();
-
     let nodes_to_remove = match matching_strategy {
         TermsMatchingStrategy::Last => query_graph
             .removal_order_for_terms_matching_strategy_last(ctx)
@@ -364,6 +364,11 @@ fn resolve_maximally_reduced_query_graph(
             .collect(),
         TermsMatchingStrategy::All => vec![],
     };
+    if nodes_to_remove.is_empty() {
+        logger.query_for_initial_universe(query_graph);
+        return compute_query_graph_docids(ctx, query_graph, universe);
+    }
+    let mut graph = query_graph.clone();
     graph.remove_nodes_keep_edges(&nodes_to_remove);
 
     logger.query_for_initial_universe(&graph);
@@ -794,7 +799,6 @@ fn resolve_sort_criteria<'ctx, Query: RankingRuleQueryTrait>(
     Ok(())
 }
 
-#[tracing::instrument(level = "debug", skip_all, target = "search::universe")]
 pub fn filtered_universe(
     index: &Index,
     txn: &RoTxn<'_>,
@@ -803,20 +807,61 @@ pub fn filtered_universe(
     candidates: Option<&RoaringBitmap>,
     progress: &Progress,
 ) -> Result<RoaringBitmap> {
-    Ok(match (filters, candidates) {
-        (None, None) => index.documents_ids(txn)?,
-        (None, Some(candidates)) => candidates.clone(),
-        (Some(filters), None) => {
+    prepare_universe(index, txn, fields_ids_map, filters, candidates, false, progress)
+        .map(|universe| universe.resolve(progress))
+}
+
+/// Keep the optional range with its candidate set until it is intersected.
+/// A plain bitmap always represents a fully resolved filter.
+pub(super) struct QueryUniverse {
+    pub(super) candidates: RoaringBitmap,
+    range: Option<NumericRange>,
+}
+
+impl From<RoaringBitmap> for QueryUniverse {
+    fn from(candidates: RoaringBitmap) -> Self {
+        Self { candidates, range: None }
+    }
+}
+
+impl QueryUniverse {
+    pub(super) fn resolve(mut self, progress: &Progress) -> RoaringBitmap {
+        if let Some(range) = self.range {
             let _step = progress.update_progress_scoped(RetrieveIndexDataStep::EvaluateFilter);
-            filters.evaluate(txn, index, fields_ids_map)?
+            range.intersect(&mut self.candidates);
         }
-        (Some(filters), Some(candidates)) => {
-            let _step = progress.update_progress_scoped(RetrieveIndexDataStep::EvaluateFilter);
-            let mut filtered = filters.evaluate(txn, index, fields_ids_map)?;
-            filtered &= candidates;
-            filtered
+        self.candidates
+    }
+}
+
+#[tracing::instrument(level = "debug", skip_all, target = "search::universe")]
+pub(super) fn prepare_universe(
+    index: &Index,
+    txn: &RoTxn<'_>,
+    fields_ids_map: &FieldsIdsMap,
+    filters: &Option<IndexFilter>,
+    candidates: Option<&RoaringBitmap>,
+    defer_numeric: bool,
+    progress: &Progress,
+) -> Result<QueryUniverse> {
+    let unfiltered = || match candidates {
+        Some(mask) => Ok(mask.clone()),
+        None => index.documents_ids(txn),
+    };
+    let Some(filter) = filters else { return Ok(unfiltered()?.into()) };
+    let _step = progress.update_progress_scoped(RetrieveIndexDataStep::EvaluateFilter);
+    let result = index.range_cache.evaluate(txn, index, fields_ids_map, filter)?;
+    if defer_numeric {
+        if let FilterResult::Numeric(range) = result {
+            return Ok(QueryUniverse { candidates: unfiltered()?, range: Some(range) });
         }
-    })
+    }
+    let mut filtered = result.into_docids();
+    // The caller's candidate set never becomes part of the shared result.
+    if let Some(candidates) = candidates {
+        filtered &= candidates;
+    }
+    Ok(filtered.into())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -884,7 +929,6 @@ pub fn execute_vector_search(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[tracing::instrument(level = "trace", skip_all, target = "search::main")]
 pub fn execute_search(
     ctx: &mut SearchContext<'_>,
     query_graph: Option<&QueryGraph>,
@@ -892,7 +936,49 @@ pub fn execute_search(
     scoring_strategy: ScoringStrategy,
     exhaustive_number_hits: bool,
     max_total_hits: Option<usize>,
-    mut universe: RoaringBitmap,
+    universe: RoaringBitmap,
+    sort_criteria: &Option<Vec<AscDesc>>,
+    distinct: &Option<String>,
+    geo_param: GeoSortParameter,
+    from: usize,
+    length: usize,
+    placeholder_search_logger: &mut dyn SearchLogger<PlaceholderQuery>,
+    query_graph_logger: &mut dyn SearchLogger<QueryGraph>,
+    deadline: Deadline,
+    ranking_score_threshold: Option<f64>,
+    progress: &Progress,
+) -> Result<PartialSearchResult> {
+    execute_keyword_search(
+        ctx,
+        query_graph,
+        terms_matching_strategy,
+        scoring_strategy,
+        exhaustive_number_hits,
+        max_total_hits,
+        universe.into(),
+        sort_criteria,
+        distinct,
+        geo_param,
+        from,
+        length,
+        placeholder_search_logger,
+        query_graph_logger,
+        deadline,
+        ranking_score_threshold,
+        progress,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[tracing::instrument(level = "trace", skip_all, target = "search::main")]
+pub(super) fn execute_keyword_search(
+    ctx: &mut SearchContext<'_>,
+    query_graph: Option<&QueryGraph>,
+    terms_matching_strategy: TermsMatchingStrategy,
+    scoring_strategy: ScoringStrategy,
+    exhaustive_number_hits: bool,
+    max_total_hits: Option<usize>,
+    mut universe: QueryUniverse,
     sort_criteria: &Option<Vec<AscDesc>>,
     distinct: &Option<String>,
     geo_param: GeoSortParameter,
@@ -914,15 +1000,16 @@ pub fn execute_search(
             terms_matching_strategy,
         )?;
 
-        universe &= resolve_universe(
+        universe.candidates = resolve_universe(
             ctx,
-            &universe,
+            &universe.candidates,
             query_graph,
             terms_matching_strategy,
             query_graph_logger,
             progress,
         )?;
 
+        let universe = universe.resolve(progress);
         let _step = progress.update_progress_scoped(RetrieveIndexDataStep::KeywordRanking);
         bucket_sort(
             ctx,
@@ -940,6 +1027,8 @@ pub fn execute_search(
             max_total_hits,
         )?
     } else {
+        // Empty queries, stop words and negative-only queries may end up here.
+        let universe = universe.resolve(progress);
         let ranking_rules =
             get_ranking_rules_for_placeholder_search(ctx, sort_criteria, geo_param)?;
         let _step = progress.update_progress_scoped(RetrieveIndexDataStep::PlaceholderRanking);

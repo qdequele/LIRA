@@ -550,7 +550,12 @@ pub async fn search_with_url_query(
     if use_documents_retrieval {
         let request_uid = Uuid::now_v7();
         debug!(request_uid = ?request_uid, parameters = ?params, "Search get");
-        let progress = Progress::new(ProgressVerbosityMode::Info);
+        let progress =
+            if params.show_performance_details.0 || tracing::enabled!(tracing::Level::DEBUG) {
+                Progress::new(ProgressVerbosityMode::Info)
+            } else {
+                Progress::quiet()
+            };
         let permit = search_queue.try_get_search_permit(&progress).await?;
         let index_uid = IndexUid::try_from(index_uid.into_inner())?;
 
@@ -706,7 +711,7 @@ pub(crate) async fn legacy_search(
         let (q, fixed_query, federation) = {
             let PreprocessedQuery { query, filter } = query;
             let q = query.q.clone();
-            let (fixed_query, federation) = fixup_query_federation(&query);
+            let (fixed_query, federation) = fixup_query_federation(query);
 
             (q, PreprocessedQuery { query: fixed_query, filter }, federation)
         };
@@ -870,7 +875,12 @@ pub async fn search_with_post(
         let index_uid = IndexUid::try_from(index_uid.into_inner())?;
         let request_uid = Uuid::now_v7();
 
-        let progress = Progress::new(ProgressVerbosityMode::Info);
+        let progress =
+            if params.0.show_performance_details || tracing::enabled!(tracing::Level::DEBUG) {
+                Progress::new(ProgressVerbosityMode::Info)
+            } else {
+                Progress::quiet()
+            };
         let permit = search_queue.try_get_search_permit(&progress).await?;
 
         let query = params.into_inner();

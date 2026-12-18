@@ -18,7 +18,7 @@ use crate::{
     UserError,
 };
 
-/// A cache storing pointers to values in the LMDB databases.
+/// A per-search cache of postings from the current transaction.
 ///
 /// Used for performance reasons only. By using this cache, we avoid performing a
 /// database lookup and instead get a direct reference to the value using a fast
@@ -50,6 +50,31 @@ pub struct DatabaseCache<'ctx> {
     pub word_prefix_fids: FxHashMap<Interned<String>, Vec<u16>>,
 }
 impl<'ctx> DatabaseCache<'ctx> {
+    fn decode_postings(
+        bytes: Option<&[u8]>,
+        universe: Option<&RoaringBitmap>,
+    ) -> Result<Option<RoaringBitmap>> {
+        let Some(bytes) = bytes else { return Ok(None) };
+        let Some(universe) = universe else {
+            return CboRoaringBitmapCodec::bytes_decode_owned(bytes)
+                .map(Some)
+                .map_err(zerodb_typed::Error::Decoding)
+                .map_err(Into::into);
+        };
+
+        // Ranking rules often revisit the posting list that produced the entire
+        // bucket. For nontrivial lists use the serialized length as a cheap hint,
+        // never as proof. Equal-length lists can be completely disjoint.
+        if (128..=512 * 1024).contains(&bytes.len()) && bytes.len() == universe.serialized_size() {
+            let mut postings = CboRoaringBitmapCodec::deserialize_from(bytes)?;
+            if &postings != universe {
+                postings &= universe;
+            }
+            return Ok(Some(postings));
+        }
+        Ok(Some(CboRoaringBitmapCodec::intersection_with_serialized(bytes, universe)?))
+    }
+
     fn get_value<'v, K1, KC>(
         txn: &'ctx RoTxn<'_>,
         cache_key: K1,
@@ -67,23 +92,7 @@ impl<'ctx> DatabaseCache<'ctx> {
             entry.insert(bitmap_ptr);
         }
 
-        let bitmap_bytes = match cache.get(&cache_key).unwrap() {
-            Some(Cow::Borrowed(bytes)) => bytes,
-            Some(Cow::Owned(bytes)) => bytes.as_slice(),
-            None => return Ok(None),
-        };
-
-        match (bitmap_bytes, universe) {
-            (bytes, Some(universe)) => {
-                CboRoaringBitmapCodec::intersection_with_serialized(bytes, universe)
-                    .map(Some)
-                    .map_err(Into::into)
-            }
-            (bytes, None) => CboRoaringBitmapCodec::bytes_decode_owned(bytes)
-                .map(Some)
-                .map_err(zerodb_typed::Error::Decoding)
-                .map_err(Into::into),
-        }
+        Self::decode_postings(cache[&cache_key].as_deref(), universe)
     }
 
     fn get_value_length<'v, K1, KC>(
@@ -152,23 +161,7 @@ impl<'ctx> DatabaseCache<'ctx> {
             entry.insert(bitmap_ptr);
         }
 
-        let bitmap_bytes = match cache.get(&cache_key).unwrap() {
-            Some(Cow::Borrowed(bytes)) => bytes,
-            Some(Cow::Owned(bytes)) => bytes.as_slice(),
-            None => return Ok(None),
-        };
-
-        match (bitmap_bytes, universe) {
-            (bytes, Some(universe)) => {
-                CboRoaringBitmapCodec::intersection_with_serialized(bytes, universe)
-                    .map(Some)
-                    .map_err(Into::into)
-            }
-            (bytes, None) => CboRoaringBitmapCodec::bytes_decode_owned(bytes)
-                .map(Some)
-                .map_err(zerodb_typed::Error::Decoding)
-                .map_err(Into::into),
-        }
+        Self::decode_postings(cache[&cache_key].as_deref(), universe)
     }
 }
 
@@ -593,6 +586,15 @@ impl<'ctx> SearchContext<'ctx> {
             return Ok(None);
         }
 
+        // Enumerating the fields for a word fills the entire posting cache
+        // for it. A missing pair is then a known miss, even for a sparse word.
+        if self.db_cache.word_fids.contains_key(&word) {
+            return DatabaseCache::decode_postings(
+                self.db_cache.word_fid_docids.get(&(word, fid)).and_then(Option::as_deref),
+                universe,
+            );
+        }
+
         DatabaseCache::get_value(
             self.txn,
             (word, fid),
@@ -612,6 +614,16 @@ impl<'ctx> SearchContext<'ctx> {
         // if the requested fid isn't in the restricted list, return None.
         if self.restricted_fids.as_ref().is_some_and(|fids| !fids.contains(&fid)) {
             return Ok(None);
+        }
+
+        if self.db_cache.word_prefix_fids.contains_key(&word_prefix) {
+            return DatabaseCache::decode_postings(
+                self.db_cache
+                    .word_prefix_fid_docids
+                    .get(&(word_prefix, fid))
+                    .and_then(Option::as_deref),
+                universe,
+            );
         }
 
         DatabaseCache::get_value(
@@ -684,6 +696,18 @@ impl<'ctx> SearchContext<'ctx> {
         word: Interned<String>,
         position: u16,
     ) -> Result<Option<RoaringBitmap>> {
+        // As with fields, get_db_word_positions filled all of this word's
+        // entries. Other words sharing a prefix may occur at many more positions.
+        if self.db_cache.word_positions.contains_key(&word) {
+            return DatabaseCache::decode_postings(
+                self.db_cache
+                    .word_position_docids
+                    .get(&(word, position))
+                    .and_then(Option::as_deref),
+                universe,
+            );
+        }
+
         DatabaseCache::get_value(
             self.txn,
             (word, position),
@@ -700,6 +724,16 @@ impl<'ctx> SearchContext<'ctx> {
         word_prefix: Interned<String>,
         position: u16,
     ) -> Result<Option<RoaringBitmap>> {
+        if self.db_cache.word_prefix_positions.contains_key(&word_prefix) {
+            return DatabaseCache::decode_postings(
+                self.db_cache
+                    .word_prefix_position_docids
+                    .get(&(word_prefix, position))
+                    .and_then(Option::as_deref),
+                universe,
+            );
+        }
+
         DatabaseCache::get_value(
             self.txn,
             (word_prefix, position),
@@ -767,5 +801,27 @@ impl<'ctx> SearchContext<'ctx> {
             }
         };
         Ok(positions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use meili_snap::snapshot;
+
+    use super::*;
+
+    #[test]
+    fn equal_size_postings_still_respect_the_universe() {
+        let even: RoaringBitmap = (0..4096).step_by(2).collect();
+        let odd: RoaringBitmap = (1..4096).step_by(2).collect();
+        let shifted: RoaringBitmap = (2..4098).step_by(2).collect();
+        let mut bytes = Vec::new();
+        CboRoaringBitmapCodec::serialize_into_vec(&even, &mut bytes);
+        let counts = [&even, &odd, &shifted].map(|mask| {
+            let matches =
+                DatabaseCache::decode_postings(Some(&bytes), Some(mask)).unwrap().unwrap();
+            (mask.serialized_size() == bytes.len(), matches.len(), matches.min())
+        });
+        snapshot!(format!("{counts:?}"), @"[(true, 2048, Some(0)), (true, 0, None), (true, 2047, Some(2))]");
     }
 }

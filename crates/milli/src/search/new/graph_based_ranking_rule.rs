@@ -36,6 +36,7 @@ That is we find the documents where either:
 - OR: `pretty` is 2-close to `house` AND `house` is 1-close to `by`
 */
 
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::ops::ControlFlow;
 
@@ -250,11 +251,10 @@ impl<'ctx, G: RankingRuleGraphTrait> RankingRule<'ctx, QueryGraph> for GraphBase
         let rank = *next_max_cost - cost;
         let score = G::rank_to_score(Rank { rank, max_rank: *next_max_cost });
 
-        let mut universe = universe.clone();
-
-        let mut used_conditions = SmallBitmap::for_interned_values_in(&graph.conditions_interner);
+        // A single matching path often accounts for the whole bucket. Copy
+        // the input only when there are candidates left for another path.
+        let mut universe = Cow::Borrowed(universe);
         let mut good_paths = vec![];
-        let mut considered_paths = vec![];
 
         // For each path of the given cost, we will compute its associated
         // document ids.
@@ -269,7 +269,6 @@ impl<'ctx, G: RankingRuleGraphTrait> RankingRule<'ctx, QueryGraph> for GraphBase
         let visitor = PathVisitor::new(cost, graph, all_costs, dead_ends_cache);
 
         visitor.visit_paths(&mut |path, graph, dead_ends_cache| {
-            considered_paths.push(path.to_vec());
             // If the universe is empty, stop exploring the graph, since no docids will ever be found anymore.
             if universe.is_empty() {
                 return Ok(ControlFlow::Break(()));
@@ -310,17 +309,20 @@ impl<'ctx, G: RankingRuleGraphTrait> RankingRule<'ctx, QueryGraph> for GraphBase
             assert!(subpaths_docids.iter().map(|x| x.0).eq(path.iter().copied()));
 
             let path_docids =
-                subpaths_docids.pop().map(|x| x.1).unwrap_or_else(|| universe.clone());
+                subpaths_docids.pop().map(|x| x.1).unwrap_or_else(|| universe.as_ref().clone());
             assert!(!path_docids.is_empty());
 
-            // Accumulate the path for logging purposes only
+            // These paths define the graph used by the next ranking rule.
             good_paths.push(path.to_vec());
-            for &condition in path {
-                used_conditions.insert(condition);
+            // When the path covers all remaining candidates we will not use
+            // the universe or any of the cached prefixes again.
+            if &path_docids == universe.as_ref() {
+                bucket |= path_docids;
+                return Ok(ControlFlow::Break(()));
             }
             bucket |= &path_docids;
             // Reduce the size of the universe so that we can more optimistically discard candidate paths
-            universe -= &path_docids;
+            *universe.to_mut() -= &path_docids;
             for (_, docids) in subpaths_docids.iter_mut() {
                 *docids -= &path_docids;
             }

@@ -278,7 +278,14 @@ pub fn bucket_sort<'ctx, Q: RankingRuleQueryTrait>(
             current_score < ranking_score_threshold
         });
 
-        ranking_rule_universes[cur_ranking_rule_index] -= &next_bucket.candidates;
+        // A bucket is a subset of its parent. When all remaining candidates tie,
+        // there is nothing to subtract or to revisit at this level.
+        let remaining = &mut ranking_rule_universes[cur_ranking_rule_index];
+        if next_bucket.candidates.len() == remaining.len() {
+            remaining.clear();
+        } else {
+            *remaining -= &next_bucket.candidates;
+        }
 
         if cur_ranking_rule_index == ranking_rules_len - 1
             || (scoring_strategy == ScoringStrategy::Skip && next_bucket.candidates.len() <= 1)
@@ -305,7 +312,7 @@ pub fn bucket_sort<'ctx, Q: RankingRuleQueryTrait>(
         }
 
         cur_ranking_rule_index += 1;
-        ranking_rule_universes[cur_ranking_rule_index].clone_from(&next_bucket.candidates);
+        ranking_rule_universes[cur_ranking_rule_index] = next_bucket.candidates;
         logger.start_iteration_ranking_rule(
             cur_ranking_rule_index,
             ranking_rules[cur_ranking_rule_index].as_ref(),
@@ -315,7 +322,7 @@ pub fn bucket_sort<'ctx, Q: RankingRuleQueryTrait>(
         ranking_rules[cur_ranking_rule_index].start_iteration(
             ctx,
             logger,
-            &next_bucket.candidates,
+            &ranking_rule_universes[cur_ranking_rule_index],
             &next_bucket.query,
             &deadline,
         )?;
@@ -359,14 +366,14 @@ fn maybe_add_to_results<'ctx, Q: RankingRuleQueryTrait>(
             apply_distinct_rule(ctx, distinct_fid, &candidates)?;
         for universe in ranking_rule_universes.iter_mut() {
             *universe -= &excluded;
-            *all_candidates -= &excluded;
         }
+        *all_candidates -= &excluded;
+        *all_candidates |= &remaining;
         remaining
     } else {
-        candidates.clone()
+        // Without distinct, all_candidates still contains the original universe.
+        candidates
     };
-
-    *all_candidates |= &candidates;
 
     // if the candidates are empty, there is nothing to do;
     if candidates.is_empty() {

@@ -35,6 +35,8 @@ use crate::progress::Progress;
 use crate::prompt::PromptData;
 use crate::proximity::ProximityPrecision;
 use crate::search::derivation_cache::TermDerivationCache;
+use crate::search::facet::numeric_columns::NumericColumns;
+use crate::search::facet::range_cache::RangeCache;
 use crate::sharding::{DbShardDocids, Shards};
 use crate::update::new::StdResult;
 use crate::update::settings::normalize;
@@ -223,6 +225,10 @@ pub struct Index {
 
     /// The derivations of query words, shared by the searches of this index.
     pub(crate) term_derivation_cache: Arc<TermDerivationCache>,
+
+    /// Bounded read-side caches shared by clones of this index.
+    pub(crate) range_cache: Arc<RangeCache>,
+    pub(crate) numeric_columns: Arc<NumericColumns>,
 
     /// The prepared dictionaries the documents are decompressed with.
     pub(crate) document_dictionaries: Arc<DecoderDictionaries>,
@@ -508,6 +514,8 @@ impl Index {
             cellulite,
             documents,
             term_derivation_cache: Arc::default(),
+            range_cache: Arc::default(),
+            numeric_columns: Arc::default(),
             document_dictionaries: Arc::default(),
         };
 
@@ -734,6 +742,8 @@ impl Index {
             cellulite,
             documents,
             term_derivation_cache: _,
+            range_cache: _,
+            numeric_columns: _,
             document_dictionaries: _,
         } = self;
 
@@ -2597,6 +2607,8 @@ impl Index {
             cellulite,
             documents,
             term_derivation_cache: _,
+            range_cache: _,
+            numeric_columns: _,
             document_dictionaries: _,
         } = self;
 

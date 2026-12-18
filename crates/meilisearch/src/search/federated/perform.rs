@@ -58,6 +58,20 @@ use crate::search::{
     NetworkableQuery as _, ShowFederationInfo, VisitFacetValues, DEFAULT_SEARCH_LIMIT,
 };
 
+/// Where to run the local, synchronous part of a search.
+pub enum LocalExecution {
+    /// The caller already runs on a blocking worker dedicated to this batch.
+    Inline,
+    /// Offload this query and hold its optional helper reservation until it ends.
+    Spawn(Option<QueryReservation>),
+}
+
+impl From<Option<QueryReservation>> for LocalExecution {
+    fn from(reservation: Option<QueryReservation>) -> Self {
+        Self::Spawn(reservation)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn perform_federated_search(
     index_scheduler: Data<IndexScheduler>,
@@ -74,7 +88,7 @@ pub async fn perform_federated_search(
     personalization_service: &PersonalizationService,
     progress: &Progress,
     auth_filter: &AuthFilter,
-    reservation: Option<QueryReservation>,
+    execution: impl Into<LocalExecution>,
 ) -> Result<(FederatedSearchResult, Deadline), (ResponseError, Option<usize>)> {
     progress.update_progress(PerformRetrievalStep::Prepare);
     if is_proxy {
@@ -100,19 +114,21 @@ pub async fn perform_federated_search(
 
     let retrieve_vectors = queries.iter().any(|q| q.query.retrieve_vectors);
 
-    // Preconstruct metadata keeping the original queries order for later metadata building
-    let precomputed_query_metadata: Vec<_> = {
-        queries
-            .iter()
-            .map(|q| {
-                (
-                    q.query.q.clone(),
-                    q.query.index_uid.to_string(),
-                    q.query.federation_options.as_ref().and_then(|o| o.remote.clone()),
-                )
-            })
-            .collect()
-    };
+    // Personalization uses the original query text even when the response
+    // omits metadata. Other requests can avoid copying it before partitioning.
+    let precomputed_query_metadata =
+        (include_metadata || federation.personalize.is_some()).then(|| {
+            queries
+                .iter()
+                .map(|q| {
+                    (
+                        q.query.q.clone(),
+                        q.query.index_uid.to_string(),
+                        q.query.federation_options.as_ref().and_then(|o| o.remote.clone()),
+                    )
+                })
+                .collect()
+        });
 
     // this implementation partition the queries by index to guarantee an important property:
     // - all the queries to a particular index use the same read transaction.
@@ -158,12 +174,9 @@ pub async fn perform_federated_search(
         show_federation_info,
     );
 
-    let (search_by_index, params, deadline) = tokio::task::spawn_blocking({
+    let local_search = {
         let progress = progress.clone();
         move || -> Result<_, (ResponseError, Option<usize>)> {
-            // The search keeps its place in the budget of the search threads until it ends,
-            // even when the request is dropped while it runs.
-            let _reservation = reservation;
             progress.update_progress(PerformRetrievalStep::ExecuteLocal);
             let deadline = search_by_index.execute(
                 partitioned_queries.local_queries_by_index,
@@ -179,9 +192,17 @@ pub async fn perform_federated_search(
 
             Ok((search_by_index, params, deadline))
         }
-    })
-    .await
-    .without_index()??;
+    };
+    let (search_by_index, params, deadline) = match execution.into() {
+        LocalExecution::Inline => local_search()?,
+        LocalExecution::Spawn(reservation) => tokio::task::spawn_blocking(move || {
+            // A cancelled request does not stop work already running.
+            let _reservation = reservation;
+            local_search()
+        })
+        .await
+        .without_index()??,
+    };
 
     let SearchByIndexParams { index_scheduler, .. } = params;
 
@@ -209,21 +230,23 @@ pub async fn perform_federated_search(
     // 3. merge hits and metadata across indexes and hosts
     progress.update_progress(PerformRetrievalStep::Merge);
     // 3.1. Build metadata in the same order as the original queries
-    let query_metadata = {
-        // If a remote is present, set the local remote name
-        let local_remote_name = network_partitioner
-            .local()
-            .map(|local| local.to_string())
-            .filter(|_| partitioned_queries.has_remote);
+    let query_metadata = precomputed_query_metadata
+        .map(|queries| {
+            // If a remote is present, set the local remote name
+            let local_remote_name = network_partitioner
+                .local()
+                .map(|local| local.to_string())
+                .filter(|_| partitioned_queries.has_remote);
 
-        build_query_metadata(
-            precomputed_query_metadata,
-            local_remote_name,
-            &remote_results,
-            &results_by_index,
-            query_outcomes,
-        )
-    };
+            build_query_metadata(
+                queries,
+                local_remote_name,
+                &remote_results,
+                &results_by_index,
+                query_outcomes,
+            )
+        })
+        .unwrap_or_default();
 
     // 3.2. merge federation metadata
     let (mut hit_number, degraded, used_negative_operator, facets, max_remote_duration) =
@@ -247,6 +270,13 @@ pub async fn perform_federated_search(
     // merge pins into the requested page in linear time.
     let mut pins = Vec::new();
     for result_by_index in &mut results_by_index {
+        if !result_by_index
+            .hits
+            .iter()
+            .any(|hit| matches!(hit.score.first(), Some(ScoreDetails::Pin { .. })))
+        {
+            continue;
+        }
         let prev_hits = std::mem::take(&mut result_by_index.hits);
         for hit in prev_hits {
             if let Some(ScoreDetails::Pin { position, precedence, rule_uid: _ }) = hit.score.first()
@@ -1572,7 +1602,12 @@ impl SearchByIndex {
         };
         let rtxn = index.read_txn().without_index()?;
         let primary_key = index.primary_key(&rtxn).without_index()?.map(|pk| pk.to_string());
-        let criteria = index.criteria(&rtxn).without_index()?;
+        // The extra copy of the criteria here is only for comparing queries
+        // in merge_index. The engine applies its ranking rules independently.
+        let criteria = (self.index_count > 1 || queries.len() > 1)
+            .then(|| index.criteria(&rtxn))
+            .transpose()
+            .without_index()?;
         let dictionary = index.dictionary(&rtxn).without_index()?;
         let dictionary: Option<Vec<_>> =
             dictionary.as_ref().map(|x| x.iter().map(String::as_str).collect());
@@ -1599,15 +1634,21 @@ impl SearchByIndex {
         let mut used_negative_operator = false;
         let mut candidates = RoaringBitmap::new();
 
-        let metadata_builder = MetadataBuilder::from_index(&index, &rtxn).without_index()?;
-
-        match self.facet_order.contribution(
-            &facet_patterns_by_index,
-            &index,
-            &rtxn,
-            &fidmap,
-            &metadata_builder,
-        ) {
+        // The extra field metadata is needed for merging facets across
+        // indexes or adjusting counts for federation-level distinct.
+        let facet_metadata = if matches!(self.facet_order, FacetOrder::ByFacet(_))
+            || self.federation.distinct.is_some()
+        {
+            facet_patterns_by_index
+                .as_ref()
+                .map(|_| MetadataBuilder::from_index(&index, &rtxn))
+                .transpose()
+                .without_index()?
+        } else {
+            None
+        };
+        let facet_fields = facet_patterns_by_index.as_ref().zip(facet_metadata.as_ref());
+        match self.facet_order.contribution(facet_fields, &index, &rtxn, &fidmap) {
             Ok(contribution) => *facet_order = contribution,
             Err(mut error) => {
                 if self.show_federation_info == ShowFederationInfo::Always {
@@ -1628,7 +1669,7 @@ impl SearchByIndex {
         let mut extra_attributes_to_retrieve = BTreeSet::new();
         if let Some(distinct) = self.federation.distinct.as_ref().cloned() {
             extra_attributes_to_retrieve.insert(distinct);
-            if let Some(facet_patterns) = facet_patterns_by_index.as_ref() {
+            if let Some((facet_patterns, metadata_builder)) = facet_fields {
                 for (_fid, fname) in fidmap.iter() {
                     if facet_patterns.match_str(fname) != PatternMatch::Match {
                         continue;
@@ -1680,15 +1721,15 @@ impl SearchByIndex {
                     None
                 };
 
-                let ranking_rules = ranking_rules::RankingRules::new(
-                    criteria.clone(),
-                    sort,
-                    query.matching_strategy.into(),
-                    canonicalization_kind,
-                );
-
-                // checked against the other queries in `merge_index`
-                recorded_ranking_rules.push((ranking_rules, query_index));
+                if let Some(criteria) = &criteria {
+                    let ranking_rules = ranking_rules::RankingRules::new(
+                        criteria.clone(),
+                        sort,
+                        query.matching_strategy.into(),
+                        canonicalization_kind,
+                    );
+                    recorded_ranking_rules.push((ranking_rules, query_index));
+                }
 
                 match search_kind {
                     SearchKind::KeywordOnly => {}
@@ -1816,19 +1857,22 @@ impl SearchByIndex {
                     query_outcomes.insert(query_index, inline_rule_condition_outcomes);
                 }
 
-                candidates |= query_candidates;
+                if candidates.is_empty() {
+                    candidates = query_candidates;
+                } else {
+                    candidates |= query_candidates;
+                }
                 degraded |= query_degraded;
                 used_negative_operator |= query_used_negative_operator;
 
-                let tokenizer = HitMaker::tokenizer(
-                    dictionary.as_deref(),
-                    separators.as_deref(),
-                    stop_words.as_ref(),
-                );
-
-                let formatter_builder = HitMaker::formatter_builder(matching_words, tokenizer);
-
-                let hit_maker = HitMaker::new(&index, &rtxn, &fidmap, format, formatter_builder)
+                let hit_maker =
+                    HitMaker::new(&index, &rtxn, &fidmap, format, matching_words, || {
+                        HitMaker::tokenizer(
+                            dictionary.as_deref(),
+                            separators.as_deref(),
+                            stop_words.as_ref(),
+                        )
+                    })
                     .map_err(|e| {
                         MeilisearchHttpError::from_milli(e, Some(index_uid.to_string()))
                     })?;
@@ -1849,6 +1893,13 @@ impl SearchByIndex {
         let mut local_pinned_hits = Vec::new();
         let step = progress.update_progress_scoped(RetrieveIndexDataStep::PinHits);
         for result_by_query in &mut results_by_query {
+            if !result_by_query
+                .document_scores
+                .iter()
+                .any(|score| matches!(score.first(), Some(ScoreDetails::Pin { .. })))
+            {
+                continue;
+            }
             let prev_documents_ids = std::mem::take(&mut result_by_query.documents_ids);
             let prev_scores = std::mem::take(&mut result_by_query.document_scores);
 
@@ -1898,13 +1949,19 @@ impl SearchByIndex {
         // If it wasn't seen, it is accepted and we update the list of seen values accordingly.
         let mut distinct_values = HashSet::new();
 
+        // Local results carry the score and index separately through the
+        // merge. Only materialize the JSON metadata if it can be consumed.
+        let needs_federation = self.show_federation_info == ShowFederationInfo::Always
+            || params.has_remote
+            || params.is_proxy
+            || params.features.runtime_features().foreign_keys
+            || self.federation.personalize.is_some();
         let organic_hits = merge_index_local_results(results_by_query)
             // skip documents we've already seen & mark that we saw the current document
             // 2.3 make hits
             .filter_map(
                 |SearchResultByQueryIterItem { docid, hit_maker, score, weight, query_index }| {
-                    let already_seen = !documents_seen.insert(docid);
-                    if already_seen {
+                    if !documents_seen.insert(docid) {
                         return None;
                     }
 
@@ -1933,16 +1990,21 @@ impl SearchByIndex {
                             distinct_values.extend(facet_values);
                         }
 
-                        let _federation = build_federation_hit(
-                            params,
-                            index_uid,
-                            query_index,
-                            &score,
-                            weight,
-                            &mut hit.extra_document,
-                        );
-
-                        hit.document.insert(FEDERATION_HIT.to_string(), _federation);
+                        if needs_federation {
+                            let federation = build_federation_hit(
+                                params,
+                                index_uid,
+                                query_index,
+                                &score,
+                                weight,
+                                &mut hit.extra_document,
+                            );
+                            hit.document.insert(FEDERATION_HIT.to_string(), federation);
+                        } else {
+                            // A stored field using this reserved name was previously
+                            // overwritten with metadata and then removed.
+                            hit.document.remove(FEDERATION_HIT);
+                        }
                         Ok(Some(SearchHitByIndex { hit, score, weight, query_index }))
                     })();
                     hit.with_index(query_index).transpose()
@@ -2119,9 +2181,12 @@ impl FacetOrder {
         fidmap: &FieldsIdsMap,
         metadata_builder: &MetadataBuilder,
     ) -> Result<(), ResponseError> {
-        if let Some(contribution) =
-            self.contribution(facets_by_index, index, rtxn, fidmap, metadata_builder)?
-        {
+        if let Some(contribution) = self.contribution(
+            facets_by_index.as_ref().map(|p| (p, metadata_builder)),
+            index,
+            rtxn,
+            fidmap,
+        )? {
             self.merge(current_index, contribution)?;
         }
         Ok(())
@@ -2130,15 +2195,14 @@ impl FacetOrder {
     /// Reads what the index adds to the facet order, without comparing it with other indexes.
     fn contribution(
         &self,
-        facets_by_index: &Option<AttributePatterns>,
+        facet_fields: Option<(&AttributePatterns, &MetadataBuilder)>,
         index: &milli::Index,
         rtxn: &milli::zerodb_typed::RoTxn<'_>,
         fidmap: &FieldsIdsMap,
-        metadata_builder: &MetadataBuilder,
     ) -> Result<Option<FacetOrderContribution>, ResponseError> {
         match self {
             FacetOrder::ByFacet(_) => {
-                let Some(facet_patterns_by_index) = facets_by_index else {
+                let Some((facet_patterns_by_index, metadata_builder)) = facet_fields else {
                     return Ok(None);
                 };
                 let index_facet_order = index.sort_facet_values_by(rtxn)?;
