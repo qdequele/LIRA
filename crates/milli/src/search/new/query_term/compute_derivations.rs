@@ -10,6 +10,7 @@ use zerodb_typed::types::DecodeIgnore;
 
 use super::{OneTypoTerm, Phrase, QueryTerm, ZeroTypoTerm};
 use crate::codec::SynonymsKeyCodec;
+use crate::proximity::ProximityPrecision;
 use crate::search::derivation_cache::{DerivationKind, DerivedAs, TermDerivationCache};
 use crate::search::fst_utils::{Complement, Intersection, StartsWith, Union};
 use crate::search::new::interner::{DedupInterner, Interned};
@@ -276,6 +277,8 @@ pub fn partially_initialized_term_from_word(
         .get(ctx.txn, &[word])?
         .map_or(Vec::<Vec<_>>::new(), |synonyms| synonyms.synonyms(tokenizer))
         .into_iter()
+        // An optional expansion must not turn a literal query into an unsupported phrase.
+        .filter(|words| words.len() == 1 || ctx.proximity_precision != ProximityPrecision::None)
         .take(limits::MAX_SYNONYM_PHRASE_COUNT)
         .filter_map(|words| {
             if synonym_word_count + words.len() > limits::MAX_SYNONYM_WORD_COUNT {
@@ -371,9 +374,7 @@ fn find_one_typo_stem_variants(
 fn find_split_words(ctx: &mut SearchContext<'_>, word: &str) -> Result<Option<Interned<Phrase>>> {
     // The split words are found and matched with the word pairs, which the index
     // does not store without proximity precision.
-    if ctx.index.proximity_precision(ctx.txn)?.unwrap_or_default()
-        == crate::proximity::ProximityPrecision::None
-    {
+    if ctx.proximity_precision == ProximityPrecision::None {
         return Ok(None);
     }
     if let Some((l, r)) = split_best_frequency(ctx, word)? {

@@ -14,7 +14,6 @@ use super::{QueryGraph, SearchContext, Word};
 use crate::proximity::ProximityPrecision;
 use crate::search::new::query_term::LocatedQueryTermSubset;
 use crate::Result;
-use crate::UserError;
 
 #[derive(Default)]
 pub struct PhraseDocIdsCache {
@@ -233,13 +232,11 @@ pub fn compute_phrase_docids(
         return Ok(RoaringBitmap::new());
     };
 
-    let proximity_precision = ctx.index.proximity_precision(ctx.txn)?.unwrap_or_default();
+    let proximity_precision = ctx.proximity_precision;
     if proximity_precision == ProximityPrecision::None {
-        // A phrase of one word, without its stop words, is the word itself.
-        if words.iter().flatten().count() <= 1 {
-            return Ok(candidates);
-        }
-        return Err(UserError::PhraseWithoutProximity.into());
+        // Parsing and expansion leave at most one non-stop word.
+        debug_assert_eq!(words.iter().flatten().count(), 1);
+        return Ok(candidates);
     }
 
     // With the `ByPosition` precision the proximities are computed from the documents:
