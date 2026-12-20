@@ -1726,3 +1726,47 @@ The Movies input had 31,968 rows and 31,944 unique IDs. Title edits reached the 
 ### Limits
 
 The comparison includes the search changes and the dictionary work in sections 25 and 26. The batch traces help distinguish ID assignment from the end-to-end effects. A batch that changes the vocabulary still needs to update the word dictionary. Large prefix updates still use temporary files. The prefix lists are bounded per merge bucket and again after the merge. A settings change always uses the existing prefix updater.
+
+## 30. Expire waiting searches and validate phrases before matching
+
+### What
+
+A search waiting for a slot now has a timer for the remaining queue deadline. Expiration drops the waiter and preserves the running search's permit. The existing check after handoff still rejects late permits.
+
+With `proximityPrecision: none`, quoted phrases with at least two non-stop words return `invalid_search_q` even if one of the words is absent. Synonym expansion skips replacements that need multiple words, including those defined for multi-word keys. Literal matches and single-word replacements remain available.
+
+### Why
+
+Checking elapsed time only after admission left expired requests in the queue while all slots were busy. Checking phrases after reading postings made errors depend on the vocabulary. Expanding a single word into an unsupported phrase could also reject an unquoted search.
+
+### Result
+
+On 2026-12-20, local Linux tests with Rust 1.100.1 and default features disabled passed for the queue and phrase handling. A waiter with a 20 ms deadline expired while the only slot remained occupied. The queue reported zero waiters and one running search, then zero running searches after release. The engine rejected positive and negative phrases containing an absent word and preserved the results of a query with both supported and unsupported synonyms.
+
+A separate HTTP check on a temporary three-document index searched for `pie` with `winter` and `red apple` as synonyms. The search returned the literal and `winter` with proximity disabled. Changing the setting back to `byWord` restored the third hit and the explicit phrase search.
+
+Across these changes and the dictionary fixes in entry 31, the full `milli` library suite passed 379 tests with 3 ignored. The `meilisearch` queue tests passed all 13 cases and 14 selected integration tests passed. Both runs used `cargo test --locked --no-default-features`.
+
+### Limits
+
+The timer controls admission to search. It does not interrupt an executing query. Multi-word synonyms require a proximity mode that can evaluate them. Search latency under load was not measured.
+
+## 31. Bound dictionary sampling and count live documents
+
+### What
+
+With `--experimental-documents-compression`, existing documents and all extraction workers share a sample buffer limited to 32 MiB and 10,000 complete documents. The indexer counts insertions and deletions when deciding whether the index will reach 1,000 documents. Once the buffer is full it can stop counting when even the maximum possible number of deletions would leave at least 1,000 documents.
+
+### Why
+
+The payload workers previously checked only a document count and their buffers could exceed the byte limit when combined. Counting every change as a new document could start dictionary training during a replacement or deletion.
+
+### Result
+
+On 2026-12-20, local Linux tests with Rust 1.100.1 and default features disabled confirmed that replacing 600 documents left the index uncompressed. A mixed batch of replacements and insertions took it to 999, a deletion to 998, and two insertions to 1,000. Only the last batch started compression. Tests also checked a sample larger than the entire budget, a sample crossing the remaining byte limit and the 10,000-document cap.
+
+A separate run of the review case with 1,000 documents containing 36 KiB of text each measured 33,521,083 bytes at the call to the dictionary trainer. The original implementation supplied 36,876,890 bytes. The cap is 33,554,432 bytes.
+
+### Limits
+
+The byte limit covers training input. Worker scratch space, the dictionary and zstd allocations use additional memory. An existing dictionary remains active when deletions take the count below 1,000. Indexing throughput was not measured.
