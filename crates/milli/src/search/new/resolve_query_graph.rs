@@ -239,11 +239,13 @@ pub fn compute_phrase_docids(
         return Ok(candidates);
     }
 
-    // With the `ByPosition` precision the proximities are computed from the documents:
-    // only the documents that have all the words of the phrase are worth reading.
-    let pair_universe =
-        (proximity_precision == ProximityPrecision::ByPosition).then(|| candidates.clone());
-    let pair_universe = pair_universe.as_ref();
+    if candidates.is_empty() || words.iter().flatten().nth(1).is_none() {
+        return Ok(candidates);
+    }
+    // Read each candidate's positions once for the whole phrase.
+    if proximity_precision == ProximityPrecision::ByPosition {
+        return super::phrase_matching::from_positions(ctx, &words, &candidates);
+    }
 
     let winsize = words.len().min(3);
 
@@ -262,7 +264,7 @@ pub fn compute_phrase_docids(
                 .filter_map(|(index, word)| word.as_ref().map(|word| (index, word)))
             {
                 if dist == 0 {
-                    match ctx.get_db_word_pair_proximity_docids(pair_universe, s1, s2, 1)? {
+                    match ctx.get_db_word_pair_proximity_docids(None, s1, s2, 1)? {
                         Some(m) => bitmaps.push(m),
                         // If there are no documents for this pair, there will be no
                         // results for the phrase query.
@@ -271,12 +273,9 @@ pub fn compute_phrase_docids(
                 } else {
                     let mut bitmap = RoaringBitmap::new();
                     for dist in 0..=dist {
-                        if let Some(m) = ctx.get_db_word_pair_proximity_docids(
-                            pair_universe,
-                            s1,
-                            s2,
-                            dist as u8 + 1,
-                        )? {
+                        if let Some(m) =
+                            ctx.get_db_word_pair_proximity_docids(None, s1, s2, dist as u8 + 1)?
+                        {
                             bitmap |= m;
                         }
                     }
@@ -301,6 +300,14 @@ pub fn compute_phrase_docids(
                 break;
             }
         }
+    }
+    // A single adjacent pair proves a match unless it could be in an excluded field.
+    // Longer phrases can have all their pairs at unrelated positions.
+    if proximity_precision == ProximityPrecision::ByWord
+        && !candidates.is_empty()
+        && (words.len() > 2 || ctx.restricted_fids.is_some())
+    {
+        return super::phrase_matching::from_documents(ctx, &words, &candidates);
     }
     Ok(candidates)
 }

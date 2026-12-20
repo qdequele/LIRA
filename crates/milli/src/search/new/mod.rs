@@ -7,6 +7,7 @@ mod interner;
 mod limits;
 mod logger;
 pub mod matches;
+mod phrase_matching;
 mod positional_proximity;
 mod query_graph;
 mod query_term;

@@ -188,15 +188,14 @@ fn test_words_tms_last_phrase() {
     s.scoring_strategy(crate::score_details::ScoringStrategy::Detailed);
     let SearchResult { documents_ids, document_scores, .. } = s.execute().unwrap();
 
-    // "The quick brown fox" is a phrase, not deleted by this term matching strategy
-    insta::assert_snapshot!(format!("{documents_ids:?}"), @"[9, 17, 21, 8, 6, 7, 5, 4, 11, 12]");
+    // The phrase is required. Document 21 contains all its pairs across separate sentences.
+    insta::assert_snapshot!(format!("{documents_ids:?}"), @"[9, 17, 8, 6, 7, 5, 4, 11, 12]");
     insta::assert_snapshot!(format!("{document_scores:#?}"));
     let texts = collect_field_values(&index, &txn, "text", &documents_ids);
     insta::assert_debug_snapshot!(texts, @r###"
     [
         "\"the quick brown fox jumps over the lazy dog\"",
         "\"the quick brown fox jumps over the really lazy dog\"",
-        "\"the quick brown. quick brown fox. brown fox jumps. fox jumps over. over the lazy. the lazy dog.\"",
         "\"the quick brown fox jumps over the lazy\"",
         "\"the quick brown fox jumps over\"",
         "\"the quick brown fox jumps over the\"",
@@ -215,14 +214,13 @@ fn test_words_tms_last_phrase() {
 
     // "lazy" is a phrase, not deleted by this term matching strategy
     // but words before it can be deleted
-    insta::assert_snapshot!(format!("{documents_ids:?}"), @"[9, 17, 21, 8, 11, 12]");
+    insta::assert_snapshot!(format!("{documents_ids:?}"), @"[9, 17, 8, 11, 12]");
     insta::assert_snapshot!(format!("{document_scores:#?}"));
     let texts = collect_field_values(&index, &txn, "text", &documents_ids);
     insta::assert_debug_snapshot!(texts, @r###"
     [
         "\"the quick brown fox jumps over the lazy dog\"",
         "\"the quick brown fox jumps over the really lazy dog\"",
-        "\"the quick brown. quick brown fox. brown fox jumps. fox jumps over. over the lazy. the lazy dog.\"",
         "\"the quick brown fox jumps over the lazy\"",
         "\"the quick brown fox talks to the lazy and slow dog\"",
         "\"the quick brown fox talks to the lazy dog\"",

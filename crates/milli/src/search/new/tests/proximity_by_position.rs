@@ -186,3 +186,44 @@ fn document_changes_keep_the_results() {
     }
     assert_same_results(&by_word, &by_position);
 }
+
+#[test]
+fn phrase_pairs_must_share_one_occurrence() {
+    use meili_snap::snapshot;
+
+    for precision in [ProximityPrecision::ByWord, ProximityPrecision::ByPosition] {
+        let index = create_empty_index(precision);
+        index.update_settings(|s| s.set_stop_words(["the".to_owned()].into())).unwrap();
+        index
+            .add_documents(documents!([
+                { "id": 0, "title": "red red blue red orange", "ignored": "red red orange" },
+                { "id": 1, "title": "red red orange" },
+                { "id": 2, "title": "red blue red orange blue orange" },
+                { "id": 3, "title": "red blue red blue orange" },
+                { "id": 4, "title": "red blue red orange", "text": "blue orange" },
+                { "id": 5, "title": "red the blue orange" },
+                { "id": 6, "title": "red orange blue", "text": "red blue orange" }
+            ]))
+            .unwrap();
+        let txn = index.read_txn().unwrap();
+        let fields = index.fields_ids_map(&txn).unwrap();
+        let hits = |query: &str, title_only: bool| {
+            let title = ["title".to_owned()];
+            let mut search = index.search(&txn, &fields);
+            search.query(query);
+            if title_only {
+                search.searchable_attributes(&title);
+            }
+            let mut ids = search.execute().unwrap().documents_ids;
+            ids.sort_unstable();
+            format!("{ids:?}")
+        };
+        snapshot!(hits(r#""red red red""#, false), @"[]");
+        snapshot!(hits(r#""red red orange""#, false), @"[1]");
+        snapshot!(hits(r#"red -"red red orange""#, false), @"[0, 2, 3, 4, 5, 6]");
+        snapshot!(hits(r#""red blue orange""#, false), @"[3, 6]");
+        snapshot!(hits(r#""red blue orange""#, true), @"[3]");
+        snapshot!(hits(r#""red blue""#, true), @"[0, 2, 3, 4]");
+        snapshot!(hits(r#""red the blue orange""#, false), @"[2, 3, 5, 6]");
+    }
+}

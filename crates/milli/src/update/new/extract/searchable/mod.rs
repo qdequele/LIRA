@@ -13,7 +13,7 @@ pub use extract_words_and_proximity::WordsAndProximityExtractor;
 pub use tokenize_document::tokenizer_builder;
 
 use crate::attribute_patterns::{match_field_legacy, PatternMatch};
-use crate::update::new::extract::searchable::tokenize_document::DocumentTokenizer;
+pub(crate) use tokenize_document::DocumentTokenizer;
 
 #[derive(Clone, Copy)]
 enum OneOrTwoTokenizers<'a> {
