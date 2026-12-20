@@ -5,6 +5,7 @@ use charabia::{SeparatorKind, TokenKind, Tokenizer};
 
 use super::compute_derivations::partially_initialized_term_from_word;
 use super::{LocatedQueryTerm, ZeroTypoTerm};
+use crate::proximity::ProximityPrecision;
 use crate::search::new::query_graph::QueryGraph;
 use crate::search::new::query_term::{Lazy, Phrase, QueryTerm};
 use crate::search::new::Word;
@@ -125,7 +126,7 @@ pub fn located_query_terms_from_tokens(
                     // If we have a hard separator inside a phrase, we immediately start a new phrase
                     let phrase = if separator_kind == SeparatorKind::Hard {
                         if let Some(phrase) = phrase {
-                            if let Some(located_query_term) = phrase.build(ctx) {
+                            if let Some(located_query_term) = phrase.build(ctx)? {
                                 // as we are evaluating a negative operator we put the phrase
                                 // in the negative one *but* we don't reset the negative operator
                                 // as we are immediately starting a new negative phrase.
@@ -153,7 +154,7 @@ pub fn located_query_terms_from_tokens(
                     if let Some(phrase) = phrase {
                         // Per the check above, quote_count > 0
                         quote_count -= 1;
-                        if let Some(located_query_term) = phrase.build(ctx) {
+                        if let Some(located_query_term) = phrase.build(ctx)? {
                             // we were evaluating a negative operator so we
                             // put the phrase in the negative phrases
                             if negative_phrase {
@@ -186,7 +187,7 @@ pub fn located_query_terms_from_tokens(
 
     // If a quote is never closed, we consider all of the end of the query as a phrase.
     if let Some(phrase) = phrase.take() {
-        if let Some(located_query_term) = phrase.build(ctx) {
+        if let Some(located_query_term) = phrase.build(ctx)? {
             // put the phrase in the negative set if we are evaluating a negative operator.
             if negative_phrase {
                 negative_phrases.push(located_query_term);
@@ -277,6 +278,9 @@ pub fn make_ngram(
     // Now add the synonyms
     if let Some(synonyms) = ctx.index.synonyms.get(ctx.txn, &words)? {
         for synonym in synonyms.synonyms(tokenizer) {
+            if synonym.len() > 1 && ctx.proximity_precision == ProximityPrecision::None {
+                continue;
+            }
             let words =
                 synonym.into_iter().map(|w| Some(ctx.word_interner.insert(w.to_owned()))).collect();
             let interned = ctx.phrase_interner.insert(Phrase { words });
@@ -334,11 +338,17 @@ impl PhraseBuilder {
         }
     }
 
-    fn build(self, ctx: &mut SearchContext<'_>) -> Option<LocatedQueryTerm> {
+    fn build(self, ctx: &mut SearchContext<'_>) -> Result<Option<LocatedQueryTerm>> {
         if self.is_empty() {
-            return None;
+            return Ok(None);
         }
-        Some(LocatedQueryTerm {
+        // Validate explicit phrases before looking up words or dropping optional terms.
+        if ctx.proximity_precision == ProximityPrecision::None
+            && self.words.iter().flatten().nth(1).is_some()
+        {
+            return Err(crate::UserError::PhraseWithoutProximity.into());
+        }
+        Ok(Some(LocatedQueryTerm {
             value: ctx.term_interner.push({
                 let phrase = ctx.phrase_interner.insert(Phrase { words: self.words });
                 let phrase_desc = phrase.description(ctx);
@@ -360,7 +370,7 @@ impl PhraseBuilder {
                 }
             }),
             positions: self.start..=self.end,
-        })
+        }))
     }
 }
 

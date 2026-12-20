@@ -1,6 +1,8 @@
 pub use document::DocumentIdentifiers;
 pub use document_change::{DocumentChange, Insertion, Update};
-pub(crate) use extract::{extract_document_facets, truncate_str};
+pub(crate) use extract::{
+    extract_document_facets, match_searchable_field, truncate_str, DocumentTokenizer,
+};
 pub use extract::{tokenizer_builder, EmbedderFailureModes};
 pub use indexer::ChannelCongestion;
 pub use merger::{

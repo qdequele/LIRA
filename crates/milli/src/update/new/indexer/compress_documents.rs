@@ -3,9 +3,8 @@
 //!
 //! See [`crate::documents_compression`] for the format.
 
-use std::cell::RefCell;
 use std::io::{BufReader, BufWriter, Read as _, Seek as _, Write as _};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Mutex;
 
 use bumpalo::Bump;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
@@ -29,21 +28,35 @@ const CONVERSION_CHUNK: usize = 10_000;
 /// The maximum number of bytes a dictionary is trained on.
 const MAX_SAMPLE_BYTES: usize = 32 * 1024 * 1024;
 
-/// Documents sampled to train a dictionary: the bytes of each sample one after the other.
+/// Existing and incoming documents share one budget. Keep complete obkvs only.
 #[derive(Default)]
 pub(super) struct Samples {
-    pub bytes: Vec<u8>,
-    pub sizes: Vec<usize>,
+    bytes: Vec<u8>,
+    sizes: Vec<usize>,
+    full: bool,
+    live_documents: usize,
+    // Once this many more distinct insertions have arrived, even deleting
+    // every remaining old document cannot prevent training.
+    needed_insertions: usize,
 }
 
 impl Samples {
-    fn is_full(&self) -> bool {
-        self.sizes.len() >= SAMPLE_DOCUMENTS || self.bytes.len() >= MAX_SAMPLE_BYTES
+    fn done(&self) -> bool {
+        self.full && self.needed_insertions == 0
     }
 
     fn push(&mut self, sample: &[u8]) {
+        if self.full {
+            return;
+        }
+        if sample.len() > MAX_SAMPLE_BYTES - self.bytes.len() {
+            // Skip an oversized first document so smaller ones can still be sampled.
+            self.full = !self.sizes.is_empty();
+            return;
+        }
         self.bytes.extend_from_slice(sample);
         self.sizes.push(sample.len());
+        self.full = self.sizes.len() == SAMPLE_DOCUMENTS || self.bytes.len() == MAX_SAMPLE_BYTES;
     }
 }
 
@@ -65,7 +78,7 @@ pub(super) fn prepare_documents_compression(
     pool: &ThreadPoolNoAbort,
     enabled: bool,
     documents_in_batch: usize,
-    sample_payload: impl FnOnce(usize) -> Result<Samples>,
+    sample_payload: impl FnOnce(&mut Samples) -> Result<()>,
 ) -> Result<Option<DocumentCompressor>> {
     let dictionary = index.document_compression_dictionary(wtxn)?.map(<[u8]>::to_vec);
     match (enabled, dictionary) {
@@ -86,9 +99,14 @@ pub(super) fn prepare_documents_compression(
                 return Ok(None);
             }
 
-            let mut samples = Samples::default();
+            let survivors = documents_in_index.saturating_sub(documents_in_batch);
+            let mut samples = Samples {
+                live_documents: documents_in_index,
+                needed_insertions: MIN_DOCUMENTS_FOR_DICTIONARY.saturating_sub(survivors),
+                ..Samples::default()
+            };
             for docid in index.documents_ids(wtxn)? {
-                if samples.is_full() {
+                if samples.full {
                     break;
                 }
                 // Without a dictionary, the entries are the obkvs themselves.
@@ -96,10 +114,13 @@ pub(super) fn prepare_documents_compression(
                     samples.push(entry);
                 }
             }
-            if !samples.is_full() {
-                let payload = sample_payload(SAMPLE_DOCUMENTS - samples.sizes.len())?;
-                samples.bytes.extend_from_slice(&payload.bytes);
-                samples.sizes.extend_from_slice(&payload.sizes);
+            // The batch length is only an upper bound. Replacements do not
+            // grow the index and deletions can take it below the threshold.
+            if !samples.done() {
+                sample_payload(&mut samples)?;
+            }
+            if samples.live_documents < MIN_DOCUMENTS_FOR_DICTIONARY {
+                return Ok(None);
             }
 
             let Some(dictionary) = train_dictionary(&samples.bytes, &samples.sizes) else {
@@ -179,12 +200,12 @@ pub(super) fn sample_document_changes<'pl, DC>(
     document_changes: &DC,
     indexing_context: IndexingContext,
     extractor_allocs: &mut ThreadLocal<FullySend<Bump>>,
-    wanted: usize,
-) -> Result<Samples>
+    samples: &mut Samples,
+) -> Result<()>
 where
     DC: DocumentChanges<'pl>,
 {
-    let extractor = SampleExtractor { wanted, sampled: AtomicUsize::new(0) };
+    let extractor = SampleExtractor { samples: Mutex::new(samples) };
     let datastore = ThreadLocal::with_capacity(rayon::current_num_threads());
     extract(
         document_changes,
@@ -193,27 +214,18 @@ where
         extractor_allocs,
         &datastore,
         IndexingStep::ExtractingDocuments,
-    )?;
-
-    let mut samples = Samples::default();
-    for data in datastore {
-        let data = data.0.into_inner();
-        samples.bytes.extend_from_slice(&data.bytes);
-        samples.sizes.extend_from_slice(&data.sizes);
-    }
-    Ok(samples)
+    )
 }
 
-struct SampleExtractor {
-    wanted: usize,
-    sampled: AtomicUsize,
+struct SampleExtractor<'a> {
+    samples: Mutex<&'a mut Samples>,
 }
 
-impl<'extractor> Extractor<'extractor> for SampleExtractor {
-    type Data = FullySend<RefCell<Samples>>;
+impl<'extractor> Extractor<'extractor> for SampleExtractor<'_> {
+    type Data = ();
 
     fn init_data(&self, _extractor_alloc: &'extractor Bump) -> Result<Self::Data> {
-        Ok(FullySend(Default::default()))
+        Ok(())
     }
 
     fn process<'doc>(
@@ -221,24 +233,40 @@ impl<'extractor> Extractor<'extractor> for SampleExtractor {
         changes: impl Iterator<Item = Result<DocumentChange<'doc>>>,
         context: &'doc DocumentContext<'doc, 'extractor, '_, '_, Self::Data>,
     ) -> Result<()> {
-        let mut samples = context.data.0.borrow_mut_or_yield();
         let mut document_buffer = bumpalo::collections::Vec::new_in(&context.doc_alloc);
         let no_vectors: Option<&VectorDocumentFromVersions<'_>> = None;
         let embedder_actions = Default::default();
         for change in changes {
-            // Stop before reading the next document from the payload.
-            if self.sampled.load(Ordering::Relaxed) >= self.wanted {
-                break;
+            let change = change?;
+            {
+                let mut samples = self.samples.lock().unwrap();
+                if samples.done() {
+                    break;
+                }
+                match &change {
+                    DocumentChange::Deletion(_) => {
+                        samples.live_documents -= 1;
+                        continue;
+                    }
+                    DocumentChange::Insertion(_) => {
+                        samples.live_documents += 1;
+                        samples.needed_insertions = samples.needed_insertions.saturating_sub(1);
+                    }
+                    DocumentChange::Update(_) => (),
+                }
+                if samples.full {
+                    continue;
+                }
             }
             // Take the borrow inside the loop, as the documents extractor does.
             let mut fields_ids_map = context.new_fields_ids_map.borrow_mut_or_yield();
             // The obkv the documents extractor would store, without the vectors.
-            match change? {
-                DocumentChange::Deletion(_) => continue,
+            match change {
+                DocumentChange::Deletion(_) => unreachable!(),
                 DocumentChange::Update(update) => {
                     let merged =
                         update.merged(&context.rtxn, context.index, &context.db_fields_ids_map)?;
-                    let sample = write_to_obkv(
+                    write_to_obkv(
                         &merged,
                         no_vectors,
                         &embedder_actions,
@@ -246,11 +274,10 @@ impl<'extractor> Extractor<'extractor> for SampleExtractor {
                         &mut fields_ids_map,
                         &mut document_buffer,
                     )?;
-                    samples.push(sample.as_bytes());
                 }
                 DocumentChange::Insertion(insertion) => {
                     let inserted = insertion.inserted();
-                    let sample = write_to_obkv(
+                    write_to_obkv(
                         &inserted,
                         no_vectors,
                         &embedder_actions,
@@ -258,11 +285,38 @@ impl<'extractor> Extractor<'extractor> for SampleExtractor {
                         &mut fields_ids_map,
                         &mut document_buffer,
                     )?;
-                    samples.push(sample.as_bytes());
                 }
             }
-            self.sampled.fetch_add(1, Ordering::Relaxed);
+            self.samples.lock().unwrap().push(&document_buffer);
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use meili_snap::snapshot;
+
+    #[test]
+    fn sample_budget_keeps_only_whole_documents() {
+        let mut samples = Samples::default();
+        let data = vec![0; MAX_SAMPLE_BYTES + 1];
+        samples.push(&data);
+        samples.push(&data[..MAX_SAMPLE_BYTES - 1]);
+        samples.push(&[1, 2]);
+        snapshot!(samples.bytes.len(), @"33554431");
+        snapshot!(format!("{:?}", samples.sizes), @"[33554431]");
+        assert!(samples.full);
+    }
+
+    #[test]
+    fn sample_count_is_bounded() {
+        let mut samples = Samples::default();
+        for _ in 0..=SAMPLE_DOCUMENTS {
+            samples.push(&[1]);
+        }
+        snapshot!(samples.sizes.len(), @"10000");
+        assert!(samples.full);
     }
 }

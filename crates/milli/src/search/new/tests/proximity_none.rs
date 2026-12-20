@@ -119,6 +119,27 @@ fn ranks_as_without_the_proximity_rule() {
     assert_same_results(&expected, &index);
 }
 
+#[test]
+fn skip_only_synonyms_that_require_proximity() {
+    let index = create_index(ProximityPrecision::None, with_proximity());
+    let set = |synonyms: std::collections::BTreeMap<String, Vec<String>>| {
+        index.update_settings(|s| s.set_synonyms(synonyms.clone())).unwrap()
+    };
+    let results = |query| search(&index, query, TermsMatchingStrategy::All).unwrap();
+    let literal = results("pie");
+    set(std::collections::BTreeMap::from([("pie".to_owned(), vec!["winter".to_owned()])]));
+    let expanded = results("pie");
+    assert_ne!(expanded, literal);
+    let phrase_key = results("apple pie");
+
+    set(std::collections::BTreeMap::from([
+        ("pie".to_owned(), vec!["red apple".to_owned(), "winter".to_owned()]),
+        ("apple pie".to_owned(), vec!["green apple".to_owned()]),
+    ]));
+    assert_eq!(results("pie"), expanded);
+    assert_eq!(results("apple pie"), phrase_key);
+}
+
 /// A phrase of two words or more needs the proximity of the words: it is refused.
 /// A phrase of one word, once its stop words are removed, is the word itself.
 #[test]
@@ -128,6 +149,13 @@ fn phrases() {
     snapshot!(error, @"Phrase search needs the proximity of the words, and this index does not store it: its `proximityPrecision` is `none`. Search the words without quotes, or set `proximityPrecision` to `byWord`, `byAttribute` or `byPosition`.");
     let error = search(&index, "pie -\"red apple\"", TermsMatchingStrategy::Last).unwrap_err();
     assert!(matches!(error, crate::Error::UserError(crate::UserError::PhraseWithoutProximity)));
+
+    // Unsupported quoted queries are invalid even if a term has no postings
+    // or the matching strategy could drop the phrase.
+    for query in [r#""red absentword""#, r#"pie -"red absentword""#, r#"pie "red absentword""#] {
+        let error = search(&index, query, TermsMatchingStrategy::Last).unwrap_err();
+        assert!(matches!(error, crate::Error::UserError(crate::UserError::PhraseWithoutProximity)));
+    }
 
     let docids = |query| {
         let txn = index.read_txn().unwrap();

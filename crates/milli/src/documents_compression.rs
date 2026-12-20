@@ -455,6 +455,20 @@ mod tests {
     }
 
     #[test]
+    fn compression_threshold_counts_live_documents() {
+        let index = temp_index(true);
+        index.add_documents(documents(0..600, 0)).unwrap();
+        index.add_documents(documents(0..600, 1)).unwrap();
+        snapshot!(state(&index), @"compressed: false, documents: 600");
+        index.add_documents(documents(500..999, 2)).unwrap();
+        snapshot!(state(&index), @"compressed: false, documents: 999");
+        index.delete_document("0");
+        snapshot!(state(&index), @"compressed: false, documents: 998");
+        index.add_documents(documents(999..1001, 3)).unwrap();
+        snapshot!(state(&index), @"compressed: true, documents: 1000");
+    }
+
+    #[test]
     fn clearing_the_documents_deletes_the_dictionary() {
         let index = temp_index(true);
         index.add_documents(documents(0..1_500, 0)).unwrap();

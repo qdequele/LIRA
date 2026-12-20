@@ -151,3 +151,28 @@ async fn searches() {
         )
         .await;
 }
+
+#[actix_rt::test]
+async fn implicit_and_explicit_phrases_without_proximity() {
+    let server = Server::new_shared();
+    let index = minimal_index(server).await;
+    let (task, _) = index.update_settings(json!({ "synonyms": { "winter": ["red apple"] } })).await;
+    server.wait_task(task.uid()).await.succeeded();
+
+    index
+        .search(json!({ "q": "winter", "attributesToRetrieve": ["id"] }), |response, code| {
+            snapshot!(code, @"200 OK");
+            snapshot!(json_string!(response["hits"]), @"[
+  {
+    \"id\": 3
+  }
+]");
+        })
+        .await;
+    index
+        .search(json!({ "q": "\"red absentword\"" }), |response, code| {
+            snapshot!(code, @"400 Bad Request");
+            snapshot!(json_string!(response["code"]), @"\"invalid_search_q\"");
+        })
+        .await;
+}

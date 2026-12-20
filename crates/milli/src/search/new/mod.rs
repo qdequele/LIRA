@@ -7,6 +7,7 @@ mod interner;
 mod limits;
 mod logger;
 pub mod matches;
+mod phrase_matching;
 mod positional_proximity;
 mod query_graph;
 mod query_term;
@@ -58,6 +59,7 @@ use crate::documents::GeoSortParameter;
 use crate::index::PrefixSearch;
 use crate::localized_attributes_rules::LocalizedFieldIds;
 use crate::progress::Progress;
+use crate::proximity::ProximityPrecision;
 use crate::score_details::{ScoreDetails, ScoringStrategy};
 use crate::search::facet::numeric_columns::NumericRange;
 use crate::search::facet::range_cache::FilterResult;
@@ -94,6 +96,7 @@ pub struct SearchContext<'ctx> {
     pub synonym_cache: SynonymCache,
     pub restricted_fids: Option<RestrictedFids>,
     pub prefix_search: PrefixSearch,
+    pub proximity_precision: ProximityPrecision,
     /// The stemmers used to expand the query words with the words sharing their stem.
     pub stemmers: Stemmers,
     /// The attributes in which the stem variants of the query words match,
@@ -158,6 +161,7 @@ impl<'ctx> SearchContext<'ctx> {
             synonym_cache: <_>::default(),
             restricted_fids: None,
             prefix_search,
+            proximity_precision: index.proximity_precision(txn)?.unwrap_or_default(),
             stemmers,
             stemming_fids,
             stemming_rank_as_exact,
@@ -609,8 +613,7 @@ fn get_ranking_rules_for_query_graph_search<'ctx>(
 
     let WordPosition { enabled: enabled_word_position, .. } = ctx.index.word_position(ctx.txn)?;
     // Without proximity precision the index stores nothing to rank by proximity.
-    let no_proximity = ctx.index.proximity_precision(ctx.txn)?.unwrap_or_default()
-        == crate::proximity::ProximityPrecision::None;
+    let no_proximity = ctx.proximity_precision == ProximityPrecision::None;
 
     let mut ranking_rules: Vec<BoxRankingRule<'ctx, QueryGraph>> = vec![];
     let settings_ranking_rules = ctx.index.criteria(ctx.txn)?;

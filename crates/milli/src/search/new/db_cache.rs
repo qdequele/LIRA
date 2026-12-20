@@ -394,7 +394,7 @@ impl<'ctx> SearchContext<'ctx> {
         word2: Interned<String>,
         proximity: u8,
     ) -> Result<Option<RoaringBitmap>> {
-        match self.index.proximity_precision(self.txn)?.unwrap_or_default() {
+        match self.proximity_precision {
             ProximityPrecision::ByAttribute => {
                 // Force proximity to 0 because:
                 // in ByAttribute, there are only 2 possible distances:
@@ -464,7 +464,7 @@ impl<'ctx> SearchContext<'ctx> {
         word2: Interned<String>,
         proximity: u8,
     ) -> Result<Option<u64>> {
-        match self.index.proximity_precision(self.txn)?.unwrap_or_default() {
+        match self.proximity_precision {
             ProximityPrecision::ByAttribute
             | ProximityPrecision::ByPosition
             | ProximityPrecision::None => Ok(self
@@ -491,7 +491,7 @@ impl<'ctx> SearchContext<'ctx> {
         prefix2: Interned<String>,
         mut proximity: u8,
     ) -> Result<Option<RoaringBitmap>> {
-        let proximity_precision = self.index.proximity_precision(self.txn)?.unwrap_or_default();
+        let proximity_precision = self.proximity_precision;
         if proximity_precision == ProximityPrecision::None {
             return Err(UserError::PhraseWithoutProximity.into());
         }

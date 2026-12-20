@@ -1726,3 +1726,91 @@ The Movies input had 31,968 rows and 31,944 unique IDs. Title edits reached the 
 ### Limits
 
 The comparison includes the search changes and the dictionary work in sections 25 and 26. The batch traces help distinguish ID assignment from the end-to-end effects. A batch that changes the vocabulary still needs to update the word dictionary. Large prefix updates still use temporary files. The prefix lists are bounded per merge bucket and again after the merge. A settings change always uses the existing prefix updater.
+
+## 30. Expire waiting searches and validate phrases before matching
+
+### What
+
+A search waiting for a slot now has a timer for the remaining queue deadline. Expiration drops the waiter and preserves the running search's permit. The existing check after handoff still rejects late permits.
+
+With `proximityPrecision: none`, quoted phrases with at least two non-stop words return `invalid_search_q` even if one of the words is absent. Synonym expansion skips replacements that need multiple words, including those defined for multi-word keys. Literal matches and single-word replacements remain available.
+
+### Why
+
+Checking elapsed time only after admission left expired requests in the queue while all slots were busy. Checking phrases after reading postings made errors depend on the vocabulary. Expanding a single word into an unsupported phrase could also reject an unquoted search.
+
+### Result
+
+On 2026-12-20, local Linux tests with Rust 1.100.1 and default features disabled passed for the queue and phrase handling. A waiter with a 20 ms deadline expired while the only slot remained occupied. The queue reported zero waiters and one running search, then zero running searches after release. The engine rejected positive and negative phrases containing an absent word and preserved the results of a query with both supported and unsupported synonyms.
+
+A separate HTTP check on a temporary three-document index searched for `pie` with `winter` and `red apple` as synonyms. The search returned the literal and `winter` with proximity disabled. Changing the setting back to `byWord` restored the third hit and the explicit phrase search.
+
+Across these changes and the dictionary fixes in entry 31, the full `milli` library suite passed 379 tests with 3 ignored. The `meilisearch` queue tests passed all 13 cases and 14 selected integration tests passed. Both runs used `cargo test --locked --no-default-features`.
+
+### Limits
+
+The timer controls admission to search. It does not interrupt an executing query. Multi-word synonyms require a proximity mode that can evaluate them. Search latency under load was not measured.
+
+## 31. Bound dictionary sampling and count live documents
+
+### What
+
+With `--experimental-documents-compression`, existing documents and all extraction workers share a sample buffer limited to 32 MiB and 10,000 complete documents. The indexer counts insertions and deletions when deciding whether the index will reach 1,000 documents. Once the buffer is full it can stop counting when even the maximum possible number of deletions would leave at least 1,000 documents.
+
+### Why
+
+The payload workers previously checked only a document count and their buffers could exceed the byte limit when combined. Counting every change as a new document could start dictionary training during a replacement or deletion.
+
+### Result
+
+On 2026-12-20, local Linux tests with Rust 1.100.1 and default features disabled confirmed that replacing 600 documents left the index uncompressed. A mixed batch of replacements and insertions took it to 999, a deletion to 998, and two insertions to 1,000. Only the last batch started compression. Tests also checked a sample larger than the entire budget, a sample crossing the remaining byte limit and the 10,000-document cap.
+
+A separate run of the review case with 1,000 documents containing 36 KiB of text each measured 33,521,083 bytes at the call to the dictionary trainer. The original implementation supplied 36,876,890 bytes. The cap is 33,554,432 bytes.
+
+### Limits
+
+The byte limit covers training input. Worker scratch space, the dictionary and zstd allocations use additional memory. An existing dictionary remains active when deletions take the count below 1,000. Indexing throughput was not measured.
+
+## 32. Check phrase matches against the actual words
+
+### What
+
+On 2026-12-20, five local HTTP test groups ran on Linux with the LIRA branch at `7a6e6de93`, built with Rust 1.100.1 and default features disabled. The tests used Python 3.12 and seeds 610, 945 and 1181. Each seed used fresh temporary data. The reference for quoted queries was a contiguous sequence of whole tokens in one plain, lowercase title. The tests used ordinary spaces, no stop words and no typo tolerance for that comparison.
+
+### Why
+
+Two implementations can agree with each other and still return the wrong documents. The search code in `crates/milli/src/search/new/resolve_query_graph.rs` intersects sets of documents containing word pairs. The pairs can come from different occurrences of the same word. This logic predates the LIRA fork. The code at the fork point already uses the same intersection.
+
+### Result
+
+Both `byWord` and `byPosition` returned identical IDs, order and scores in 1,920 comparisons. In 21 of the 1,244 quoted cases, both returned extra hits. There were 24 extra hits per mode, with no missing hits for these positive queries. Nineteen failures involved three-word phrases and two involved four-word phrases. A repeat with the same seeds produced the same failure counts of 8, 5 and 8.
+
+The query `"red blue orange"` matched `red blue red orange blue orange`. A separate four-document test confirmed the effect on exclusions. The query `red -"red red orange"` incorrectly dropped `red red blue red orange`. The fix and the replay results appear in entry 33.
+
+All 15,956 checks outside the phrase comparison group passed. These included 81 document comparisons after writes or reopening storage, 2,430 filter and prefix checks, 7,290 facet checks, 1,320 comparisons of incremental indexes with fresh builds, 1,584 sorted pages, 824 exact totals, 2,352 queries from concurrent clients and 75 phrase rejections with proximity disabled. Each query could generate several checks.
+
+### Limits
+
+The phrase generator deliberately reused a small vocabulary to exercise repeated words. The failure frequency is specific to this workload. Tests used local synthetic data and a debug build. They did not cover all tokenizers, distributed searches or production workloads.
+
+## 33. Require one occurrence of the whole phrase
+
+### What
+
+For `byPosition`, read the positions of each phrase word once per candidate document. For `byWord`, use the existing word pairs to narrow the candidates, then recover the positions with the indexing tokenizer for longer phrases and field-restricted pairs. Unrestricted two-word phrases still use the pair index alone.
+
+Keep the positions where each successive part of the phrase ends in the same allowed field. Each intervening stop word permits one extra position. Positive and negative phrases use the same set of matches.
+
+### Why
+
+The word pairs in entry 32 can come from different occurrences, sentences or fields. A document can contain every pair without containing the whole phrase. The old term-matching snapshots included one such document for `"the quick brown fox"`. It contained `the quick brown. quick brown fox.` and never contained the four words together.
+
+### Result
+
+On 2026-12-20, the new Rust regression test returned an extra document before the fix. With the fix, the four-document HTTP reproduction in entry 32 returned the expected IDs for both positive queries and the exclusion in both modes. A separate local run with seed 3017 and document compression enabled passed all 120 comparisons against a literal reference on 1,001 documents, including nested fields, arrays, attribute restrictions and negative phrases.
+
+Replaying the five local HTTP groups from entry 32 on `6a57b05d4` with the same seeds and build settings passed all 20,364 checks. Both modes matched the reference in all 1,244 quoted cases, eliminating the 42 failed checks. All 1,920 comparisons of ordered IDs and scores agreed. The 13 queue tests and 51 distinct HTTP integration tests selected for search and settings also passed.
+
+### Limits
+
+The `byWord` check can add document reads, decompression and tokenization when many candidates survive the pair filter. Its latency on large indexes was not measured. The behavior of `byAttribute` and the storage format are unchanged.
