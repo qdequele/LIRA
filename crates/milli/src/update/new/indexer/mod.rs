@@ -130,13 +130,13 @@ where
         pool,
         grenad_parameters.documents_compression,
         document_changes.len(),
-        |wanted| {
+        |samples| {
             pool.install(|| {
                 compress_documents::sample_document_changes(
                     document_changes,
                     indexing_context,
                     &mut extractor_allocs,
-                    wanted,
+                    samples,
                 )
             })
             .map_err(InternalError::from)?
@@ -388,7 +388,7 @@ where
         pool,
         grenad_parameters.documents_compression,
         0,
-        |_| Ok(Default::default()),
+        |_| Ok(()),
     )?;
     let document_compressor = document_compressor.as_ref();
 
