@@ -1785,10 +1785,32 @@ Two implementations can agree with each other and still return the wrong documen
 
 Both `byWord` and `byPosition` returned identical IDs, order and scores in 1,920 comparisons. In 21 of the 1,244 quoted cases, both returned extra hits. There were 24 extra hits per mode, with no missing hits for these positive queries. Nineteen failures involved three-word phrases and two involved four-word phrases. A repeat with the same seeds produced the same failure counts of 8, 5 and 8.
 
-The query `"red blue orange"` matched `red blue red orange blue orange`. A separate four-document test confirmed the effect on exclusions. The query `red -"red red orange"` incorrectly dropped `red red blue red orange`. This remains unresolved.
+The query `"red blue orange"` matched `red blue red orange blue orange`. A separate four-document test confirmed the effect on exclusions. The query `red -"red red orange"` incorrectly dropped `red red blue red orange`. The fix and the replay results appear in entry 33.
 
 All 15,956 checks outside the phrase comparison group passed. These included 81 document comparisons after writes or reopening storage, 2,430 filter and prefix checks, 7,290 facet checks, 1,320 comparisons of incremental indexes with fresh builds, 1,584 sorted pages, 824 exact totals, 2,352 queries from concurrent clients and 75 phrase rejections with proximity disabled. Each query could generate several checks.
 
 ### Limits
 
 The phrase generator deliberately reused a small vocabulary to exercise repeated words. The failure frequency is specific to this workload. Tests used local synthetic data and a debug build. They did not cover all tokenizers, distributed searches or production workloads.
+
+## 33. Require one occurrence of the whole phrase
+
+### What
+
+For `byPosition`, read the positions of each phrase word once per candidate document. For `byWord`, use the existing word pairs to narrow the candidates, then recover the positions with the indexing tokenizer for longer phrases and field-restricted pairs. Unrestricted two-word phrases still use the pair index alone.
+
+Keep the positions where each successive part of the phrase ends in the same allowed field. Each intervening stop word permits one extra position. Positive and negative phrases use the same set of matches.
+
+### Why
+
+The word pairs in entry 32 can come from different occurrences, sentences or fields. A document can contain every pair without containing the whole phrase. The old term-matching snapshots included one such document for `"the quick brown fox"`. It contained `the quick brown. quick brown fox.` and never contained the four words together.
+
+### Result
+
+On 2026-12-20, the new Rust regression test returned an extra document before the fix. With the fix, the four-document HTTP reproduction in entry 32 returned the expected IDs for both positive queries and the exclusion in both modes. A separate local run with seed 3017 and document compression enabled passed all 120 comparisons against a literal reference on 1,001 documents, including nested fields, arrays, attribute restrictions and negative phrases.
+
+Replaying the five local HTTP groups from entry 32 on `6a57b05d4` with the same seeds and build settings passed all 20,364 checks. Both modes matched the reference in all 1,244 quoted cases, eliminating the 42 failed checks. All 1,920 comparisons of ordered IDs and scores agreed. The 13 queue tests and 51 distinct HTTP integration tests selected for search and settings also passed.
+
+### Limits
+
+The `byWord` check can add document reads, decompression and tokenization when many candidates survive the pair filter. Its latency on large indexes was not measured. The behavior of `byAttribute` and the storage format are unchanged.
