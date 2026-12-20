@@ -210,8 +210,12 @@ impl SearchQueue {
             None => Permit { state: Some(Arc::clone(&self.state)) },
             Some(receiver) => {
                 let mut waiting = WaitingSearch { state: &self.state, receiver };
-                (&mut waiting.receiver)
+                // Expire even if no running search releases a slot. Dropping
+                // WaitingSearch also removes this request from the queue.
+                let remaining = self.time_to_abort.saturating_sub(now.elapsed());
+                tokio::time::timeout(remaining, &mut waiting.receiver)
                     .await
+                    .map_err(|_| MeilisearchHttpError::TooManySearchRequests(self.capacity))?
                     .map_err(|_| MeilisearchHttpError::TooManySearchRequests(self.capacity))?
             }
         };
@@ -509,5 +513,24 @@ mod tests {
         snapshot!(queue.searches_running(), @"0");
         // The peak of the last 60 seconds is still two.
         assert_eq!(search_load.peak(), 2);
+    }
+
+    #[actix_rt::test]
+    async fn waiter_expires_before_slot_release() {
+        let queue = SearchQueue::new(1, NonZeroUsize::MIN);
+        let progress = Progress::quiet();
+        let hold = queue.try_get_search_permit(&progress).await.unwrap();
+        let queue = queue.with_time_to_abort(Duration::from_millis(20));
+        let result = tokio::time::timeout(
+            Duration::from_millis(200),
+            queue.try_get_search_permit(&progress),
+        )
+        .await
+        .expect("a queued search should expire even before a permit is released");
+        assert!(matches!(result, Err(super::MeilisearchHttpError::TooManySearchRequests(_))));
+        snapshot!(queue.searches_waiting(), @"0");
+        snapshot!(queue.searches_running(), @"1");
+        drop(hold);
+        snapshot!(queue.searches_running(), @"0");
     }
 }
