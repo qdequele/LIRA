@@ -1770,3 +1770,25 @@ A separate run of the review case with 1,000 documents containing 36 KiB of text
 ### Limits
 
 The byte limit covers training input. Worker scratch space, the dictionary and zstd allocations use additional memory. An existing dictionary remains active when deletions take the count below 1,000. Indexing throughput was not measured.
+
+## 32. Check phrase matches against the actual words
+
+### What
+
+On 2026-12-20, five local HTTP test groups ran on Linux with the LIRA branch at `7a6e6de93`, built with Rust 1.100.1 and default features disabled. The tests used Python 3.12 and seeds 610, 945 and 1181. Each seed used fresh temporary data. The reference for quoted queries was a contiguous sequence of whole tokens in one plain, lowercase title. The tests used ordinary spaces, no stop words and no typo tolerance for that comparison.
+
+### Why
+
+Two implementations can agree with each other and still return the wrong documents. The search code in `crates/milli/src/search/new/resolve_query_graph.rs` intersects sets of documents containing word pairs. The pairs can come from different occurrences of the same word. This logic predates the LIRA fork. The code at the fork point already uses the same intersection.
+
+### Result
+
+Both `byWord` and `byPosition` returned identical IDs, order and scores in 1,920 comparisons. In 21 of the 1,244 quoted cases, both returned extra hits. There were 24 extra hits per mode, with no missing hits for these positive queries. Nineteen failures involved three-word phrases and two involved four-word phrases. A repeat with the same seeds produced the same failure counts of 8, 5 and 8.
+
+The query `"red blue orange"` matched `red blue red orange blue orange`. A separate four-document test confirmed the effect on exclusions. The query `red -"red red orange"` incorrectly dropped `red red blue red orange`. This remains unresolved.
+
+All 15,956 checks outside the phrase comparison group passed. These included 81 document comparisons after writes or reopening storage, 2,430 filter and prefix checks, 7,290 facet checks, 1,320 comparisons of incremental indexes with fresh builds, 1,584 sorted pages, 824 exact totals, 2,352 queries from concurrent clients and 75 phrase rejections with proximity disabled. Each query could generate several checks.
+
+### Limits
+
+The phrase generator deliberately reused a small vocabulary to exercise repeated words. The failure frequency is specific to this workload. Tests used local synthetic data and a debug build. They did not cover all tokenizers, distributed searches or production workloads.
