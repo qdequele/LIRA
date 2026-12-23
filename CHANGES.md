@@ -1814,3 +1814,23 @@ Replaying the five local HTTP groups from entry 32 on `6a57b05d4` with the same 
 ### Limits
 
 The `byWord` check can add document reads, decompression and tokenization when many candidates survive the pair filter. Its latency on large indexes was not measured. The behavior of `byAttribute` and the storage format are unchanged.
+
+## 34. Share the spill threshold between words and word pairs
+
+### What
+
+The opt-in `milli/split-extraction-budget` Cargo feature gives each of the two arenas in the combined document extractor half the per-thread spill threshold. It applies to byte and numeric keys. The default stays unchanged.
+
+### Why
+
+Entry 3 made both caches live at the same time. Each could grow to the full threshold before new keys spilled. The allocator grows in steps, so a small increase in the budget can double the size of the next allocation on every thread.
+
+### Result
+
+Measured on 2026-12-23 on a 32 GiB Apple Silicon Mac. Local release builds of `342f717` with default features disabled and jemalloc statistics enabled. Three alternating runs per configuration, eight indexing threads, fresh indexes, IRBench FiQA with English stop words, 57,638 documents in three requests grouped into two batches. Resident memory was sampled about every 10 ms from the first upload through task completion.
+
+At a 20 GiB budget the median peak fell from 2638 to 1613 MiB with the feature alone. Median import time went from 3.69 to 3.87 s. With the feature, a 16 GiB budget and parallel cache freeze, the median peak was 1105 MiB and the import took 3.24 s. The latter configuration reproduced the reference LIRA top 100 IDs in order for all 648 FiQA, 300 SciFact and 323 NFCorpus queries using each dataset’s selected settings.
+
+### Limits
+
+The threshold governs when new keys spill. Existing lists, sorter buffers, writer queues and database pages can still grow. Results depend on the thread count, allocator and workload. The modified build was only measured locally.

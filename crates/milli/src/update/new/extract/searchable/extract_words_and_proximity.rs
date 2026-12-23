@@ -64,25 +64,30 @@ impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'e
     fn init_data(&self, extractor_alloc: &'extractor Bump) -> Result<Self::Data> {
         // The word pair proximities get their own allocator. In the allocator of the
         // words their entries, which are many more, would sit between the entries of the
-        // words: the merges would then read memory that is spread out. The memory limit
-        // is on what an allocator holds, so each of the two sets of caches has the limit
-        // that it had as a separate extraction.
+        // words: the merges would then read memory that is spread out.
+        // Each arena checks its own spill threshold. By default each gets the full
+        // threshold it had when the two extractions ran sequentially.
+        let limit = if cfg!(feature = "split-extraction-budget") {
+            self.max_memory_by_thread.map(|bytes| bytes / 2)
+        } else {
+            self.max_memory_by_thread
+        };
         let proximity_alloc = &self.proximity_allocs.get_or_default().0;
         let proximity = if self.numeric_cache_keys {
             BalancedCaches::new_numeric_in(
                 NumericKeyKind::WordPair,
                 self.buckets,
-                self.max_memory_by_thread,
+                limit,
                 proximity_alloc,
             )
         } else {
-            BalancedCaches::new_in(self.buckets, self.max_memory_by_thread, proximity_alloc)
+            BalancedCaches::new_in(self.buckets, limit, proximity_alloc)
         };
         Ok(RefCell::new(Some(WordsAndProximityBalancedCaches {
             words: WordDocidsBalancedCaches::new_maybe_numeric_in(
                 self.numeric_cache_keys,
                 self.buckets,
-                self.max_memory_by_thread,
+                limit,
                 extractor_alloc,
             )
             .with_word_fid(self.word_fid)
