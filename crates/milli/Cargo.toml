@@ -132,6 +132,9 @@ rand = "0.10.4"
 tikv-jemallocator = { workspace = true }
 
 [features]
+# Share the per-thread spill threshold between concurrent word and proximity caches.
+split-extraction-budget = []
+
 all-tokenizations = ["charabia/default"]
 
 # Kept so that feature lists still parse: ZeroDB uses no semaphores, so the
