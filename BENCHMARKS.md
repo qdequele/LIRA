@@ -391,3 +391,38 @@ The URL of the server is in our password manager (look for "benchboard").
   systemctl status benchboard
   ```
 9. Check the availability of the service by going to <https://bench.meilisearch.dev> on your browser.
+
+## Measuring LIRA indexing memory
+
+Use a fresh server and an empty index for each run. Keep the corpus, search settings, upload sizes and request order fixed. Record each task's `batchUid`. The scheduler can group several uploads into one batch, which changes how many documents the extractors hold at once.
+
+### Separate the memory measurements
+
+1. Sample process RSS from the first upload through the last successful task. Record wall time over the same interval. Sample frequently enough to catch the extraction and merge steps. A separate diagnostic run can poll `GET /batches?statuses=processing` to identify those steps.
+2. At the RSS peak, record the resident memory backed by files and the remaining resident memory. On macOS use the `external` and `internal` fields of `TASK_VM_INFO`. File-backed pages include libraries as well as database files. Record compressed memory separately.
+3. For an instrumented build, enable jemalloc statistics, refresh the epoch and read `stats.allocated`. This measures live allocations, including buffers whose pages may never have been touched. Report its peak separately from peak RSS. The allocator's `stats.retained` counts virtual memory kept for reuse.
+4. Sample again at a fixed idle delay before issuing any queries. Measure the search phase separately. Compare the ordered IDs returned for the same queries to check relevance.
+
+### Vary the budget and thread count separately
+
+In [the indexing memory settings](./crates/milli/src/update/new/indexer/mod.rs), the extractor threshold is the larger of 5% of the budget and 100 MiB per thread. The writer queues use the larger of 5% and 50 MiB per thread. The process can exceed `--max-indexing-memory`. Arena growth happens in steps, and the threshold controls when new keys spill. Existing lists can keep growing.
+
+For example, build with `cargo build --release --locked --no-default-features -p meilisearch` and compare the following server options with and without `--experimental-parallel-cache-freeze`:
+
+```text
+--max-indexing-threads 8 --max-indexing-memory 20GiB
+--max-indexing-threads 8 --max-indexing-memory 16GiB
+```
+
+On 2026-12-23, LIRA `342f717` on a 32 GiB Apple Silicon Mac produced the following medians across three alternating runs per configuration. IRBench `906d652` FiQA used 57,638 documents, title and text in that order, and 33 English stop words. Uploads of 20,000, 20,000 and 17,638 documents formed two batches. RSS was sampled about every 10 ms with jemalloc statistics enabled.
+
+| Budget | Parallel cache freeze | Peak RSS (MiB) | Import (s) |
+| --- | --- | ---: | ---: |
+| 20 GiB | Off | 2,634 | 4.48 |
+| 20 GiB | On | 2,643 | 3.92 |
+| 16 GiB | Off | 1,617 | 4.57 |
+| 16 GiB | On | 1,619 | 3.91 |
+
+The 16 GiB run with parallel freeze reproduced the reference top 100 IDs in order for all 648 FiQA queries using the frequency matching strategy. A concurrent build shared the machine during this series. Repeat on the target host before choosing a budget.
+
+To isolate the per-thread floors, fix the budget at 512 MiB and vary the thread count. With parallel freeze enabled, single runs at 2, 4 and 8 threads peaked at 844, 1,086 and 1,617 MiB respectively. Import times were 5.16, 3.68 and 3.25 seconds.
