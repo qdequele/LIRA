@@ -8640,7 +8640,6 @@ dependencies = [
 [[package]]
 name = "zerodb-core"
 version = "0.2.0"
-source = "git+https://github.com/qdequele/ZeroDB.git?rev=3e1a34bcb8953fa7f77cd8c92666559fc22d4359#3e1a34bcb8953fa7f77cd8c92666559fc22d4359"
 dependencies = [
  "loom 0.7.3",
  "thiserror 2.0.21",

@@ -1834,3 +1834,52 @@ At a 20 GiB budget the median peak fell from 2638 to 1613 MiB with the feature a
 ### Limits
 
 The threshold governs when new keys spill. Existing lists, sorter buffers, writer queues and database pages can still grow. Results depend on the thread count, allocator and workload. The modified build was only measured locally.
+
+## 35. Check the right edge on writes and compare long key prefixes
+
+### What
+
+LIRA uses the core from ZeroDB `3e1a34bcb` in `external-crates/zerodb-core`.
+The root Cargo patch selects it for all storage consumers. The core enables
+`right-edge` and `key-prefix` by default, including in a server built with
+`--no-default-features`. The other ZeroDB crates keep their original Git pin.
+
+### Why
+
+An increasing run of keys can skip binary search when the final separator
+or leaf key determines the insertion path. For long byte keys, including
+word pairs, comparing the first eight bytes as big-endian integers can skip
+a full slice comparison. Equal prefixes still require comparing the tails.
+
+### Result
+
+On 2026-12-24, three rotating rounds per scenario on a shared Apple M6
+compared release builds of Meilisearch `94a613c79`, LIRA `e9d8a81a3` and
+the same LIRA with both changes. All used eight indexing threads, a 16 GiB
+budget, no server default features, the same allocation and RSS probe,
+and identical query and index settings per corpus. Times are medians from
+local HTTP submission through task completion, including all three
+successive batches for FiQA. The addition measures only the second of
+two interleaved halves of FiQA, adding 28,819 new documents.
+
+| Workload | Meilisearch | LIRA before | LIRA after |
+|---|---:|---:|---:|
+| FiQA, 57,638 documents | 9.803 s | 9.179 s | 8.027 s |
+| SciFact | 1.572 s | 1.457 s | 1.333 s |
+| NFCorpus | 1.729 s | 0.992 s | 1.049 s |
+| FiQA addition | 2.885 s | 2.805 s | 3.127 s |
+
+On the three-batch import, server CPU time fell from 20.86 to 20.05 s
+in LIRA, against 23.49 s in Meilisearch. Median sampled peak RSS was
+1,700.6 MiB before and 1,702.5 MiB after, against 1,256 MiB in Meilisearch.
+The warm pass over 648 FiQA queries took 2.538 s before and 2.482 s
+after, against 5.044 s in Meilisearch. Within each scenario the ordered
+top 100 document IDs matched across all runs and engines.
+
+### Limits
+
+The machine was busy. The original LIRA took 8.62 to 16.06 s for the
+three-batch import, so the elapsed-time differences need confirmation
+on an isolated host. The extra comparison can cost time on unordered writes.
+This experiment measures both changes together. Updating ZeroDB now requires
+rebasing the vendored core and keeping its standalone tests in sync.
