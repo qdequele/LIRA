@@ -2176,3 +2176,20 @@ fn finger_serves_sorted_puts_inside_the_tree() {
     let expected: Vec<_> = model.into_iter().collect();
     assert_eq!(dump(&txn), expected);
 }
+
+#[test]
+fn ordered_writes_interleave_and_replace_at_leaf_boundaries() {
+    let env = mem_env(PS, MAP);
+    let db = env.main_database();
+    let mut txn = env.write_txn().unwrap();
+    let n = 600u32;
+    for start in [0, 1] {
+        for i in (start..n).step_by(2) {
+            let (key, value) = kv(i);
+            db.put(&mut txn, &key, b"initial").unwrap();
+            db.put(&mut txn, &key, &value).unwrap();
+        }
+    }
+    assert!(txn.main_record().depth >= 2);
+    assert_eq!(dump(&txn), (0..n).map(kv).collect::<Vec<_>>());
+}

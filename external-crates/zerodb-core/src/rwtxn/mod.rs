@@ -896,6 +896,16 @@ impl<'env> RwTxn<'env> {
             // through `map_page_err` to `Invalid`.
             match node_view(self.source(), self.psize, pgno, valid).map_err(map_page_err)? {
                 NodeView::Leaf(leaf) => {
+                    // A run of increasing keys often extends the right edge.
+                    // The last cell then determines the exact insertion slot.
+                    let n = leaf.num_keys();
+                    if cfg!(feature = "right-edge")
+                        && n > 0
+                        && cmp.compare(key, leaf.key(n - 1)).is_gt()
+                    {
+                        path.push((pgno, n));
+                        return Ok(false);
+                    }
                     let (ki, found) = match leaf.lookup_with(key, cmp) {
                         Ok(i) => (i, true),
                         Err(i) => (i, false),
@@ -904,7 +914,15 @@ impl<'env> RwTxn<'env> {
                     return Ok(found);
                 }
                 NodeView::Branch(br) => {
-                    let i = br.child_index_with(key, cmp);
+                    // The last separator is a lower bound for its entire subtree.
+                    let last = br.num_keys() - 1;
+                    let i = if cfg!(feature = "right-edge")
+                        && (last == 0 || !cmp.compare(key, br.key(last)).is_lt())
+                    {
+                        last
+                    } else {
+                        br.child_index_with(key, cmp)
+                    };
                     path.push((pgno, i));
                     pgno = br.child_pgno(i);
                 }

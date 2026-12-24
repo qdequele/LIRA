@@ -49,6 +49,10 @@ license = "MIT"
 zerodb-typed = { git = "https://github.com/qdequele/ZeroDB.git", rev = "3e1a34bcb8953fa7f77cd8c92666559fc22d4359" }
 tikv-jemallocator = {version = "0.7.0", features = ["override_allocator_on_supported_platforms"]}
 
+# Keep the two B-tree fast paths local to LIRA.
+[patch."https://github.com/qdequele/ZeroDB.git"]
+zerodb-core = { path = "external-crates/zerodb-core" }
+
 [profile.release]
 codegen-units = 1
 

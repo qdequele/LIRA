@@ -160,8 +160,8 @@ pub enum KeyCmp<'a> {
 /// integers gives memcmp order (the most significant differing byte decides
 /// both), so this returns exactly `a.cmp(b)` with one integer load and
 /// compare per side instead of a `memcmp` call (see docs/PERFORMANCE.md).
-/// Every other length pair, including 8 against 4, takes the slice
-/// comparison.
+/// Word pairs can have different lengths. If both keys have at least eight
+/// bytes, only a shared first word of eight bytes requires a suffix comparison.
 #[inline]
 fn default_cmp_fast(a: &[u8], b: &[u8]) -> Ordering {
     match (a.len(), b.len()) {
@@ -170,6 +170,14 @@ fn default_cmp_fast(a: &[u8], b: &[u8]) -> Ordering {
             .cmp(&u64::from_be_bytes(b.try_into().unwrap())),
         (4, 4) => u32::from_be_bytes(a.try_into().unwrap())
             .cmp(&u32::from_be_bytes(b.try_into().unwrap())),
+        #[cfg(feature = "key-prefix")]
+        (8.., 8..) => {
+            let (left, a_tail) = a.split_first_chunk::<8>().unwrap();
+            let (right, b_tail) = b.split_first_chunk::<8>().unwrap();
+            u64::from_be_bytes(*left)
+                .cmp(&u64::from_be_bytes(*right))
+                .then_with(|| a_tail.cmp(b_tail))
+        }
         _ => a.cmp(b),
     }
 }
@@ -380,6 +388,24 @@ mod tests {
         assert_eq!(c.compare(b"a", b"b"), Ordering::Less);
         assert!(c.eq(b"xy", b"xy"));
         assert!(c.is_default());
+    }
+
+    #[test]
+    fn word_pair_suffixes_preserve_byte_order() {
+        let keys: &[&[u8]] = &[
+            b"indexin",
+            b"indexing",
+            b"indexing\0",
+            b"indexing\0a",
+            b"indexing\0ab",
+            b"indexing\xff",
+            b"indexzzz",
+        ];
+        for a in keys {
+            for b in keys {
+                assert_eq!(KeyCmp::Default.compare(a, b), a.cmp(b));
+            }
+        }
     }
 
     #[test]

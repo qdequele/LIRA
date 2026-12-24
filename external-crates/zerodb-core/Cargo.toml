@@ -1,4 +1,4 @@
-# ZeroDB 3e1a34bcb, standalone manifest for LIRA.
+# ZeroDB 3e1a34bcb, with LIRA fast paths in rwtxn/mod.rs and cmp.rs.
 [package]
 name = "zerodb-core"
 version = "0.2.0"
@@ -11,6 +11,11 @@ authors = ["Quentin de Quelen <quentin@meilisearch.com>"]
 publish = false
 keywords = ["lmdb", "heed", "key-value", "btree", "mvcc"]
 categories = ["database-implementations"]
+
+[features]
+default = ["right-edge", "key-prefix"]
+right-edge = []
+key-prefix = []
 
 [dependencies]
 thiserror = "2"
