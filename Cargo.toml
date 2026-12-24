@@ -43,10 +43,9 @@ edition = "2021"
 license = "MIT"
 
 [workspace.dependencies]
-# Storage: ZeroDB's typed API (IRBench design 05), pinned to a commit of
-# ZeroDB's main branch (the merge of ZeroDB#203: the any-leaf finger of ADR-0053
-# with its back-off).
-zerodb-typed = { git = "https://github.com/qdequele/ZeroDB.git", rev = "3e1a34bcb8953fa7f77cd8c92666559fc22d4359" }
+# ZeroDB format 4 (ADR-0055). Keep the vendored core and its test
+# dependency on zerodb-io aligned with this revision.
+zerodb-typed = { git = "https://github.com/qdequele/ZeroDB.git", rev = "c3e80cd61de1c7f57a79df4488675045edc07ee2" }
 tikv-jemallocator = {version = "0.7.0", features = ["override_allocator_on_supported_platforms"]}
 
 # Keep the two B-tree fast paths local to LIRA.

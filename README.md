@@ -11,8 +11,28 @@ LIRA is an experimental fork of [Meilisearch](https://github.com/meilisearch/mei
 ## What to expect
 
 - LIRA does not read data written by Meilisearch. To move an instance, reimport its documents and settings.
-- The data format can change at any commit, with no upgrade path.
+- This build uses ZeroDB format 4. Stop LIRA before upgrading a v2 or v3
+  data directory. Older snapshots must be restored with the old binary first.
 - The other documents in this repository (`CONTRIBUTING.md`, `TESTING.md`, `BENCHMARKS.md`, `documentation/`) are Meilisearch's and may not match this fork.
+
+## Upgrade an existing LIRA directory
+
+Stop every process using the database and keep a backup. Install the matching
+ZeroDB tools, then write a new directory outside the original one.
+
+```sh
+cargo install --locked --git https://github.com/qdequele/ZeroDB.git --rev c3e80cd61de1c7f57a79df4488675045edc07ee2 zerodb-tools
+python3 crates/index-scheduler/src/upgrade/upgrade-zerodb-v4.py data.ms data-v4.ms
+cargo run --release -- --db-path data-v4.ms
+```
+
+The script requires Python 3 and enough space for a second copy. It upgrades
+the authorization store, task queue and each index separately. It preserves
+other files, including pending updates. It refuses symbolic links and an
+existing destination. This changes the storage format only. It cannot
+upgrade LMDB files or a different LIRA application schema. Verify your
+indexes before redirecting traffic. Keep the old binary with the original
+directory for rollback. Writes made after switching stay in the new copy.
 
 ## Running it
 
