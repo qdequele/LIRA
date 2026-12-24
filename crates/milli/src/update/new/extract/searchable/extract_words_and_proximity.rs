@@ -65,8 +65,8 @@ impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'e
         // The word pair proximities get their own allocator. In the allocator of the
         // words their entries, which are many more, would sit between the entries of the
         // words: the merges would then read memory that is spread out.
-        // Each arena checks its own spill threshold. By default each gets the full
-        // threshold it had when the two extractions ran sequentially.
+        // The two arenas grow concurrently. By default each gets half the per-thread
+        // spill threshold. Without the feature each gets the full threshold.
         let limit = if cfg!(feature = "split-extraction-budget") {
             self.max_memory_by_thread.map(|bytes| bytes / 2)
         } else {
