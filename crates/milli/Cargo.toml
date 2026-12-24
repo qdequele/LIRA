@@ -137,6 +137,9 @@ default = ["split-extraction-budget"]
 # Share the per-thread spill threshold between concurrent word and proximity caches.
 split-extraction-budget = []
 
+# Bound the per-worker spill buffers when words and proximities are extracted together.
+bounded-word-buckets = []
+
 all-tokenizations = ["charabia/default"]
 
 # Kept so that feature lists still parse: ZeroDB uses no semaphores, so the

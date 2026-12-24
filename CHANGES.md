@@ -1941,3 +1941,52 @@ startup. The script needs a separate destination and rejects symbolic links.
 Packed extents have no independent page type, transaction stamp or length
 check. The storage savings depend on the distribution of value lengths.
 The HTTP test does not measure large-scale indexing performance.
+
+## 38. Bound spill buffers for large word and proximity batches
+
+### What
+
+Enable `milli/bounded-word-buckets` to use at most four hash buckets per
+extraction worker when the combined word and proximity pass has at least
+16,384 changes per worker. The batch chooses one width for all workers
+before hashing any key. The extraction pool, spill threshold, merge
+functions and on-disk format stay unchanged. Smaller batches and pools of
+at most four workers keep the original width. This experiment is off by
+default.
+
+### Why
+
+Each spilling cache creates one fixed-size grenad 0.5 sorter per bucket
+per worker. Each sorter reserves at least 10 MiB. Matching the bucket
+count to the pool size makes that reservation quadratic. On 2026-12-24,
+a separate jemalloc profile during Amazon ESCI indexing attributed about
+3,200 MiB of live allocations to starting spill sorters at 22 seconds
+(60.5% of the sampled heap). Allocated bytes include untouched pages.
+
+### Result
+
+On 2026-12-24 UTC, IRBench 906d652 compared LIRA c3841d006 with this
+feature on one AWS c7i.4xlarge, release builds without server defaults.
+Both used split extraction budgets. Four alternating runs per build on
+482,105 ESCI documents, eight indexing threads and 4 GiB gave these
+medians. Maximum anonymous RSS sampled every 10 ms dropped from 4,388 to
+3,280 MiB. Peak process RSS through indexing (Linux VmHWM) dropped from
+5,118 to 4,454 MiB. Server import time went from 67.56 to 64.10 seconds.
+All 40 runs across ESCI, FiQA, SciFact and NFCorpus, including FiQA with
+default resources, matched the reference top-100 rankings exactly.
+
+Three additional IRBench load runs per build on ESCI measured a median
+maximum throughput of 2,411 versus 2,431 queries/s and serial p99 of
+15.22 versus 14.89 ms, with identical rankings and no request errors.
+
+### Limits
+
+The largest optimized ESCI time was 68.83 seconds versus 67.69 for the
+reference. Four repetitions do not guarantee a speedup. Median server
+time increased by 0.2% on FiQA and 1.3% on FiQA with default resources.
+Median client time changed by less than 0.2% on the three smaller corpora.
+Capping all batches in an earlier trial raised FiQA peak RSS by 3.7% and
+server time by 2.3% at eight threads. The batch size guard is a heuristic.
+Documents vary in length and the scheduler can group uploads differently.
+The cap limits merge parallelism, and the indexing budget is still not
+a bound on process RSS.

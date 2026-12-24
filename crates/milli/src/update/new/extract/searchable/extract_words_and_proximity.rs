@@ -117,6 +117,23 @@ impl<'extractor> Extractor<'extractor> for WordsAndProximityExtractorData<'_, 'e
 
 pub struct WordsAndProximityExtractor;
 
+/// Each spilling cache opens one grenad sorter per bucket on *each* worker.
+/// With fixed buffers, grenad 0.5 reserves at least 10 MiB per sorter. Four
+/// buckets keep that cost linear in worker count while retaining parallel
+/// merges. All workers must agree on the width before hashing the first key.
+///
+/// Small batches barely touch those buffers and benefit from the full
+/// merge width. Estimate the work once for the whole batch, before the
+/// workers start. Document count is a proxy, not a byte limit.
+fn word_buckets(workers: usize, changes: usize) -> usize {
+    const MIN_CHANGES_PER_WORKER: usize = 16_384;
+    if cfg!(feature = "bounded-word-buckets") && changes / workers >= MIN_CHANGES_PER_WORKER {
+        workers.min(4)
+    } else {
+        workers
+    }
+}
+
 impl WordsAndProximityExtractor {
     /// Returns the caches of the word databases and the caches of the word pair proximities.
     pub fn run_extraction<'pl, 'fid, 'indexer, 'index, 'extractor, DC: DocumentChanges<'pl>>(
@@ -151,7 +168,7 @@ impl WordsAndProximityExtractor {
             proximity_allocs,
             tokenizer: document_tokenizer,
             max_memory_by_thread: indexing_context.grenad_parameters.max_memory_by_thread(),
-            buckets: rayon::current_num_threads(),
+            buckets: word_buckets(rayon::current_num_threads(), document_changes.len()),
             searchable_attributes: indexing_context.index.user_defined_searchable_fields(&rtxn)?,
             word_pair_ids: indexing_context.grenad_parameters.word_pair_ids,
             numeric_cache_keys: indexing_context.grenad_parameters.numeric_cache_keys,
@@ -369,6 +386,17 @@ mod tests {
 
     use crate::index::tests::TempIndex;
     use crate::Index;
+
+    #[test]
+    fn word_bucket_width() {
+        let widths = [1, 2, 3, 4, 8, 16].map(|workers| super::word_buckets(workers, 500_000));
+        let small = [0, 20_000, 8 * 16_384 - 1].map(|len| super::word_buckets(8, len));
+        meili_snap::snapshot!(format!("{small:?}"), @"[8, 8, 8]");
+        #[cfg(feature = "bounded-word-buckets")]
+        meili_snap::snapshot!(format!("{widths:?}"), @"[1, 2, 3, 4, 4, 4]");
+        #[cfg(not(feature = "bounded-word-buckets"))]
+        meili_snap::snapshot!(format!("{widths:?}"), @"[1, 2, 3, 4, 8, 16]");
+    }
 
     /// Some texts with repeated words, so that pairs repeat within and across documents.
     fn text(seed: usize, len: usize) -> String {
