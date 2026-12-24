@@ -1819,7 +1819,7 @@ The `byWord` check can add document reads, decompression and tokenization when m
 
 ### What
 
-The opt-in `milli/split-extraction-budget` Cargo feature gives each of the two arenas in the combined document extractor half the per-thread spill threshold. It applies to byte and numeric keys. The default stays unchanged.
+The `milli/split-extraction-budget` Cargo feature gives each of the two arenas in the combined document extractor half the per-thread spill threshold. It applies to byte and numeric keys. Initially opt-in, it became the default in entry 35.
 
 ### Why
 
@@ -1834,3 +1834,23 @@ At a 20 GiB budget the median peak fell from 2638 to 1613 MiB with the feature a
 ### Limits
 
 The threshold governs when new keys spill. Existing lists, sorter buffers, writer queues and database pages can still grow. Results depend on the thread count, allocator and workload. The modified build was only measured locally.
+
+## 35. Split the extraction budget by default
+
+### What
+
+Enable `split-extraction-budget` by default in `milli`. The server now shares the per-thread spill threshold between words and word pairs in both editions. The other indexing options keep their existing defaults.
+
+### Why
+
+Both caches grow at the same time. Giving each the full threshold increased peak resident memory during imports.
+
+### Result
+
+On 2026-12-23 and 2026-12-24 UTC, [IRBench on AWS](https://github.com/qdequele/LIRA/wiki/Tests-Indexing#24-split-the-extraction-budget-on-aws) compared LIRA `adbfd4a3f` with and without the feature on c7i.4xlarge instances. Each figure is the median of three fresh imports per build. With default launch options, FiQA peak RSS fell from 2,638 to 1,604 MiB and server time went from 7.46 to 7.45 s.
+
+With eight indexing threads, a 4 GiB budget and six experimental indexing options, peak RSS fell by 33% on FiQA, 42% on SciFact, 38% on NFCorpus and 4% on Amazon ESCI. Ordered top-100 results matched across builds on all four corpora.
+
+### Limits
+
+The threshold controls when new keys spill. The process can still exceed the indexing budget. Only FiQA was tested with default launch options.

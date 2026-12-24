@@ -407,6 +407,8 @@ Use a fresh server and an empty index for each run. Keep the corpus, search sett
 
 In [the indexing memory settings](./crates/milli/src/update/new/indexer/mod.rs), the extractor threshold is the larger of 5% of the budget and 100 MiB per thread. The writer queues use the larger of 5% and 50 MiB per thread. The process can exceed `--max-indexing-memory`. Arena growth happens in steps, and the threshold controls when new keys spill. Existing lists can keep growing.
 
+By default, the combined extractor divides each thread’s spill threshold equally between the word and word-pair caches. The server uses `milli`’s default features even when built with `-p meilisearch --no-default-features`. The measurements below predate this change. See [the split-budget measurements](https://github.com/qdequele/LIRA/wiki/Tests-Indexing#24-split-the-extraction-budget-on-aws) for a comparison.
+
 For example, build with `cargo build --release --locked --no-default-features -p meilisearch` and compare the following server options with and without `--experimental-parallel-cache-freeze`:
 
 ```text
