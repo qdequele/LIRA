@@ -1903,3 +1903,41 @@ With eight indexing threads, a 4 GiB budget and six experimental indexing option
 ### Limits
 
 The threshold controls when new keys spill. The process can still exceed the indexing budget. Only FiQA was tested with default launch options.
+
+## 37. Upgrade to ZeroDB format 4 offline
+
+### What
+
+Update the typed API, I/O library and vendored core to ZeroDB
+[PR #206](https://github.com/qdequele/ZeroDB/pull/206). Keep LIRA's
+right-edge descent and key-prefix comparator. The offline upgrade script
+converts the auth store, tasks and all index environments into a new
+directory. Start the new binary with the new directory.
+
+### Why
+
+An overflow header can force another page for a value that would otherwise
+fit. Format 4 moves the beginning of the value to offset zero in that case.
+The leaf records the address and logical length. An old binary would
+interpret user bytes as a header.
+
+### Result
+
+On 2026-12-24, a local macOS arm64 test used the server built without default
+features and a database created by LIRA e3d4a5e71. After conversion, all four
+environment dumps matched. The HTTP checks compared 129 documents across
+two indexes, four task records, API key identifiers, settings and ordered
+hits for three filtered searches, including a typo. All matched. A new
+document was accepted and read back after restart.
+
+The HTTP integration suite filtered to `search::` passed 336 tests with
+`meilisearch-types/all-tokenizations` enabled, with five ignored. Without
+default features, the same ten locale tests failed on v3 and v4.
+
+### Limits
+
+Stop all writers and readers before converting. No migration runs at server
+startup. The script needs a separate destination and rejects symbolic links.
+Packed extents have no independent page type, transaction stamp or length
+check. The storage savings depend on the distribution of value lengths.
+The HTTP test does not measure large-scale indexing performance.

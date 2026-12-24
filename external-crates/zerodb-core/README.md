@@ -1,7 +1,7 @@
 # ZeroDB core in LIRA
 
 This directory contains the source and tests from `crates/zerodb-core` at
-[ZeroDB 3e1a34bcb](https://github.com/qdequele/ZeroDB/tree/3e1a34bcb8953fa7f77cd8c92666559fc22d4359/crates/zerodb-core).
+[ZeroDB c3e80cd61](https://github.com/qdequele/ZeroDB/tree/c3e80cd61de1c7f57a79df4488675045edc07ee2/crates/zerodb-core).
 The workspace patch in LIRA's root manifest selects this copy for every
 consumer of ZeroDB. The I/O layer and public APIs still come from that revision.
 

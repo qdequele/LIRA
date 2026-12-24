@@ -712,7 +712,7 @@ dependencies = [
 [[package]]
 name = "zerodb-io"
 version = "0.2.0"
-source = "git+https://github.com/qdequele/ZeroDB.git?rev=3e1a34bcb8953fa7f77cd8c92666559fc22d4359#3e1a34bcb8953fa7f77cd8c92666559fc22d4359"
+source = "git+https://github.com/qdequele/ZeroDB.git?rev=c3e80cd61de1c7f57a79df4488675045edc07ee2#c3e80cd61de1c7f57a79df4488675045edc07ee2"
 dependencies = [
  "libc",
  "memmap2",
