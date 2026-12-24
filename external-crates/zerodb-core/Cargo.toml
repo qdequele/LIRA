@@ -1,0 +1,49 @@
+# ZeroDB 3e1a34bcb, with LIRA fast paths in rwtxn/mod.rs and cmp.rs.
+[package]
+name = "zerodb-core"
+version = "0.2.0"
+description = "The engine core of ZeroDB: page format, copy-on-write B+trees, MVCC transactions and free-page reuse. Internal; use the `zerodb` crate."
+edition = "2021"
+rust-version = "1.98"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/qdequele/ZeroDB"
+authors = ["Quentin de Quelen <quentin@meilisearch.com>"]
+publish = false
+keywords = ["lmdb", "heed", "key-value", "btree", "mvcc"]
+categories = ["database-implementations"]
+
+[features]
+default = ["right-edge", "key-prefix"]
+right-edge = []
+key-prefix = []
+
+[dependencies]
+thiserror = "2"
+
+# loom is compiled ONLY under `RUSTFLAGS="--cfg loom"` (`just loom`) — never in
+# a normal, miri, or release build. Sanctioned by ADR-0006 (test infrastructure
+# only, this crate only), on the ADR-0001 libfuzzer-sys precedent.
+[target.'cfg(loom)'.dependencies]
+loom = "0.7"
+
+[dev-dependencies]
+proptest = "1"
+# The heap-backed writable-map stand-in (ADR-0021): lets the in-place
+# WRITE_MAP brokered discipline run under miri (`tests/writemap_in_place_miri.rs`).
+# A dev-dependency cycle (zerodb-io depends on this crate) is fine for cargo
+# and is stripped on publish (path-only).
+zerodb-io = { git = "https://github.com/qdequele/ZeroDB.git", rev = "3e1a34bcb8953fa7f77cd8c92666559fc22d4359", features = ["test-backing"] }
+
+[lints.rust]
+# `cfg(loom)` is set externally by the `just loom` recipe (ADR-0006),
+# `cfg(zerodb_save_draw_rounds)` by the `just save-no-draw` recipe (ADR-0044),
+# and `cfg(zerodb_page_trace)` by `just page-trace` and by builds that measure
+# page accesses.
+unexpected_cfgs = { level = "warn", check-cfg = [
+    "cfg(loom)",
+    "cfg(zerodb_page_trace)",
+    'cfg(zerodb_save_draw_rounds, values("0", "1"))',
+] }
+
+[patch."https://github.com/qdequele/ZeroDB.git"]
+zerodb-core = { path = "." }
