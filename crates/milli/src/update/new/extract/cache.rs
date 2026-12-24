@@ -25,7 +25,7 @@
 //! ## More Detailled Algorithm
 //!
 //! Each sub-cache has an in-memory HashMap and some spilled
-//! lexicographically ordered entries on disk (grenad). A bucket is
+//! lexicographically ordered entries on disk. A bucket is
 //! merged into a single stream in ascending key order, so that the
 //! database receives its keys in order and can append them.
 //!
@@ -49,24 +49,20 @@
 //! del/add bitmap. For the known keys we can keep modifying them in
 //! the materialized version in the cache: update the del/add bitmaps.
 //!
-//! For now we can use a grenad sorter for spilling even thought I think
-//! it's not the most efficient way (too many files open, sorting entries).
+//! With the posting-sorter feature, spilled keys become bitmaps at merge time.
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::collections::binary_heap::PeekMut;
 use std::collections::BinaryHeap;
-use std::fs::File;
 use std::hash::BuildHasher;
-use std::io::BufReader;
-use std::{io, iter, mem};
+use std::{iter, mem};
 
 use bumpalo::Bump;
 use bumparaw_collections::bbbul::{BitPacker, BitPacker4x};
 use bumparaw_collections::frozen::Freezable;
 use bumparaw_collections::map::FrozenMap;
 use bumparaw_collections::{Bbbul, FrozenBbbul};
-use grenad::ReaderCursor;
 use hashbrown::hash_map::RawEntryMut;
 use hashbrown::HashMap;
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
@@ -76,11 +72,17 @@ use rustc_hash::FxBuildHasher;
 use super::numeric_keys::{
     bucket_hash, cmp_keys, render_key, InternedWord, NumericKey, NumericKeyKind,
 };
-use crate::update::del_add::{DelAdd, KvWriterDelAdd};
+use crate::update::del_add::DelAdd;
 use crate::update::new::thread_local::MostlySend;
-use crate::update::new::KvReaderDelAdd;
-use crate::update::MergeDeladdCboRoaringBitmaps;
-use crate::{CboRoaringBitmapCodec, Result};
+use crate::Result;
+
+#[cfg(not(feature = "posting-sorter"))]
+#[path = "grenad_spill.rs"]
+mod spill;
+#[cfg(feature = "posting-sorter")]
+#[path = "posting_sorter.rs"]
+mod spill;
+use spill::{Cursor, Sorter};
 
 /// A cache that stores bytes keys associated to CboDelAddRoaringBitmaps.
 ///
@@ -134,8 +136,6 @@ impl<'extractor> BalancedCaches<'extractor> {
                 spilled_entries: Vec::new(),
                 words: &[],
                 key_buffer: Vec::new(),
-                deladd_buffer: Vec::new(),
-                cbo_buffer: Vec::new(),
             }),
             alloc,
         }
@@ -257,7 +257,7 @@ impl<'extractor> BalancedCaches<'extractor> {
     /// Takes the sorters holding the spilled entries, one per bucket.
     ///
     /// Returns nothing when the cache never spilled.
-    fn take_spilled_entries(&mut self) -> Vec<grenad::Sorter<MergeDeladdCboRoaringBitmaps>> {
+    fn take_spilled_entries(&mut self) -> Vec<Sorter> {
         match &mut self.caches {
             InnerCaches::Normal(_) => Vec::new(),
             InnerCaches::Spilling(SpillingCaches { spilled_entries, .. })
@@ -268,11 +268,11 @@ impl<'extractor> BalancedCaches<'extractor> {
     }
 
     /// Freezes the in-memory maps and pairs each bucket with its spilled entries,
-    /// as returned by [`finish_spilled_entries`] for the sorters of this cache.
+    /// as returned by [`Sorter::finish`] for the sorters of this cache.
     fn freeze(
         &mut self,
         source_id: usize,
-        spilled: Vec<Vec<grenad::Reader<BufReader<File>>>>,
+        spilled: Vec<Vec<Cursor>>,
     ) -> Vec<FrozenCache<'_, 'extractor>> {
         let mut spilled = spilled.into_iter();
         let maps = match &mut self.caches {
@@ -307,20 +307,6 @@ impl<'extractor> BalancedCaches<'extractor> {
             })
             .collect()
     }
-}
-
-/// Sorts the entries a sorter still holds in memory, writes them to disk
-/// and returns a reader for each of its chunks.
-fn finish_spilled_entries(
-    sorter: grenad::Sorter<MergeDeladdCboRoaringBitmaps>,
-) -> Result<Vec<grenad::Reader<BufReader<File>>>> {
-    sorter
-        .into_reader_cursors()?
-        .into_iter()
-        .map(ReaderCursor::into_inner)
-        .map(BufReader::new)
-        .map(|bufreader| grenad::Reader::new(bufreader).map_err(Into::into))
-        .collect()
 }
 
 /// SAFETY: No Thread-Local inside
@@ -397,9 +383,7 @@ struct SpillingCaches<'extractor> {
             &'extractor Bump,
         >,
     >,
-    spilled_entries: Vec<grenad::Sorter<MergeDeladdCboRoaringBitmaps>>,
-    deladd_buffer: Vec<u8>,
-    cbo_buffer: Vec<u8>,
+    spilled_entries: Vec<Sorter>,
 }
 
 impl<'extractor> SpillingCaches<'extractor> {
@@ -414,17 +398,8 @@ impl<'extractor> SpillingCaches<'extractor> {
         >,
     ) -> SpillingCaches<'extractor> {
         SpillingCaches {
-            spilled_entries: iter::repeat_with(|| {
-                let mut builder = grenad::SorterBuilder::new(MergeDeladdCboRoaringBitmaps);
-                builder.dump_threshold(0);
-                builder.allow_realloc(false);
-                builder.build()
-            })
-            .take(caches.len())
-            .collect(),
+            spilled_entries: iter::repeat_with(Sorter::new).take(caches.len()).collect(),
             caches,
-            deladd_buffer: Vec::new(),
-            cbo_buffer: Vec::new(),
         }
     }
 
@@ -443,13 +418,7 @@ impl<'extractor> SpillingCaches<'extractor> {
                 entry.get_mut().del.get_or_insert_with(|| Bbbul::new_in(alloc)).insert(n);
                 Ok(())
             }
-            RawEntryMut::Vacant(_entry) => spill_entry_to_sorter(
-                &mut self.spilled_entries[bucket],
-                &mut self.deladd_buffer,
-                &mut self.cbo_buffer,
-                key,
-                DelAddRoaringBitmap::new_del_u32(n),
-            ),
+            RawEntryMut::Vacant(_) => self.spilled_entries[bucket].push(key, DelAdd::Deletion, n),
         }
     }
 
@@ -468,13 +437,7 @@ impl<'extractor> SpillingCaches<'extractor> {
                 entry.get_mut().add.get_or_insert_with(|| Bbbul::new_in(alloc)).insert(n);
                 Ok(())
             }
-            RawEntryMut::Vacant(_entry) => spill_entry_to_sorter(
-                &mut self.spilled_entries[bucket],
-                &mut self.deladd_buffer,
-                &mut self.cbo_buffer,
-                key,
-                DelAddRoaringBitmap::new_add_u32(n),
-            ),
+            RawEntryMut::Vacant(_) => self.spilled_entries[bucket].push(key, DelAdd::Addition, n),
         }
     }
 }
@@ -491,12 +454,10 @@ struct NumericCaches<'extractor> {
     kind: NumericKeyKind,
     maps: Vec<NumericCacheHashMap<'extractor>>,
     /// Empty until the cache spills, then one sorter per bucket.
-    spilled_entries: Vec<grenad::Sorter<MergeDeladdCboRoaringBitmaps>>,
+    spilled_entries: Vec<Sorter>,
     /// The words of the keys, given once the extraction is over.
     words: &'extractor [InternedWord<'extractor>],
     key_buffer: Vec<u8>,
-    deladd_buffer: Vec<u8>,
-    cbo_buffer: Vec<u8>,
 }
 
 impl<'extractor> NumericCaches<'extractor> {
@@ -505,14 +466,7 @@ impl<'extractor> NumericCaches<'extractor> {
             "A numeric cache spills on thread #{}",
             rayon::current_thread_index().unwrap_or(0)
         );
-        self.spilled_entries = iter::repeat_with(|| {
-            let mut builder = grenad::SorterBuilder::new(MergeDeladdCboRoaringBitmaps);
-            builder.dump_threshold(0);
-            builder.allow_realloc(false);
-            builder.build()
-        })
-        .take(self.maps.len())
-        .collect();
+        self.spilled_entries = iter::repeat_with(Sorter::new).take(self.maps.len()).collect();
     }
 
     fn insert(
@@ -545,18 +499,8 @@ impl<'extractor> NumericCaches<'extractor> {
                 Ok(())
             }
             RawEntryMut::Vacant(_entry) => {
-                let deladd = match side {
-                    DelAdd::Deletion => DelAddRoaringBitmap::new_del_u32(n),
-                    DelAdd::Addition => DelAddRoaringBitmap::new_add_u32(n),
-                };
                 let key = render_key(self.kind, words, key, &mut self.key_buffer);
-                spill_entry_to_sorter(
-                    &mut self.spilled_entries[bucket],
-                    &mut self.deladd_buffer,
-                    &mut self.cbo_buffer,
-                    key,
-                    deladd,
-                )
+                self.spilled_entries[bucket].push(key, side, n)
             }
         }
     }
@@ -567,48 +511,11 @@ fn compute_bucket_from_hash(buckets: usize, hash: u64) -> usize {
     hash as usize % buckets
 }
 
-fn spill_entry_to_sorter(
-    spilled_entries: &mut grenad::Sorter<MergeDeladdCboRoaringBitmaps>,
-    deladd_buffer: &mut Vec<u8>,
-    cbo_buffer: &mut Vec<u8>,
-    key: &[u8],
-    deladd: DelAddRoaringBitmap,
-) -> Result<()> {
-    deladd_buffer.clear();
-    let mut value_writer = KvWriterDelAdd::new(deladd_buffer);
-
-    match deladd {
-        DelAddRoaringBitmap { del: Some(del), add: None } => {
-            cbo_buffer.clear();
-            CboRoaringBitmapCodec::serialize_into_vec(&del, cbo_buffer);
-            value_writer.insert(DelAdd::Deletion, &cbo_buffer)?;
-        }
-        DelAddRoaringBitmap { del: None, add: Some(add) } => {
-            cbo_buffer.clear();
-            CboRoaringBitmapCodec::serialize_into_vec(&add, cbo_buffer);
-            value_writer.insert(DelAdd::Addition, &cbo_buffer)?;
-        }
-        DelAddRoaringBitmap { del: Some(del), add: Some(add) } => {
-            cbo_buffer.clear();
-            CboRoaringBitmapCodec::serialize_into_vec(&del, cbo_buffer);
-            value_writer.insert(DelAdd::Deletion, &cbo_buffer)?;
-
-            cbo_buffer.clear();
-            CboRoaringBitmapCodec::serialize_into_vec(&add, cbo_buffer);
-            value_writer.insert(DelAdd::Addition, &cbo_buffer)?;
-        }
-        DelAddRoaringBitmap { del: None, add: None } => return Ok(()),
-    }
-
-    let bytes = value_writer.into_inner().unwrap();
-    spilled_entries.insert(key, bytes).map_err(Into::into)
-}
-
 pub struct FrozenCache<'a, 'extractor> {
     bucket_id: usize,
     source_id: usize,
     cache: FrozenMapOf<'a, 'extractor>,
-    spilled: Vec<grenad::Reader<BufReader<File>>>,
+    spilled: Vec<Cursor>,
 }
 
 /// The frozen map of one bucket of a cache, keyed on bytes or on word numbers.
@@ -661,12 +568,12 @@ pub fn transpose_and_freeze_caches<'a, 'extractor>(
     let spilled: Vec<Vec<_>> = if parallel {
         sorters
             .into_par_iter()
-            .map(|sorters| sorters.into_par_iter().map(finish_spilled_entries).collect())
+            .map(|sorters| sorters.into_par_iter().map(Sorter::finish).collect())
             .collect::<Result<_>>()?
     } else {
         sorters
             .into_iter()
-            .map(|sorters| sorters.into_iter().map(finish_spilled_entries).collect())
+            .map(|sorters| sorters.into_iter().map(Sorter::finish).collect())
             .collect::<Result<_>>()?
     };
 
@@ -700,8 +607,7 @@ where
     for FrozenCache { source_id, bucket_id, cache, spilled } in frozen {
         assert_eq!(*current_bucket.get_or_insert(bucket_id), bucket_id);
         maps.push((source_id, cache));
-        for reader in spilled {
-            let mut cursor = reader.into_cursor()?;
+        for mut cursor in spilled {
             if cursor.move_on_next()?.is_some() {
                 heap.push(Entry { source: Source::Spilled(cursor), source_id });
             }
@@ -847,7 +753,7 @@ type NumericCacheMap<'a, 'extractor> =
 /// A sorted input of [`merge_caches_sorted`]: the entries one source spilled
 /// to disk, or the keys of its in-memory map, sorted beforehand.
 enum Source<'extractor> {
-    Spilled(ReaderCursor<BufReader<File>>),
+    Spilled(Cursor),
     Map {
         keys: Vec<&'extractor [u8]>,
         position: usize,
@@ -883,8 +789,7 @@ impl<'extractor> Source<'extractor> {
         match self {
             Source::Spilled(cursor) => {
                 if let Some((_, value)) = cursor.current() {
-                    let new = DelAddRoaringBitmap::from_bytes(value)?;
-                    *output = mem::take(output).merge(new);
+                    spill::merge_into(output, value)?;
                 }
             }
             Source::Map { keys, position, map_index } => {
@@ -981,8 +886,7 @@ where
         assert_eq!(*current_bucket.get_or_insert(bucket_id), bucket_id);
         let FrozenMapOf::Bytes(cache) = cache else { unreachable!("checked above") };
         maps.push((source_id, cache));
-        for reader in spilled {
-            let mut cursor = reader.into_cursor()?;
+        for mut cursor in spilled {
             if cursor.move_on_next()?.is_some() {
                 heap.push(CursorEntry { cursor, source_id });
             }
@@ -1000,15 +904,15 @@ where
             None => break,
         };
 
-        let mut output = DelAddRoaringBitmap::from_bytes(first_value)?;
+        let mut output = DelAddRoaringBitmap::empty();
+        spill::merge_into(&mut output, first_value)?;
         while let Some(mut entry) = heap.peek_mut() {
             if let Some((key, value)) = entry.cursor.current() {
                 if first_key != key {
                     break;
                 }
 
-                let new = DelAddRoaringBitmap::from_bytes(value)?;
-                output = output.merge(new);
+                spill::merge_into(&mut output, value)?;
                 // When we are done we the current value of this entry move make
                 // it move forward and let the heap reorganize itself (on drop)
                 if entry.cursor.move_on_next()?.is_none() {
@@ -1065,29 +969,29 @@ where
     Ok(())
 }
 
-struct CursorEntry<R> {
-    cursor: ReaderCursor<R>,
+struct CursorEntry {
+    cursor: Cursor,
     source_id: usize,
 }
 
-impl<R> Ord for CursorEntry<R> {
-    fn cmp(&self, other: &CursorEntry<R>) -> Ordering {
+impl Ord for CursorEntry {
+    fn cmp(&self, other: &CursorEntry) -> Ordering {
         let skey = self.cursor.current().map(|(k, _)| k);
         let okey = other.cursor.current().map(|(k, _)| k);
         skey.cmp(&okey).then(self.source_id.cmp(&other.source_id)).reverse()
     }
 }
 
-impl<R> Eq for CursorEntry<R> {}
+impl Eq for CursorEntry {}
 
-impl<R> PartialEq for CursorEntry<R> {
-    fn eq(&self, other: &CursorEntry<R>) -> bool {
+impl PartialEq for CursorEntry {
+    fn eq(&self, other: &CursorEntry) -> bool {
         self.cmp(other) == Ordering::Equal
     }
 }
 
-impl<R> PartialOrd for CursorEntry<R> {
-    fn partial_cmp(&self, other: &CursorEntry<R>) -> Option<Ordering> {
+impl PartialOrd for CursorEntry {
+    fn partial_cmp(&self, other: &CursorEntry) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
@@ -1141,22 +1045,6 @@ pub struct DelAddRoaringBitmap {
 }
 
 impl DelAddRoaringBitmap {
-    fn from_bytes(bytes: &[u8]) -> io::Result<DelAddRoaringBitmap> {
-        let reader = KvReaderDelAdd::from_slice(bytes);
-
-        let del = match reader.get(DelAdd::Deletion) {
-            Some(bytes) => CboRoaringBitmapCodec::deserialize_from(bytes).map(Some)?,
-            None => None,
-        };
-
-        let add = match reader.get(DelAdd::Addition) {
-            Some(bytes) => CboRoaringBitmapCodec::deserialize_from(bytes).map(Some)?,
-            None => None,
-        };
-
-        Ok(DelAddRoaringBitmap { del, add })
-    }
-
     pub fn empty() -> DelAddRoaringBitmap {
         DelAddRoaringBitmap { del: None, add: None }
     }
@@ -1169,10 +1057,12 @@ impl DelAddRoaringBitmap {
         self.add.get_or_insert_with(RoaringBitmap::new).insert(n);
     }
 
+    #[cfg(test)]
     pub fn new_del_u32(n: u32) -> Self {
         DelAddRoaringBitmap { del: Some(RoaringBitmap::from([n])), add: None }
     }
 
+    #[cfg(test)]
     pub fn new_add_u32(n: u32) -> Self {
         DelAddRoaringBitmap { del: None, add: Some(RoaringBitmap::from([n])) }
     }
@@ -1197,6 +1087,7 @@ impl DelAddRoaringBitmap {
         }
     }
 
+    #[cfg(not(feature = "posting-sorter"))]
     pub fn merge(self, rhs: DelAddRoaringBitmap) -> DelAddRoaringBitmap {
         let DelAddRoaringBitmap { del, add } = self;
         let DelAddRoaringBitmap { del: ndel, add: nadd } = rhs;

@@ -1990,3 +1990,50 @@ server time by 2.3% at eight threads. The batch size guard is a heuristic.
 Documents vary in length and the scheduler can group uploads differently.
 The cap limits merge parallelism, and the indexing budget is still not
 a bound on process RSS.
+
+## 39. Sort spilled postings before building bitmaps
+
+### What
+
+Enable the `milli/posting-sorter` Cargo feature to replace Grenad for
+spills from the posting caches. Keep the existing hash maps, both merge
+orders and the persistent index format. The sorter stores a byte key, a
+document ID and an addition or deletion. It sorts offsets in a 3 MiB
+anonymous mapping allocated on first use. Successive keys in each sorted
+run share a prefix. All runs of one sorter use a single temporary file.
+The merge builds the two bitmap sets directly, including when a document
+is both deleted and reinserted. Other uses of Grenad remain unchanged.
+
+### Why
+
+Grenad 0.5 reserves 10 MiB per fixed-size sorter. Encoding a bitmap for
+each individual change also adds work before sorting. The first prototype
+reduced the anonymous peak on Amazon ESCI but increased process writes by
+11.6% and peak RSS by 3.0%. The final version unmaps the sorting buffers
+at freeze and stores only the suffix after the shared prefix.
+
+### Result
+
+On 2026-12-24 UTC, IRBench 906d652 compared fef92fbb9 with this change on
+one AWS c7i.4xlarge, with split-extraction-budget and bounded-word-buckets
+enabled on both release builds. Across four alternating runs per build,
+using eight threads and 4 GiB, the median ESCI import took 60.21 s versus
+65.24 s with Grenad. The median maximum anonymous RSS sampled every 10 ms
+fell from 3,270 to 2,203 MiB. Process writes fell from 6,879 to 6,555 MiB.
+Median server time fell by 13.1% on FiQA, 10.8% on SciFact and 9.2% on
+NFCorpus. FiQA with default indexing resources took 9.0% less time. All
+40 final runs reproduced the reference top-100 rankings for every query.
+
+Three additional IRBench load runs per binary on ESCI matched the same
+rankings and recorded no request errors. Median maximum throughput fell
+from 2,564 to 2,550 queries/s (0.5%). Median serial p99 fell from 14.36 to
+14.24 ms. Three repetitions cannot establish throughput equivalence.
+
+### Limits
+
+Peak process RSS through ESCI indexing (VmHWM) was 4,445 MiB versus
+4,436 MiB. File-backed pages dominate this later peak. The 3 MiB limit
+applies to the sort buffer. The merge needs a cursor and a read buffer
+per run, so memory also depends on the number of runs and key frequency.
+The feature is off by default. These measurements cover English lexical
+search and fresh imports on one machine.

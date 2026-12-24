@@ -140,6 +140,9 @@ split-extraction-budget = []
 # Bound the per-worker spill buffers when words and proximities are extracted together.
 bounded-word-buckets = []
 
+# Sort spilled postings directly and build their bitmaps at merge time.
+posting-sorter = []
+
 all-tokenizations = ["charabia/default"]
 
 # Kept so that feature lists still parse: ZeroDB uses no semaphores, so the
