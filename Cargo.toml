@@ -1,5 +1,6 @@
 [workspace]
 resolver = "2"
+exclude = ["external-crates/zerodb-core"]
 members = [
     "crates/meilisearch",
     "crates/meilitool",
