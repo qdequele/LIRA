@@ -1946,17 +1946,16 @@ The HTTP test does not measure large-scale indexing performance.
 
 ### What
 
-Enable `milli/bounded-word-buckets` to use at most four hash buckets per
+By default, `milli/bounded-word-buckets` caps the hash buckets at four per
 extraction worker when the combined word and proximity pass has at least
 16,384 changes per worker. The batch chooses one width for all workers
 before hashing any key. The extraction pool, spill threshold, merge
 functions and on-disk format stay unchanged. Smaller batches and pools of
-at most four workers keep the original width. This experiment is off by
-default.
+at most four workers keep the original width.
 
 ### Why
 
-Each spilling cache creates one fixed-size grenad 0.5 sorter per bucket
+With Grenad 0.5, each spilling cache creates one sorter per bucket
 per worker. Each sorter reserves at least 10 MiB. Matching the bucket
 count to the pool size makes that reservation quadratic. On 2026-12-24,
 a separate jemalloc profile during Amazon ESCI indexing attributed about
