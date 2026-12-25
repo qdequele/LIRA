@@ -1238,8 +1238,11 @@ mod tests {
     use super::*;
 
     /// Fills one cache per thread, lets them spill, and merges them with both kinds of freeze.
-    fn merged_entries(parallel: bool, max_memory: Option<usize>) -> BTreeMap<Vec<u8>, Vec<u32>> {
-        let buckets = 3;
+    fn merged_entries(
+        buckets: usize,
+        parallel: bool,
+        max_memory: Option<usize>,
+    ) -> BTreeMap<Vec<u8>, Vec<u32>> {
         let allocs: Vec<Bump> = iter::repeat_with(Bump::new).take(4).collect();
         let mut caches: Vec<_> =
             allocs.iter().map(|alloc| BalancedCaches::new_in(buckets, max_memory, alloc)).collect();
@@ -1270,9 +1273,9 @@ mod tests {
     #[test]
     fn parallel_freeze_merges_the_same_entries() {
         // With no memory at all, every entry is spilled from the first insertion.
-        let in_memory = merged_entries(false, None);
-        let serial = merged_entries(false, Some(0));
-        let parallel = merged_entries(true, Some(0));
+        let in_memory = merged_entries(8, false, None);
+        let serial = merged_entries(3, false, Some(0));
+        let parallel = merged_entries(4, true, Some(0));
 
         assert_eq!(in_memory.len(), 50 + 4 * 70);
         assert_eq!(in_memory[b"shared-000".as_slice()].len(), 4 * 40);
