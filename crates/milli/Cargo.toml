@@ -132,7 +132,7 @@ rand = "0.10.4"
 tikv-jemallocator = { workspace = true }
 
 [features]
-default = ["split-extraction-budget", "bounded-word-buckets"]
+default = ["split-extraction-budget", "bounded-word-buckets", "posting-sorter"]
 
 # Share the per-thread spill threshold between concurrent word and proximity caches.
 split-extraction-budget = []

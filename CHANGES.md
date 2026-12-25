@@ -1994,8 +1994,8 @@ a bound on process RSS.
 
 ### What
 
-Enable the `milli/posting-sorter` Cargo feature to replace Grenad for
-spills from the posting caches. Keep the existing hash maps, both merge
+The `milli/posting-sorter` feature now replaces Grenad by default for
+spills from the posting caches. It preserves the hash maps, both merge
 orders and the persistent index format. The sorter stores a byte key, a
 document ID and an addition or deletion. It sorts offsets in a 3 MiB
 anonymous mapping allocated on first use. Successive keys in each sorted
@@ -2034,5 +2034,6 @@ Peak process RSS through ESCI indexing (VmHWM) was 4,445 MiB versus
 4,436 MiB. File-backed pages dominate this later peak. The 3 MiB limit
 applies to the sort buffer. The merge needs a cursor and a read buffer
 per run, so memory also depends on the number of runs and key frequency.
-The feature is off by default. These measurements cover English lexical
-search and fresh imports on one machine.
+These measurements cover English lexical search and fresh imports on one
+machine. To compare with Grenad in standalone milli, build with
+`--no-default-features --features split-extraction-budget,bounded-word-buckets`.
