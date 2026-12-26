@@ -10,66 +10,65 @@ LIRA is an experimental fork of [Meilisearch](https://github.com/meilisearch/mei
 
 ## IRBench benchmarks
 
-### Meilisearch vs. optimized LIRA
+### Meilisearch vs. optimized LIRA on the same AWS instance
 
-On Amazon ESCI, LIRA indexed 482,105 documents in **60.21 s** with a peak
-RSS of **4,445 MiB**. Across all four datasets, LIRA recorded shorter import
-times and lower peak RSS, with 0.3–2.6% more disk space allocated after import.
+On December 26, 2026, LIRA indexed Amazon ESCI in **22.0% less time** than
+Meilisearch. Peak anonymous memory fell **33.9%**, peak RSS fell **2.8%** and
+the database directory occupied **0.9% more disk space**.
 
-**Meilisearch 1.60.0 (`94a613c79`, LMDB) → LIRA (`05c756e99`, ZeroDB v4)**.
-These are medians from **separate AWS sessions** on December 24, 2026, with
-matching hardware and settings. Meilisearch ran three times and LIRA four.
-Small differences, especially the 5 MiB RSS gap on FiQA, may reflect run variation.
+Each pair reads **Meilisearch 1.60.0 (`94a613c79`, LMDB) → LIRA (`297cb5d14`, ZeroDB v4)**.
+Values are medians of four fresh imports per engine. The first four rows use
+eight indexing threads and a 4 GiB budget. The last row lets each engine choose
+its indexing resources.
 
-| Dataset | Documents | Import (s) | Peak RSS (MiB) | Disk (MiB) | nDCG@10 (both) |
+| Dataset | Documents | Import (s) | Peak indexing RSS (MiB) | Disk (MiB) | nDCG@10 (both) |
 |:---|---:|---:|---:|---:|---:|
-| Amazon ESCI | 482,105 | 81.32 → 60.21 | 4,591 → 4,445 | 3,680.7 → 3,692.6 | 0.3490 |
-| FiQA | 57,638 | 7.79 → 6.25 | 1,081 → 1,076 | 418.0 → 428.6 | 0.1326 |
-| SciFact | 5,183 | 1.29 → 1.07 | 760 → 702 | 77.8 → 79.7 | 0.4815 |
-| NFCorpus | 3,633 | 1.16 → 1.00 | 986 → 717 | 68.3 → 70.0 | 0.2802 |
+| Amazon ESCI | 482,105 | 80.797 → 63.034 | 4,600 → 4,471 | 3,679.7 → 3,711.2 | 0.3490 |
+| FiQA | 57,638 | 7.677 → 6.354 | 1,087 → 1,080 | 418.1 → 427.5 | 0.1326 |
+| SciFact | 5,183 | 1.266 → 1.107 | 774 → 699 | 77.9 → 79.3 | 0.4815 |
+| NFCorpus | 3,633 | 1.149 → 1.055 | 986 → 716 | 68.4 → 69.5 | 0.2802 |
+| FiQA (defaults) | 57,638 | 7.605 → 6.652 | 1,544 → 1,596 | 416.8 → 429.1 | 0.1326 |
 
-LIRA used the [split extraction budget](https://github.com/qdequele/LIRA/pull/71),
-[bounded partitions](https://github.com/qdequele/LIRA/pull/73) and
-[specialized posting sorter](https://github.com/qdequele/LIRA/pull/74).
-All three are now enabled by default. Both engines scored the same on held-out
-nDCG@10, MRR@10 and Recall@100. The ordered top 100 differed on ESCI only.
+With fixed resources, LIRA used less peak RSS on all four datasets. With
+default resources on FiQA, it used 3.4% more. LIRA occupied more disk space
+in every profile. Both engines had identical held-out nDCG@10, MRR@10 and
+Recall@100. The ordered top 100 differed for one of 8,956 ESCI queries and
+matched for every query on the other datasets.
 
 <details>
-<summary>Same-host comparison before the partition limit and posting sorter</summary>
+<summary>Import ranges, memory, writes and benchmark protocol</summary>
 
-Meilisearch and LIRA `c3841d006` ran on one instance, three times each.
-The Meilisearch measurements above come from this session.
+The first two columns of times show the fastest and slowest of the four
+imports. Memory and write figures use the same Meilisearch → LIRA order.
 
-| Dataset | Documents | Import (s) | Peak RSS (MiB) | Disk (MiB) | nDCG@10 (both) |
+| Dataset | Meilisearch (s) | LIRA (s) | Peak anonymous (MiB) | Peak search RSS (MiB) | Writes (MiB) |
 |:---|---:|---:|---:|---:|---:|
-| Amazon ESCI | 482,105 | 81.32 → 70.40 | 4,591 → 5,114 | 3,680.7 → 3,724.0 | 0.3490 |
-| FiQA | 57,638 | 7.79 → 7.54 | 1,081 → 1,087 | 418.0 → 427.4 | 0.1326 |
-| SciFact | 5,183 | 1.29 → 1.26 | 760 → 702 | 77.8 → 79.3 | 0.4815 |
-| NFCorpus | 3,633 | 1.16 → 1.15 | 986 → 717 | 68.3 → 70.0 | 0.2802 |
+| Amazon ESCI | 80.239–81.249 | 61.120–68.343 | 3,353 → 2,215 | 4,601 → 3,947 | 7,122 → 6,571 |
+| FiQA | 7.555–7.704 | 6.298–6.383 | 990 → 917 | 822 → 638 | 616 → 606 |
+| SciFact | 1.227–1.277 | 1.086–1.143 | 736 → 658 | 297 → 278 | 108 → 113 |
+| NFCorpus | 1.124–1.161 | 0.992–1.090 | 950 → 677 | 281 → 299 | 89 → 98 |
+| FiQA (defaults) | 7.597–7.631 | 6.628–6.774 | 1,409 → 1,433 | 816 → 635 | 591 → 587 |
 
-</details>
-
-<details>
-<summary>Method and how to update these results</summary>
-
-- IRBench lab `906d652`, AWS `c7i.4xlarge` in Ireland, gp3 at 3,000 IOPS and 125 MiB/s.
-  Release builds with server default features disabled, eight indexing threads,
-  a 4 GiB indexing budget and batches of up to 20,000 documents.
-- Both campaigns used `matchingStrategy=frequency` without stemming. FiQA, SciFact
+- IRBench lab `906d652`, one AWS `c7i.4xlarge` in Ireland, 16 vCPUs, 32 GiB RAM,
+  130 GiB gp3 at 3,000 IOPS and 125 MiB/s. Each pair alternated which engine
+  ran first. All 40 runs used a fresh process and database with OS caching enabled.
+- Both engines were built with `cargo build --release --locked -p meilisearch --no-default-features`
+  using their pinned Rust versions. LIRA enabled its [split extraction budget](https://github.com/qdequele/LIRA/pull/71),
+  [bounded partitions](https://github.com/qdequele/LIRA/pull/73) and
+  [specialized posting sorter](https://github.com/qdequele/LIRA/pull/74) through milli's defaults.
+- Both engines used `matchingStrategy=frequency` without stemming. FiQA, SciFact
   and ESCI used 33 stop words (`a an and are as at be but by for if in into is it no not of on or such that the their then there these they this to was will with`).
   ESCI used the ranking rules
   `words, attributeRank, typo, proximity, wordPosition, exactness, sort`.
 - Import time runs from the first upload entering the queue to the last task
-  finishing. Peak RSS is Linux `VmHWM` through import, including file-backed
-  pages. Disk is allocated space for the entire data directory after import.
-  The [ZeroDB 100 GiB benchmark](https://github.com/qdequele/ZeroDB/blob/c3e80cd61de1c7f57a79df4488675045edc07ee2/benches/results/2026-12-24-packed-overflow.md)
-  measured fewer bytes written with packed 16 KiB values. IRBench indexes
-  contain values of many sizes.
-- Refresh the comparison after changes to indexing defaults. Run both engines
-  on the same instance, rotate their order, start each run with a fresh process
-  and database, and leave the OS cache enabled. Record both revisions, the date,
-  medians of at least three runs and any ranking differences. Label separate
-  sessions explicitly and retain the last same-host comparison.
+  finishing, with up to 20,000 documents per upload. Peak indexing RSS is Linux
+  `VmHWM` through import, including file-backed pages. Anonymous memory is the
+  highest `RssAnon` sampled about every 10 ms. Search RSS covers one sequential
+  query pass. Disk counts allocated blocks in the full data directory after
+  import. Writes are the change in the server's Linux `write_bytes` counter.
+- Refresh both engines together after indexing defaults change. Keep the same
+  profiles, alternate the order and record revisions, date, medians, ranges
+  and any differences in the ordered results.
 
 See [indexing experiments](https://github.com/qdequele/LIRA/wiki/Tests-Indexing)
 and [independently tuned search profiles](https://github.com/qdequele/LIRA/wiki/Tests-Search-and-relevance#13-irbench-with-independently-tuned-keyword-search)
